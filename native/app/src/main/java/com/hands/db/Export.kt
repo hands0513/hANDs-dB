@@ -3,138 +3,265 @@ package com.hands.db
 import android.graphics.Canvas
 import android.media.*
 import java.io.File
+import java.nio.ByteBuffer
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
 import kotlin.math.*
 
-// Offline export: MediaCodec H.264 via input Surface (fast, idea from Kirakara/L1MV
-// WebCodecs pipelines) + AAC from decoded PCM with loudness gain and fades.
+// Offline export: MediaCodec H.264 via input Surface + AAC from decoded PCM.
+// Speed: render thread only draws frames; video drain and audio feed/encode
+// run on parallel threads; encoder told to run faster than realtime
+// (KEY_OPERATING_RATE) with High profile when the hardware supports it.
+// Bitrate formula and AAC quality are unchanged-or-higher: video bitrate
+// identical to before, audio keeps source sample rate/channels (no
+// downsample) at 256-320 kbps AAC-LC (float PCM in when source was float).
 fun exportMp4(out: File, song: Song, st: Style, pcm: Pcm?, width: Int, height: Int, fps: Int,
               normalize: Boolean, fadeIn: Double = 1.0, fadeOut: Double = 1.5,
               spectrumAt: (Double) -> FloatArray?, cancelled: () -> Boolean = { false }, progress: (Float) -> Unit): String {
     val duration = pcm?.duration ?: if (song.duration > 0) song.duration else (song.cues.lastOrNull()?.t ?: 60.0) + 4
-    val vFmt = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
+    val videoBitrate = (width * height * fps * 0.12).toInt().coerceIn(2_800_000, 60_000_000)
+
+    fun videoFormat(fast: Boolean) = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
         setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-        setInteger(MediaFormat.KEY_BIT_RATE, (width * height * fps * 0.12).toInt().coerceIn(2_800_000, 60_000_000))
+        setInteger(MediaFormat.KEY_BIT_RATE, videoBitrate)
         setInteger(MediaFormat.KEY_FRAME_RATE, fps)
         setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+        setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
+        if (fast) {
+            // Offline: run encoder well above realtime; same bitrate/quality.
+            setInteger(MediaFormat.KEY_OPERATING_RATE, fps * 8)
+            setInteger(MediaFormat.KEY_PRIORITY, 1)
+            setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileHigh)
+            setInteger(MediaFormat.KEY_LEVEL, when {
+                width * height > 2560 * 1440 -> MediaCodecInfo.CodecProfileLevel.AVCLevel52
+                width * height > 1920 * 1080 -> MediaCodecInfo.CodecProfileLevel.AVCLevel51
+                else -> MediaCodecInfo.CodecProfileLevel.AVCLevel42
+            })
+        }
     }
-    val vCodec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-    vCodec.configure(vFmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+    val vCodec: MediaCodec = try {
+        val c = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+        try { c.configure(videoFormat(true), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE); c }
+        catch (e: Exception) { try { c.release() } catch (_: Exception) { }; throw e }
+    } catch (e: Exception) {
+        MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC).apply {
+            configure(videoFormat(false), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        }
+    }
     val surface = vCodec.createInputSurface()
     vCodec.start()
 
+    // AAC: keep source sample rate + channels, high bitrate, never downsample.
+    // Only if the hardware encoder refuses the source rate do we step down.
     var aCodec: MediaCodec? = null
     if (pcm != null) {
-        val aFmt = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, pcm.sampleRate, pcm.channels).apply {
-            setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
-            setInteger(MediaFormat.KEY_BIT_RATE, 192_000)
-            setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384)
+        val targetBitrate = when {
+            pcm.sourceBitrate > 320_000 -> 320_000
+            pcm.sourceBitrate in 256_001..320_000 -> pcm.sourceBitrate
+            else -> if (pcm.channels >= 2) 320_000 else 192_000
         }
-        aCodec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
-        aCodec.configure(aFmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE); aCodec.start()
+        fun audioFormat(sr: Int, bitrate: Int) =
+            MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sr, pcm.channels).apply {
+                setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
+                setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
+                setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 65536)
+                if (pcm.floatData != null)
+                    setInteger(MediaFormat.KEY_PCM_ENCODING, android.media.AudioFormat.ENCODING_PCM_FLOAT)
+            }
+        val attempts = listOf(
+            pcm.sampleRate to targetBitrate,
+            pcm.sampleRate to 256_000,
+            pcm.sampleRate to 192_000,
+            min(pcm.sampleRate, 48000) to 256_000,
+            min(pcm.sampleRate, 48000) to 192_000
+        ).distinct()
+        var lastErr: Exception? = null
+        for ((sr, br) in attempts) {
+            try {
+                val c = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
+                c.configure(audioFormat(sr, br), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                c.start(); aCodec = c; lastErr = null; break
+            } catch (e: Exception) { lastErr = e }
+        }
+        if (aCodec == null) throw lastErr ?: IllegalStateException("AAC encoder unavailable")
     }
 
     val muxer = MediaMuxer(out.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+    val muxLock = Object()
     var vTrack = -1; var aTrack = -1; var muxStarted = false
-    val vInfo = MediaCodec.BufferInfo(); val aInfo = MediaCodec.BufferInfo()
-    val totalFrames = (duration * fps).toInt()
-    var frame = 0; var audioPos = 0; var vDone = false; var aDone = pcm == null
-    val gain = if (pcm != null && normalize) 10.0.pow(pcm.loudnessGainDb() / 20.0) else 1.0
-
+    // Samples that arrive before both tracks are known are buffered, not dropped.
+    val pendingV = ArrayDeque<Pair<ByteBuffer, MediaCodec.BufferInfo>>()
+    val pendingA = ArrayDeque<Pair<ByteBuffer, MediaCodec.BufferInfo>>()
+    fun flushPending() {
+        while (pendingV.isNotEmpty()) { val (b, i) = pendingV.removeFirst(); muxer.writeSampleData(vTrack, b, i) }
+        while (pendingA.isNotEmpty()) { val (b, i) = pendingA.removeFirst(); muxer.writeSampleData(aTrack, b, i) }
+    }
     fun tryStartMuxer() {
-        if (!muxStarted && vTrack >= 0 && (pcm == null || aTrack >= 0)) { muxer.start(); muxStarted = true }
+        if (!muxStarted && vTrack >= 0 && (pcm == null || aTrack >= 0)) {
+            muxer.start(); muxStarted = true; flushPending()
+        }
     }
-    fun drainVideo(end: Boolean) {
-        while (true) {
-            val idx = vCodec.dequeueOutputBuffer(vInfo, if (end) 10000 else 0)
-            when {
-                idx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> { vTrack = muxer.addTrack(vCodec.outputFormat); tryStartMuxer() }
-                idx >= 0 -> {
-                    val buf = vCodec.getOutputBuffer(idx)!!
-                    if (vInfo.size > 0 && muxStarted) muxer.writeSampleData(vTrack, buf, vInfo)
-                    val eos = vInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
-                    vCodec.releaseOutputBuffer(idx, false)
-                    if (eos) { vDone = true; return }
+    fun writeSample(video: Boolean, buf: ByteBuffer, info: MediaCodec.BufferInfo) {
+        if (info.size <= 0) return
+        synchronized(muxLock) {
+            if (muxStarted) muxer.writeSampleData(if (video) vTrack else aTrack, buf, info)
+            else {
+                val copy = ByteBuffer.allocateDirect(info.size)
+                val dup = buf.duplicate(); dup.position(info.offset); dup.limit(info.offset + info.size)
+                copy.put(dup); copy.flip()
+                val ci = MediaCodec.BufferInfo().apply {
+                    set(0, info.size, info.presentationTimeUs, info.flags)
                 }
-                else -> return
+                (if (video) pendingV else pendingA).addLast(copy to ci)
             }
         }
     }
-    fun drainAudio(end: Boolean) {
-        val codec = aCodec ?: return
-        while (true) {
-            val idx = codec.dequeueOutputBuffer(aInfo, if (end) 10000 else 0)
-            when {
-                idx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> { aTrack = muxer.addTrack(codec.outputFormat); tryStartMuxer() }
-                idx >= 0 -> {
-                    val buf = codec.getOutputBuffer(idx)!!
-                    if (aInfo.size > 0 && muxStarted) muxer.writeSampleData(aTrack, buf, aInfo)
-                    val eos = aInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
-                    codec.releaseOutputBuffer(idx, false)
-                    if (eos) { aDone = true; return }
-                }
-                else -> return
-            }
+    fun onFormat(video: Boolean, format: MediaFormat) {
+        synchronized(muxLock) {
+            if (video) vTrack = muxer.addTrack(format) else aTrack = muxer.addTrack(format)
+            tryStartMuxer()
         }
     }
+
+    val totalFrames = (duration * fps).toInt()
+    val gain = if (pcm != null && normalize) 10.0.pow(pcm.loudnessGainDb() / 20.0) else 1.0
+    val failed = AtomicBoolean(false)
+    val failureRef = java.util.concurrent.atomic.AtomicReference<Exception?>(null)
+
+    // Parallel prep: warm render caches while codecs spin up.
+    val warm = thread(name = "handsdb-warm") { try { warmRenderCaches(width, height, song, st) } catch (_: Exception) { } }
+
+    val vDone = AtomicBoolean(false)
+    val drainThread = thread(name = "handsdb-vdrain") {
+        val info = MediaCodec.BufferInfo()
+        try {
+            while (!vDone.get()) {
+                if (cancelled()) break
+                val idx = vCodec.dequeueOutputBuffer(info, 10000)
+                when {
+                    idx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> onFormat(true, vCodec.outputFormat)
+                    idx >= 0 -> {
+                        val buf = vCodec.getOutputBuffer(idx)!!
+                        writeSample(true, buf, info)
+                        val eos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                        vCodec.releaseOutputBuffer(idx, false)
+                        if (eos) vDone.set(true)
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            if (!cancelled()) { failureRef.set(e); failed.set(true) }
+        }
+    }
+
+    val aDone = AtomicBoolean(pcm == null)
+    val audioThread = if (pcm != null && aCodec != null) thread(name = "handsdb-audio") {
+        val codec = aCodec!!
+        val info = MediaCodec.BufferInfo()
+        var audioPos = 0
+        var inputEos = false
+        val totalSamples = pcm.data.size
+        val fadeInSamples = (fadeIn * pcm.sampleRate * pcm.channels).toLong()
+        val fadeOutStart = totalSamples - (fadeOut * pcm.sampleRate * pcm.channels).toLong()
+        fun gainAt(pos: Int): Double {
+            var g = gain
+            if (fadeIn > 0 && pos < fadeInSamples) g *= pos.toDouble() / max(1L, fadeInSamples)
+            if (fadeOut > 0 && pos > fadeOutStart) g *= max(0.0, (totalSamples - pos).toDouble() / max(1L, totalSamples - fadeOutStart))
+            return g
+        }
+        try {
+            while (!aDone.get()) {
+                if (cancelled()) break
+                if (!inputEos) {
+                    val idx = codec.dequeueInputBuffer(10000)
+                    if (idx >= 0) {
+                        val buf = codec.getInputBuffer(idx)!!
+                        buf.clear()
+                        if (audioPos >= totalSamples) {
+                            codec.queueInputBuffer(idx, 0, 0, (duration * 1e6).toLong(), MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            inputEos = true
+                        } else {
+                            val bytesPer = if (pcm.floatData != null) 4 else 2
+                            val chunk = min(16384 * pcm.channels, buf.capacity() / bytesPer)
+                            val n = min(chunk, totalSamples - audioPos)
+                            val inFade = (fadeIn > 0 && audioPos < fadeInSamples) ||
+                                (fadeOut > 0 && audioPos + n > fadeOutStart)
+                            if (pcm.floatData != null) {
+                                val fb = buf.asFloatBuffer()
+                                if (!inFade && gain == 1.0) fb.put(pcm.floatData, audioPos, n)
+                                else for (i in 0 until n)
+                                    fb.put((pcm.floatData[audioPos + i] * gainAt(audioPos + i)).toFloat().coerceIn(-1f, 1f))
+                            } else {
+                                val sb = buf.asShortBuffer()
+                                if (!inFade && gain == 1.0) sb.put(pcm.data, audioPos, n)
+                                else if (!inFade) {
+                                    val gFixed = (gain * 65536).toLong()
+                                    for (i in 0 until n)
+                                        sb.put(((pcm.data[audioPos + i] * gFixed) shr 16).toInt().coerceIn(-32768, 32767).toShort())
+                                } else for (i in 0 until n)
+                                    sb.put((pcm.data[audioPos + i] * gainAt(audioPos + i)).toInt().coerceIn(-32768, 32767).toShort())
+                            }
+                            val pts = (audioPos.toDouble() / pcm.channels / pcm.sampleRate * 1e6).toLong()
+                            codec.queueInputBuffer(idx, 0, n * bytesPer, pts, 0)
+                            audioPos += n
+                        }
+                    }
+                }
+                // drain whatever is ready without blocking the feed loop long
+                while (true) {
+                    val idx = codec.dequeueOutputBuffer(info, if (inputEos) 10000 else 0)
+                    when {
+                        idx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> onFormat(false, codec.outputFormat)
+                        idx >= 0 -> {
+                            val buf = codec.getOutputBuffer(idx)!!
+                            writeSample(false, buf, info)
+                            val eos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                            codec.releaseOutputBuffer(idx, false)
+                            if (eos) { aDone.set(true); break }
+                        }
+                        else -> break
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            if (!cancelled()) { failureRef.set(e); failed.set(true) }
+        }
+    } else null
 
     try {
-    while (!vDone || !aDone) {
-        if (cancelled()) throw java.util.concurrent.CancellationException("cancelled")
-        // feed audio ahead
-        if (pcm != null && aCodec != null && !aDone) {
-            val idx = aCodec.dequeueInputBuffer(0)
-            if (idx >= 0) {
-                val buf = aCodec.getInputBuffer(idx)!!
-                buf.clear()
-                val chunk = 4096 * pcm.channels
-                if (audioPos >= pcm.data.size) {
-                    aCodec.queueInputBuffer(idx, 0, 0, (duration * 1e6).toLong(), MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                } else {
-                    val n = min(chunk, pcm.data.size - audioPos)
-                    val sb = buf.asShortBuffer()
-                    for (i in 0 until n) {
-                        val t = (audioPos + i).toDouble() / pcm.channels / pcm.sampleRate
-                        var g = gain
-                        if (t < fadeIn) g *= t / fadeIn
-                        if (t > duration - fadeOut) g *= max(0.0, (duration - t) / fadeOut)
-                        sb.put((pcm.data[audioPos + i] * g).toInt().coerceIn(-32768, 32767).toShort())
-                    }
-                    val pts = (audioPos.toDouble() / pcm.channels / pcm.sampleRate * 1e6).toLong()
-                    aCodec.queueInputBuffer(idx, 0, n * 2, pts, 0)
-                    audioPos += n
-                }
-            }
-            drainAudio(false)
-        }
-        if (frame <= totalFrames) {
+        warm.join(3000)
+        var frame = 0
+        while (frame <= totalFrames) {
+            if (cancelled()) throw java.util.concurrent.CancellationException("cancelled")
+            failureRef.get()?.let { throw it }
             val t = frame.toDouble() / fps
             val canvas: Canvas = surface.lockCanvas(null)
             try {
                 val fade = when {
-                    t < fadeIn -> (t / fadeIn).toFloat()
-                    t > duration - fadeOut -> max(0.0, (duration - t) / fadeOut).toFloat()
+                    fadeIn > 0 && t < fadeIn -> (t / fadeIn).toFloat()
+                    fadeOut > 0 && t > duration - fadeOut -> max(0.0, (duration - t) / fadeOut).toFloat()
                     else -> 1f
                 }
                 drawFrame(canvas, width, height, song, t, st, spectrumAt(t), fade)
             } finally { surface.unlockCanvasAndPost(canvas) }
             frame++
             if (frame % fps == 0) progress(frame.toFloat() / totalFrames)
-            drainVideo(false)
-        } else if (!vDone) {
-            vCodec.signalEndOfInputStream()
-            drainVideo(true)
         }
-        if (frame > totalFrames && pcm != null) drainAudio(true)
-    }
-    progress(1f)
+        vCodec.signalEndOfInputStream()
+        drainThread.join(60000)
+        audioThread?.join(60000)
+        if (cancelled()) throw java.util.concurrent.CancellationException("cancelled")
+        failureRef.get()?.let { throw it }
+        progress(1f)
     } finally {
-        try { vCodec.stop() } catch (e: Exception) { }
-        try { vCodec.release() } catch (e: Exception) { }
-        try { surface.release() } catch (e: Exception) { }
-        try { aCodec?.stop() } catch (e: Exception) { }
-        try { aCodec?.release() } catch (e: Exception) { }
-        try { if (muxStarted) muxer.stop() } catch (e: Exception) { }
-        try { muxer.release() } catch (e: Exception) { }
+        try { vCodec.stop() } catch (_: Exception) { }
+        try { vCodec.release() } catch (_: Exception) { }
+        try { surface.release() } catch (_: Exception) { }
+        try { aCodec?.stop() } catch (_: Exception) { }
+        try { aCodec?.release() } catch (_: Exception) { }
+        drainThread.join(2000); audioThread?.join(2000)
+        try { synchronized(muxLock) { if (muxStarted) muxer.stop() } } catch (_: Exception) { }
+        try { muxer.release() } catch (_: Exception) { }
     }
     return out.absolutePath
 }

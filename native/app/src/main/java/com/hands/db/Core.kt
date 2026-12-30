@@ -343,6 +343,7 @@ fun draftToJson(song: Song, st: Style, res: Int, fps: Int, offset: Float, palNam
         put("blur", st.blur.toDouble()); put("darken", st.darken.toDouble()); put("fontScale", st.fontScale.toDouble())
         put("vertical", st.vertical); put("layout", st.layout); put("serif", st.serif); put("align", st.align)
         put("transFirst", st.transFirst); put("aspect", st.aspect); put("karaoke", st.karaoke)
+        put("template", st.template); put("fontFamily", st.fontFamily)
     })
     val arr = JSONArray()
     for (c in song.cues) arr.put(JSONObject().apply { put("t", c.t); put("en", c.en); put("zh", c.zh) })
@@ -371,7 +372,8 @@ fun draftFromJson(text: String): Draft {
         vertical = s.optBoolean("vertical", false), layout = s.optInt("layout", 0),
         serif = s.optBoolean("serif", false), align = s.optInt("align", 0),
         transFirst = s.optBoolean("transFirst", false), aspect = s.optInt("aspect", 0),
-        karaoke = s.optBoolean("karaoke", true))
+        karaoke = s.optBoolean("karaoke", true), template = s.optInt("template", 0),
+        fontFamily = s.optInt("fontFamily", 0))
     return Draft(song, st, o.optInt("res", 1440), o.optInt("fps", 60),
         o.optDouble("offset", 0.0).toFloat(), o.optString("palette", "黑玫红"))
 }

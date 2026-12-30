@@ -145,27 +145,28 @@ class MainActivity : Activity() {
             android.content.res.Configuration.UI_MODE_NIGHT_YES
     private val effectiveDark get() = when (appearanceMode) { 2 -> false; 0 -> systemDark; else -> true }
     private val bg get() = if (effectiveDark) Color.BLACK else Color.rgb(242, 242, 247)
-    private val cardC get() = if (effectiveDark) Color.rgb(28, 28, 30) else Color.WHITE
-    private val accent get() = Color.rgb(244, 114, 144)
+    private val cardC get() = if (effectiveDark) Color.rgb(30, 30, 30) else Color.WHITE
+    private val accent get() = if (effectiveDark) Color.WHITE else Color.rgb(28, 28, 30) // flat B/W, screenshot language
     private val buttonC get() = accent
     private val textC get() = if (effectiveDark) Color.rgb(245, 245, 247) else Color.rgb(28, 28, 30)
     private fun luminance(c: Int) = (0.299 * Color.red(c) + 0.587 * Color.green(c) + 0.114 * Color.blue(c)) / 255
     private fun alpha(c: Int, a: Int) = Color.argb(a, Color.red(c), Color.green(c), Color.blue(c))
     private val dark get() = effectiveDark
-    private fun glass(fill: Int, radius: Int, fillAlpha: Int = 232) = GlassDrawable(
-        alpha(fill, fillAlpha), dp(radius).toFloat(), alpha(textC, if (dark) 34 else 26),
-        alpha(Color.WHITE, if (dark) 64 else 190))
-    private fun inset(radius: Int = 20) = GlassDrawable(
-        alpha(textC, if (dark) 20 else 12), dp(radius).toFloat(), alpha(textC, if (dark) 30 else 24),
-        alpha(Color.WHITE, if (dark) 40 else 160))
+    // Flat surfaces: solid fill, large radius, no border, no highlight, no shadow.
+    private fun glass(fill: Int, radius: Int, fillAlpha: Int = 255) = GlassDrawable(
+        alpha(fill, fillAlpha), dp(radius).toFloat(), Color.TRANSPARENT, Color.TRANSPARENT)
+    private fun inset(radius: Int = 16) = GlassDrawable(
+        alpha(if (dark) Color.rgb(44, 44, 44) else Color.rgb(238, 238, 240), if (dark) 205 else 235),
+        dp(radius).toFloat(), Color.TRANSPARENT, Color.TRANSPARENT)
     private fun input(hintText: String, initial: String = "") = EditText(this).apply {
         hint = hintText; setText(initial); setTextColor(textC); textSize = 15f
-        setHintTextColor(alpha(textC, 105)); background = inset(20)
-        setPadding(dp(18), dp(15), dp(18), dp(15)); minHeight = dp(54)
+        setHintTextColor(alpha(textC, 105)); background = inset(14)
+        setPadding(dp(16), dp(12), dp(16), dp(12)); minHeight = dp(48)
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
         setOnFocusChangeListener { _, has ->
-            background = if (has) GlassDrawable(alpha(textC, if (dark) 26 else 16), dp(20).toFloat(),
-                alpha(accent, 200), alpha(Color.WHITE, if (dark) 50 else 180)) else inset(20)
+            background = if (has) GlassDrawable(
+                if (dark) Color.rgb(52, 52, 52) else Color.rgb(228, 228, 232),
+                dp(14).toFloat(), Color.TRANSPARENT, Color.TRANSPARENT) else inset(14)
             if (has) Haptics.tick(this@MainActivity, 0.3f)
         }
     }
@@ -207,7 +208,7 @@ class MainActivity : Activity() {
     private var timeTv: TextView? = null
     private var previewWave: WaveView? = null
     private var settingsPage: String? = null
-    private var uiRadius = 28
+    private var uiRadius = 20
     private var uiFontScale = 1f
     private var hapticsOn = true
     private var hapticIntensity = 1f
@@ -274,9 +275,9 @@ class MainActivity : Activity() {
         RippleDrawable(ColorStateList.valueOf(alpha(accent, 60)), rounded(color, radius), rounded(Color.WHITE, radius))
 
     private fun card(): LinearLayout = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(18), dp(20), dp(18))
-        background = glass(cardC, uiRadius, if (dark) 235 else 242)
-        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(16) }
+        orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(16), dp(18), dp(16))
+        background = glass(cardC, uiRadius, if (dark) 232 else 246)
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) }
     }
     private fun tv(s: String, size: Float = 15f, bold: Boolean = false, a: Int = 255) = TextView(this).apply {
         text = s; textSize = size * uiFontScale; setTextColor(alpha(textC, a))
@@ -285,9 +286,8 @@ class MainActivity : Activity() {
         letterSpacing = if (size >= 24) -0.02f else -0.005f
         setLineSpacing(0f, 1.22f)
     }
-    private fun hairline() = View(this).apply {
-        setBackgroundColor(alpha(textC, if (dark) 30 else 22))
-        layoutParams = LinearLayout.LayoutParams(-1, max(1, dp(1) / 2)).apply { topMargin = dp(10); bottomMargin = dp(10) }
+    private fun hairline() = View(this).apply { // no divider lines: spacing only
+        layoutParams = LinearLayout.LayoutParams(-1, dp(2)).apply { topMargin = dp(6); bottomMargin = dp(6) }
     }
     private fun pressAnim(v: View) {
         v.setOnTouchListener { view, ev ->
@@ -300,10 +300,10 @@ class MainActivity : Activity() {
         }
     }
     private fun btn(s: String, primary: Boolean = false, onClick: () -> Unit) = Button(this).apply {
-        text = s; isAllCaps = false; textSize = 15.5f; minHeight = dp(52)
-        background = if (primary) GlassDrawable(buttonC, dp(26).toFloat(), alpha(Color.WHITE, 46),
-            alpha(Color.WHITE, 0)) else inset(26)
-        setTextColor(if (primary) Color.WHITE else textC)
+        text = s; isAllCaps = false; textSize = 15.5f; minHeight = dp(50)
+        background = if (primary) GlassDrawable(buttonC, dp(25).toFloat(),
+            Color.TRANSPARENT, Color.TRANSPARENT) else inset(25)
+        setTextColor(if (primary) (if (dark) Color.BLACK else Color.WHITE) else textC)
         typeface = Typeface.create("sans-serif-medium", Typeface.BOLD); letterSpacing = 0.01f
         stateListAnimator = null
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) }
@@ -313,7 +313,7 @@ class MainActivity : Activity() {
     private fun smallBtn(s: String, onClick: () -> Unit) = Button(this).apply {
         text = s; isAllCaps = false; textSize = 13.5f; minHeight = dp(44); minWidth = dp(44)
         setPadding(dp(14), 0, dp(14), 0)
-        background = inset(22)
+        background = inset(20)
         setTextColor(textC)
         typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         stateListAnimator = null
@@ -324,14 +324,127 @@ class MainActivity : Activity() {
     private fun switchRow(parent: LinearLayout, label: String, value: Boolean, onChange: (Boolean) -> Unit) {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = dp(52)
+            minimumHeight = dp(48)
         }
-        row.addView(tv(label, 15.5f).apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f) })
+        row.addView(tv(label, 15f).apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f) })
         row.addView(IosSwitch(this, value, accent, dark) { v -> onChange(v); updatePreview() })
         parent.addView(row)
         parent.addView(hairline().apply {
             (layoutParams as LinearLayout.LayoutParams).apply { topMargin = 0; bottomMargin = 0; leftMargin = dp(2) }
         })
+    }
+    /** Picture-element tiles: flat screenshot language (white bold icon + label
+     *  on dark gray), sized like the HTML toggle row — small, 3 per row.
+     *  On = white tile / black glyph; off = frosted gray tile / gray glyph. */
+    private fun elementTiles(parent: LinearLayout, items: List<Triple<String, String, Pair<Boolean, (Boolean) -> Unit>>>) {
+        var row: LinearLayout? = null
+        items.forEachIndexed { i, (icon, label, state) ->
+            if (i % 3 == 0) {
+                row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
+                }
+                parent.addView(row)
+            }
+            var on = state.first
+            val tile = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+                minimumHeight = dp(64); setPadding(dp(4), dp(10), dp(4), dp(10))
+                contentDescription = label
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
+                    if (i % 3 != 2) rightMargin = dp(8)
+                }
+            }
+            val iconTv = tv(icon, 20f, true).apply { gravity = Gravity.CENTER }
+            val labelTv = tv(label, 13f, true).apply {
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(5) }
+            }
+            tile.addView(iconTv); tile.addView(labelTv)
+            fun paint() {
+                tile.background = if (on) glass(if (dark) Color.WHITE else Color.rgb(28, 28, 30), 18)
+                    else glass(if (dark) Color.rgb(44, 44, 44) else Color.rgb(238, 238, 240), 18, if (dark) 205 else 235)
+                val fg = if (on) (if (dark) Color.BLACK else Color.WHITE) else alpha(textC, 165)
+                iconTv.setTextColor(fg); labelTv.setTextColor(fg)
+            }
+            paint(); pressAnim(tile)
+            tile.setOnClickListener {
+                on = !on
+                if (on) Haptics.toggleOn(this) else Haptics.toggleOff(this)
+                state.second(on); paint(); saveSettings(); updatePreview()
+            }
+            row!!.addView(tile)
+        }
+        // pad last row so tiles keep HTML-row width
+        val rem = items.size % 3
+        if (rem != 0) repeat(3 - rem) {
+            row!!.addView(Space(this).apply {
+                layoutParams = LinearLayout.LayoutParams(0, dp(64), 1f).apply { leftMargin = dp(8) }
+            })
+        }
+    }
+    /** Categorized template picker (flat tiles, HTML-row size). Default stays 经典大封面. */
+    private fun templatePicker(parent: LinearLayout) {
+        val cats = listOf(
+            "经典" to listOf(Triple("▧", "大封面", 0), Triple("◉", "黑胶", 1), Triple("◎", "居中", 2)),
+            "Folia" to listOf(
+                Triple("浮", "浮名", 3), Triple("流", "流光", 4), Triple("泡", "群唱", 5),
+                Triple("散", "心象", 6), Triple("阶", "云阶", 7), Triple("齿", "时计", 8),
+                Triple("彩", "凝彩", 9), Triple("籁", "商籁", 10), Triple("火", "花火", 11)),
+            "Apple Music" to listOf(Triple("", "模糊封面", 12)),
+            "动态排版" to listOf(Triple("巨", "巨字", 13), Triple("⌨", "打字机", 14), Triple("霓", "霓虹", 15)),
+            "黑胶频谱" to listOf(Triple("≋", "频谱黑胶", 16))
+        )
+        for ((cat, items) in cats) {
+            parent.addView(fieldLabel(cat))
+            elementTiles(parent, items.map { (icon, label, id) ->
+                Triple(icon, label, (style.template == id) to { _: Boolean ->
+                    style = style.copy(template = id); saveSettings()
+                    content.post { buildUi() }
+                })
+            })
+        }
+    }
+    /** Lyric font picker with live preview glyphs (system families only). */
+    private fun fontPicker(parent: LinearLayout) {
+        val fonts = listOf(
+            Triple("sans-serif", "黑体", 0), Triple("serif", "宋体", 1),
+            Triple("monospace", "等宽", 2), Triple("sans-serif-rounded", "圆体", 3),
+            Triple("cursive", "手写", 4), Triple("sans-serif-condensed", "窄体", 5))
+        var row: LinearLayout? = null
+        fonts.forEachIndexed { i, (family, label, id) ->
+            if (i % 3 == 0) {
+                row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
+                }
+                parent.addView(row)
+            }
+            val on = style.fontFamily == id
+            val tile = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+                minimumHeight = dp(64); setPadding(dp(4), dp(10), dp(4), dp(10))
+                background = if (on) glass(if (dark) Color.WHITE else Color.rgb(28, 28, 30), 18)
+                    else glass(if (dark) Color.rgb(44, 44, 44) else Color.rgb(238, 238, 240), 18, if (dark) 205 else 235)
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { if (i % 3 != 2) rightMargin = dp(8) }
+            }
+            val fg = if (on) (if (dark) Color.BLACK else Color.WHITE) else alpha(textC, 165)
+            tile.addView(tv("歌词 Aa", 17f, true).apply {
+                gravity = Gravity.CENTER; setTextColor(fg)
+                typeface = Typeface.create(family, Typeface.BOLD)
+            })
+            tile.addView(tv(label, 13f, true).apply {
+                gravity = Gravity.CENTER; setTextColor(fg)
+                layoutParams = LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(5) }
+            })
+            pressAnim(tile)
+            tile.setOnClickListener {
+                Haptics.selection(this)
+                style = style.copy(fontFamily = id, serif = id == 1)
+                saveSettings(); updatePreview(); content.post { buildUi() }
+            }
+            row!!.addView(tile)
+        }
     }
     // iOS segmented control (sliding thumb)
     private fun segmented(parent: LinearLayout, labels: List<String>, selected: Int, onPick: (Int) -> Unit) {
@@ -347,9 +460,9 @@ class MainActivity : Activity() {
     private fun slider(parent: LinearLayout, label: String, value: Float, min: Float, maxV: Float, fmt: (Float) -> String, onChange: (Float) -> Unit) {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = dp(52); setPadding(dp(2), dp(6), dp(2), dp(6))
+            minimumHeight = dp(48); setPadding(dp(2), dp(4), dp(2), dp(4))
         }
-        row.addView(tv(label, 15.5f).apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f) })
+        row.addView(tv(label, 15f).apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f) })
         val valueTv = tv(fmt(value), 14f, a = 140).apply {
             layoutParams = LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(6) }
         }
@@ -451,14 +564,14 @@ class MainActivity : Activity() {
     private fun section(parent: LinearLayout, key: String, title: String, summary: String, body: (LinearLayout) -> Unit) {
         val c = card()
         val head = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; minimumHeight = dp(48)
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; minimumHeight = dp(44)
         }
         val num = title.substringBefore(" ·").trim()
         val name = title.substringAfter("·", title).trim()
         val icon = when (key) { "s1" -> "♪"; "s2" -> "◎"; "s3" -> "▦"; "s4" -> "⤓"; "cover" -> "▧"; else -> "•" }
-        head.addView(tv(icon, 16f, true).apply {
-            gravity = Gravity.CENTER; setTextColor(accent); background = inset(19)
-            layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { rightMargin = dp(12) }
+        head.addView(tv(icon, 19f, true).apply {
+            gravity = Gravity.CENTER; setTextColor(textC)
+            layoutParams = LinearLayout.LayoutParams(dp(30), dp(34)).apply { rightMargin = dp(8) }
         })
         if (num.length == 1 && num[0].isDigit()) {
             head.addView(tv(num, 13f, true, 150).apply {
@@ -593,9 +706,10 @@ class MainActivity : Activity() {
             .putInt("customBg", customBg ?: Int.MIN_VALUE).putInt("customCard", customCard ?: Int.MIN_VALUE)
             .putInt("customAccent", customAccent ?: Int.MIN_VALUE).putInt("customButton", customButton ?: Int.MIN_VALUE)
             .putInt("res", res).putInt("fps", fps).putBoolean("normalize", normalize).putBoolean("fade", fade)
-            .putInt("uiRadius", uiRadius).putFloat("uiFontScale", uiFontScale)
+            .putInt("uiRadius", uiRadius).putBoolean("uiV6", true).putFloat("uiFontScale", uiFontScale)
             .putBoolean("hapticsOn", hapticsOn).putFloat("hapticIntensity", hapticIntensity)
             .putString("spotifyClientId", spotifyClientId).putInt("appearanceMode", appearanceMode).putBoolean("karaoke", style.karaoke)
+            .putInt("template", style.template).putInt("fontFamily", style.fontFamily)
             .putBoolean("previewAutoplay", previewAutoplay).putBoolean("previewSticky", previewSticky)
             .putBoolean("showTrans", style.showTrans).putBoolean("showSpectrum", style.showSpectrum)
             .putBoolean("showTonearm", style.showTonearm).putBoolean("liquefy", style.liquefy)
@@ -614,7 +728,7 @@ class MainActivity : Activity() {
             customAccent = col("customAccent"); customButton = col("customButton")
             res = sp.getInt("res", res); fps = sp.getInt("fps", fps)
             normalize = sp.getBoolean("normalize", normalize); fade = sp.getBoolean("fade", fade)
-            uiRadius = sp.getInt("uiRadius", uiRadius); uiFontScale = sp.getFloat("uiFontScale", uiFontScale)
+            uiRadius = sp.getInt("uiRadius", uiRadius); if (!sp.getBoolean("uiV6", false)) { if (uiRadius >= 30) uiRadius = 20 }; uiFontScale = sp.getFloat("uiFontScale", uiFontScale)
             appearanceMode = sp.getInt("appearanceMode", 1); spotifyClientId = sp.getString("spotifyClientId", "") ?: ""
             hapticsOn = sp.getBoolean("hapticsOn", true); hapticIntensity = sp.getFloat("hapticIntensity", 1f)
             previewAutoplay = sp.getBoolean("previewAutoplay", true); previewSticky = sp.getBoolean("previewSticky", true)
@@ -626,7 +740,8 @@ class MainActivity : Activity() {
                 darken = sp.getFloat("darken", 0.45f), fontScale = sp.getFloat("fontScale", 1f),
                 layout = sp.getInt("layout", 0), serif = sp.getBoolean("serif", false),
                 align = sp.getInt("align", 0), transFirst = sp.getBoolean("transFirst", false),
-                aspect = sp.getInt("aspect", 0), vertical = sp.getInt("aspect", 0) == 1)
+                aspect = sp.getInt("aspect", 0), vertical = sp.getInt("aspect", 0) == 1,
+                template = sp.getInt("template", 0), fontFamily = sp.getInt("fontFamily", 0))
         } catch (e: Exception) { }
         Haptics.enabled = hapticsOn; Haptics.intensity = hapticIntensity
     }
@@ -805,7 +920,7 @@ class MainActivity : Activity() {
             isVerticalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
         }
-        content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(18), dp(20), dp(104)) }
+        content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(16), dp(16), dp(100)) }
         scroll.addView(content); main.addView(scroll); root.addView(main)
 
         // iOS large title per tab
@@ -814,14 +929,14 @@ class MainActivity : Activity() {
             letterSpacing = 0.08f
             layoutParams = LinearLayout.LayoutParams(-2, -2)
         })
-        content.addView(tv(titles[tab], 32f, true).apply {
+        content.addView(tv(titles[tab], 33f, true).apply {
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) }
         })
         statusTv = tv(statusText(), 13.5f, a = 145).apply {
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) }
         }
         content.addView(statusTv)
-        content.addView(Space(this).apply { layoutParams = LinearLayout.LayoutParams(-1, dp(20)) })
+        content.addView(Space(this).apply { layoutParams = LinearLayout.LayoutParams(-1, dp(18)) })
 
         var stickyTopPad = dp(18)
         if (tab == 0) { // video preview only on generate tab; cover tab has none
@@ -837,7 +952,7 @@ class MainActivity : Activity() {
                     override fun getOutline(v: View, o: Outline) =
                         o.setRoundRect(0, 0, v.width, v.height, dp(28).toFloat())
                 }
-                clipToOutline = true; elevation = dp(6).toFloat()
+                clipToOutline = true; elevation = 0f
                 contentDescription = "视频预览，点按播放或暂停"
                 setOnClickListener { Haptics.click(this@MainActivity); togglePlay() }
             }
@@ -855,7 +970,7 @@ class MainActivity : Activity() {
                 content.addView(preview)
                 stickyTopPad = dp(18)
             }
-            content.setPadding(dp(20), stickyTopPad, dp(20), dp(104))
+            content.setPadding(dp(16), stickyTopPad, dp(16), dp(100))
 
             // No preview control card: pinned video only, tap video to play/pause.
             playBtn = null; timeTv = null; previewWave = null
@@ -866,17 +981,26 @@ class MainActivity : Activity() {
         // No sticky action: export lives in-flow at the end of the generate flow (section 4).
         // floating solid bottom nav, fully rounded capsule
         val navWrap = FrameLayout(this).apply {
-            layoutParams = FrameLayout.LayoutParams(-1, dp(62)).apply {
-                gravity = Gravity.BOTTOM; leftMargin = dp(20); rightMargin = dp(20); bottomMargin = dp(16)
+            layoutParams = FrameLayout.LayoutParams(-1, dp(66)).apply {
+                gravity = Gravity.BOTTOM; leftMargin = dp(34); rightMargin = dp(34); bottomMargin = dp(18)
             }
             outlineProvider = object : ViewOutlineProvider() {
                 override fun getOutline(v: View, o: Outline) =
-                    o.setRoundRect(0, 0, v.width, v.height, dp(31).toFloat())
+                    o.setRoundRect(0, 0, v.width, v.height, dp(33).toFloat())
             }
-            clipToOutline = true; elevation = dp(6).toFloat()
-            background = glass(cardC, 31, if (dark) 208 else 222)
+            clipToOutline = true; elevation = 0f
+            background = glass(if (dark) Color.rgb(30, 30, 30) else Color.WHITE, 33, if (dark) 208 else 232)
         }
-        // Solid nav surface (no frosted/liquid glass, no backdrop blur).
+        // Frosted nav: translucent material over scrolling content.
+        if (Build.VERSION.SDK_INT >= 31) {
+            val blurLayer = ImageView(this).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                setImageBitmap(bgView.snapshot(240, 80))
+                setRenderEffect(android.graphics.RenderEffect.createBlurEffect(28f, 28f, android.graphics.Shader.TileMode.CLAMP))
+                alpha = 0.85f
+            }
+            navWrap.addView(blurLayer, FrameLayout.LayoutParams(-1, -1))
+        }
         val nav = NavView(this, listOf("生成", "歌单", "封面", "我的设置"), tab, accent, textC) { i ->
             if (tab != i) { tab = i; if (i != 3) settingsPage = null; buildUi(animate = true, preserveScroll = false) }
         }
@@ -891,7 +1015,7 @@ class MainActivity : Activity() {
             else @Suppress("DEPRECATION") insets.systemWindowInsetBottom
             val keyboardOpen = imeBottom > dp(120)
             navWrap.visibility = if (keyboardOpen) View.GONE else View.VISIBLE
-            content.setPadding(dp(20), stickyTopPad, dp(20), if (keyboardOpen) dp(24) else dp(104))
+            content.setPadding(dp(16), stickyTopPad, dp(16), if (keyboardOpen) dp(24) else dp(100))
             insets
         }
         setContentView(root)
@@ -962,7 +1086,7 @@ class MainActivity : Activity() {
                 env = envelope; duration = pcm?.duration ?: song.duration
                 cueTimes = song.cues.map { it.t + offset }; accent = this@MainActivity.accent; fg = textC
                 layoutParams = LinearLayout.LayoutParams(-1, dp(72))
-                background = inset(20)
+                background = inset(14)
                 onSeek = { t -> player?.seekTo((t * 1000).toInt()); playTime = t; updatePreview(); invalidate() }
             }
             c.addView(wave)
@@ -1064,6 +1188,8 @@ class MainActivity : Activity() {
             }
             c.addView(fieldLabel("版式"))
             segmented(c, listOf("大封面", "黑胶", "居中字幕"), style.layout) { style = style.copy(layout = it) }
+            c.addView(fieldLabel("视频模板"))
+            templatePicker(c)
             c.addView(fieldLabel("画幅"))
             segmented(c, listOf("16:9", "9:16 竖屏", "1:1"), style.aspect) {
                 style = style.copy(aspect = it, vertical = it == 1)
@@ -1074,21 +1200,23 @@ class MainActivity : Activity() {
             }
             segmented(c, listOf("30fps", "60fps"), if (fps == 60) 1 else 0) { fps = if (it == 1) 60 else 30 }
             c.addView(fieldLabel("字体 / 对齐"))
-            segmented(c, listOf("黑体", "宋体"), if (style.serif) 1 else 0) { style = style.copy(serif = it == 1) }
+            fontPicker(c)
             segmented(c, listOf("左对齐", "居中", "右对齐"), style.align) { style = style.copy(align = it) }
             segmented(c, listOf("原文为主", "译文为主"), if (style.transFirst) 1 else 0) { style = style.copy(transFirst = it == 1) }
             slider(c, "背景模糊", style.blur, 0f, 120f, { "%.0f".format(it) }) { style = style.copy(blur = it) }
             slider(c, "背景压暗", style.darken, 0f, 0.9f, { "%.0f%%".format(it * 100) }) { style = style.copy(darken = it) }
             slider(c, "歌词字号", style.fontScale, 0.7f, 1.5f, { "%.0f%%".format(it * 100) }) { style = style.copy(fontScale = it) }
-            c.addView(hairline())
-            switchRow(c, "翻译", style.showTrans) { style = style.copy(showTrans = it) }
-            switchRow(c, "逐字卡拉OK", style.karaoke) { style = style.copy(karaoke = it) }
-            switchRow(c, "频谱", style.showSpectrum) { style = style.copy(showSpectrum = it) }
-            switchRow(c, "唱臂", style.showTonearm) { style = style.copy(showTonearm = it) }
-            switchRow(c, "液化背景", style.liquefy) { style = style.copy(liquefy = it) }
-            switchRow(c, "胶片颗粒", style.grain) { style = style.copy(grain = it) }
-            switchRow(c, "音量标准化", normalize) { normalize = it }
-            switchRow(c, "片头片尾淡入淡出", fade) { fade = it }
+            c.addView(fieldLabel("画面元素"))
+            elementTiles(c, listOf(
+                Triple("译", "翻译", style.showTrans to { v: Boolean -> style = style.copy(showTrans = v) }),
+                Triple("字", "逐字", style.karaoke to { v: Boolean -> style = style.copy(karaoke = v) }),
+                Triple("≋", "频谱", style.showSpectrum to { v: Boolean -> style = style.copy(showSpectrum = v) }),
+                Triple("◉", "唱臂", style.showTonearm to { v: Boolean -> style = style.copy(showTonearm = v) }),
+                Triple("◍", "液化", style.liquefy to { v: Boolean -> style = style.copy(liquefy = v) }),
+                Triple("✦", "胶片", style.grain to { v: Boolean -> style = style.copy(grain = v) }),
+                Triple("♫", "音量", normalize to { v: Boolean -> normalize = v }),
+                Triple("◐", "淡入淡出", fade to { v: Boolean -> fade = v })
+            ))
             slider(c, "片头淡入", fadeInSec, 0f, 3f, { "%.1f 秒".format(it) }) { fadeInSec = it }
             slider(c, "片尾淡出", fadeOutSec, 0f, 4f, { "%.1f 秒".format(it) }) { fadeOutSec = it }
             val wmEt = input("水印", style.watermark)
@@ -1226,7 +1354,8 @@ class MainActivity : Activity() {
                     val to = if (expLenSec > 0)
                         minOf(p.data.size, from + (expLenSec.toDouble() * p.sampleRate * p.channels).toInt())
                         else p.data.size
-                    Pcm(p.sampleRate, p.channels, p.data.copyOfRange(from, maxOf(from, to)))
+                    Pcm(p.sampleRate, p.channels, p.data.copyOfRange(from, maxOf(from, to)), p.sourceBitrate,
+                        p.floatData?.copyOfRange(from, maxOf(from, to)))
                 }
                 val shifted = song.copy(
                     duration = when {
@@ -1362,14 +1491,6 @@ class MainActivity : Activity() {
                 pressAnim(row); sp.addView(row)
             }
         }
-        // NetEase: no official personal OAuth API. Legitimate route only.
-        val ne = card(); content.addView(ne)
-        ne.addView(tv("网易云", 17f, true))
-        ne.addView(tv("网易云没有开放个人账号 OAuth，这里不收集账号、密码或 cookie。公开歌单直接粘贴到下面导入；想看自己的歌单，点开网易云把歌单设为公开并复制链接。", 13f, a = 150))
-        ne.addView(btn("打开网易云") {
-            try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://music.163.com/"))) }
-            catch (e: Exception) { status("打不开网易云") }
-        })
         val c = card(); content.addView(c)
         c.addView(tv("导入公开歌单", 17f, true))
         c.addView(tv("网易云 / QQ / Spotify 公开链接，不用登录。点一首直接生成。", 13f, a = 150))
@@ -1419,7 +1540,7 @@ class MainActivity : Activity() {
             playlistTracks.forEachIndexed { i, tr ->
                 val row = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                    minimumHeight = dp(52); setPadding(dp(2), dp(6), dp(2), dp(6))
+                    minimumHeight = dp(48); setPadding(dp(2), dp(4), dp(2), dp(4))
                 }
                 row.addView(ImageView(this).apply {
                     layoutParams = LinearLayout.LayoutParams(dp(52), dp(52)).apply { rightMargin = dp(12) }
@@ -1635,7 +1756,7 @@ class MainActivity : Activity() {
             settingsRow(g2, "✎", "水印 / 钩子", style.watermark, "watermark")
             settingsRow(g2, "◉", "震动与预览", if (hapticsOn) "震动开" else "震动关", "haptics")
             settingsRow(g2, "▤", "草稿", if (song.title.isEmpty()) "无" else song.title, "draft")
-            settingsRow(g2, "ⓘ", "关于", "0.0.4", "about", last = true)
+            settingsRow(g2, "ⓘ", "关于", "0.0.6", "about", last = true)
             return
         }
         when (page) {
@@ -1656,24 +1777,29 @@ class MainActivity : Activity() {
                 val c = card(); content.addView(c)
                 c.addView(fieldLabel("版式"))
                 segmented(c, listOf("大封面", "黑胶", "居中字幕"), style.layout) { style = style.copy(layout = it) }
-                switchRow(c, "翻译", style.showTrans) { style = style.copy(showTrans = it) }
-                switchRow(c, "逐字卡拉OK", style.karaoke) { style = style.copy(karaoke = it) }
-                switchRow(c, "频谱", style.showSpectrum) { style = style.copy(showSpectrum = it) }
-                switchRow(c, "唱臂", style.showTonearm) { style = style.copy(showTonearm = it) }
-                switchRow(c, "液化背景", style.liquefy) { style = style.copy(liquefy = it) }
-                switchRow(c, "胶片颗粒", style.grain) { style = style.copy(grain = it) }
+                c.addView(fieldLabel("视频模板"))
+                templatePicker(c)
+                c.addView(fieldLabel("画面元素"))
+                elementTiles(c, listOf(
+                    Triple("译", "翻译", style.showTrans to { v: Boolean -> style = style.copy(showTrans = v) }),
+                    Triple("字", "逐字", style.karaoke to { v: Boolean -> style = style.copy(karaoke = v) }),
+                    Triple("≋", "频谱", style.showSpectrum to { v: Boolean -> style = style.copy(showSpectrum = v) }),
+                    Triple("◉", "唱臂", style.showTonearm to { v: Boolean -> style = style.copy(showTonearm = v) }),
+                    Triple("◍", "液化", style.liquefy to { v: Boolean -> style = style.copy(liquefy = v) }),
+                    Triple("✦", "胶片", style.grain to { v: Boolean -> style = style.copy(grain = v) })
+                ))
                 slider(c, "背景模糊", style.blur, 0f, 120f, { "%.0f".format(it) }) { style = style.copy(blur = it) }
                 slider(c, "背景压暗", style.darken, 0f, 0.9f, { "%.0f%%".format(it * 100) }) { style = style.copy(darken = it) }
                 c.addView(btn("恢复画面默认") {
                     style = style.copy(showTrans = true, showSpectrum = true, showTonearm = false,
-                        liquefy = false, grain = false, blur = 55f, darken = 0.45f, layout = 0); buildUi()
+                        liquefy = false, grain = false, blur = 55f, darken = 0.45f, layout = 0, template = 0, fontFamily = 0, serif = false); buildUi()
                 })
             }
             "lyric" -> {
                 subHeader("歌词")
                 val c = card(); content.addView(c)
                 c.addView(fieldLabel("字体"))
-                segmented(c, listOf("黑体", "宋体"), if (style.serif) 1 else 0) { style = style.copy(serif = it == 1) }
+                fontPicker(c)
                 c.addView(fieldLabel("对齐"))
                 segmented(c, listOf("左对齐", "居中", "右对齐"), style.align) { style = style.copy(align = it) }
                 c.addView(fieldLabel("翻译模式"))
@@ -1740,7 +1866,7 @@ class MainActivity : Activity() {
                 subHeader("关于")
                 val c = card(); content.addView(c)
                 c.addView(tv("hANDs#dB", 20f, true))
-                c.addView(tv("版本 0.0.4\nKotlin 原生，Whisper tiny 内置离线对齐。\n音频本地上传，不提供在线下载。\n默认纯黑底 · 2K 60fps · 大封面 · 翻译+频谱 · 水印 @hANDs_dB", 13.5f, a = 170))
+                c.addView(tv("版本 0.0.6\nKotlin 原生，Whisper tiny 内置离线对齐。\n音频本地上传，不提供在线下载。\n默认纯黑底 · 2K 60fps · 大封面 · 翻译+频谱 · 水印 @hANDs_dB", 13.5f, a = 170))
             }
         }
     }

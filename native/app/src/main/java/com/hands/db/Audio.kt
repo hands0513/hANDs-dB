@@ -8,7 +8,10 @@ import android.net.Uri
 import java.nio.ByteBuffer
 import kotlin.math.*
 
-class Pcm(val sampleRate: Int, val channels: Int, val data: ShortArray) {
+class Pcm(val sampleRate: Int, val channels: Int, val data: ShortArray,
+          val sourceBitrate: Int = 0, val floatData: FloatArray? = null) {
+    // Source sample rate / channels are kept as-is (never downsampled);
+    // floatData preserves float/hi-res decoder output for export encoding.
     val duration get() = data.size.toDouble() / channels / sampleRate
     // mono envelope, 100 bins/sec, RMS
     fun envelope(): FloatArray {
@@ -48,9 +51,12 @@ fun decodePcm(ctx: Context, uri: Uri): Pcm? {
     ex.selectTrack(track)
     val codec = MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME)!!)
     codec.configure(fmt, null, null, 0); codec.start()
-    val sr = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-    val ch = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+    var sr = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+    var ch = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+    val srcBitrate = try { fmt.getInteger(MediaFormat.KEY_BIT_RATE) } catch (e: Exception) { 0 }
+    var pcmEncoding = android.media.AudioFormat.ENCODING_PCM_16BIT
     val chunks = mutableListOf<ShortArray>(); var total = 0
+    val floatChunks = mutableListOf<FloatArray>()
     val info = MediaCodec.BufferInfo(); var done = false; var inputDone = false
     while (!done) {
         if (!inputDone) {
@@ -63,10 +69,25 @@ fun decodePcm(ctx: Context, uri: Uri): Pcm? {
             }
         }
         val outIdx = codec.dequeueOutputBuffer(info, 10000)
-        if (outIdx >= 0) {
+        if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+            val of = codec.outputFormat
+            try { sr = of.getInteger(MediaFormat.KEY_SAMPLE_RATE) } catch (e: Exception) { }
+            try { ch = of.getInteger(MediaFormat.KEY_CHANNEL_COUNT) } catch (e: Exception) { }
+            try { pcmEncoding = of.getInteger(MediaFormat.KEY_PCM_ENCODING) } catch (e: Exception) { }
+        } else if (outIdx >= 0) {
             val buf = codec.getOutputBuffer(outIdx)!!
             buf.position(info.offset); buf.limit(info.offset + info.size)
-            val shorts = ShortArray(info.size / 2); buf.asShortBuffer().get(shorts)
+            val shorts: ShortArray
+            if (pcmEncoding == android.media.AudioFormat.ENCODING_PCM_FLOAT) {
+                val floats = FloatArray(info.size / 4); buf.asFloatBuffer().get(floats)
+                floatChunks.add(floats)
+                shorts = ShortArray(floats.size) { (floats[it] * 32767f).toInt().coerceIn(-32768, 32767).toShort() }
+            } else if (pcmEncoding == android.media.AudioFormat.ENCODING_PCM_8BIT) {
+                val bytes = ByteArray(info.size); buf.get(bytes)
+                shorts = ShortArray(bytes.size) { ((bytes[it].toInt() and 0xFF) - 128 shl 8).toShort() }
+            } else {
+                shorts = ShortArray(info.size / 2); buf.asShortBuffer().get(shorts)
+            }
             chunks.add(shorts); total += shorts.size
             codec.releaseOutputBuffer(outIdx, false)
             if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) done = true
@@ -75,7 +96,12 @@ fun decodePcm(ctx: Context, uri: Uri): Pcm? {
     codec.stop(); codec.release(); ex.release()
     val data = ShortArray(total); var pos = 0
     for (c in chunks) { c.copyInto(data, pos); pos += c.size }
-    return Pcm(sr, ch, data)
+    val floatData = if (floatChunks.isNotEmpty()) {
+        val fd = FloatArray(total); var fp = 0
+        for (c in floatChunks) { c.copyInto(fd, fp); fp += c.size }
+        fd
+    } else null
+    return Pcm(sr, ch, data, srcBitrate, floatData)
 }
 
 // Alignment pipeline (ideas from MiliKara/Versecraft: vocal-onset anchoring):

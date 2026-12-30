@@ -76,15 +76,14 @@ class GlassDrawable(
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     override fun draw(cv: Canvas) {
         val r = RectF(bounds)
-        p.shader = null // solid surface only, gradientTo intentionally ignored
-        p.style = Paint.Style.FILL; p.color = fill
+        // Frosted material: translucent fill with a soft vertical light falloff
+        // (lighter at top, settling to the fill). No border, no arc, no shadow.
+        val top = Color.argb(Color.alpha(fill),
+            min(255, Color.red(fill) + 14), min(255, Color.green(fill) + 14), min(255, Color.blue(fill) + 14))
+        p.shader = LinearGradient(0f, r.top, 0f, r.bottom, top, fill, Shader.TileMode.CLAMP)
+        p.style = Paint.Style.FILL
         cv.drawRoundRect(r, radiusPx, radiusPx, p)
         p.shader = null
-        // Clean solid surface: no specular arc/highlight curve, only a subtle hairline edge.
-        p.style = Paint.Style.STROKE; p.strokeWidth = max(1f, radiusPx / 28f)
-        val inset = p.strokeWidth / 2
-        p.color = stroke
-        cv.drawRoundRect(RectF(r.left + inset, r.top + inset, r.right - inset, r.bottom - inset), radiusPx, radiusPx, p)
     }
     override fun setAlpha(alpha: Int) { p.alpha = alpha }
     override fun setColorFilter(cf: ColorFilter?) { p.colorFilter = cf }
@@ -95,21 +94,14 @@ class GlassDrawable(
 class BgView(ctx: Context, private val bg: Int, private val accent: Int, private val dark: Boolean) : View(ctx) {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     override fun onDraw(cv: Canvas) {
-        // iOS material backdrop: solid base + one very soft blurred accent
-        // halo (gaussian-like radial falloff) so translucent cards/nav/buttons
-        // have something to blur over. Content layer stays clear.
-        p.shader = null; p.color = bg
+        p.shader = null; p.color = bg // pure black base
         cv.drawRect(0f, 0f, width.toFloat(), height.toFloat(), p)
-        val r = max(width, height) * 0.85f
-        p.shader = RadialGradient(width * 0.82f, -height * 0.08f, r,
-            intArrayOf(withAlpha(accent, if (dark) 34 else 26), Color.TRANSPARENT),
-            floatArrayOf(0f, 1f), Shader.TileMode.CLAMP)
-        cv.drawRect(0f, 0f, width.toFloat(), height.toFloat(), p)
-        p.shader = RadialGradient(width * 0.08f, height * 1.02f, r * 0.8f,
-            intArrayOf(withAlpha(if (dark) Color.WHITE else Color.BLACK, if (dark) 14 else 10), Color.TRANSPARENT),
-            floatArrayOf(0f, 1f), Shader.TileMode.CLAMP)
-        cv.drawRect(0f, 0f, width.toFloat(), height.toFloat(), p)
-        p.shader = null
+        if (dark) { // faint top light so translucent frosted cards read as material
+            p.shader = RadialGradient(width * 0.5f, -height * 0.12f, width * 0.95f,
+                intArrayOf(Color.argb(26, 255, 255, 255), Color.TRANSPARENT), null, Shader.TileMode.CLAMP)
+            cv.drawRect(0f, 0f, width.toFloat(), height.toFloat(), p)
+            p.shader = null
+        }
     }
     /** Small bitmap of this ambience, used as the real-blur backdrop for the nav bar. */
     fun snapshot(w: Int, h: Int): Bitmap {
@@ -154,11 +146,7 @@ class IosSwitch(ctx: Context, checked: Boolean, private val accent: Int, private
         val tw = thumbD + stretchPx
         val left = (cx - tw / 2).coerceIn(2 * d - stretchPx * frac, trackW - 2 * d - tw + stretchPx * (1 - frac))
         // thumb shadow + body + specular top
-        p.setShadowLayer(3.5f * d, 0f, 2f * d, withAlpha(Color.BLACK, 90))
-        p.color = Color.WHITE
-        cv.drawRoundRect(RectF(left, cy - thumbD / 2, left + tw, cy + thumbD / 2), thumbD / 2, thumbD / 2, p)
-        p.clearShadowLayer()
-        p.style = Paint.Style.STROKE; p.strokeWidth = max(1f, d * 0.6f); p.color = withAlpha(Color.BLACK, 18)
+        p.color = mixColor(Color.WHITE, if (dark) Color.BLACK else Color.WHITE, frac.coerceIn(0f, 1f))
         cv.drawRoundRect(RectF(left, cy - thumbD / 2, left + tw, cy + thumbD / 2), thumbD / 2, thumbD / 2, p)
         p.style = Paint.Style.FILL
     }
@@ -261,10 +249,8 @@ class IosSlider(ctx: Context, value: Float, private val min: Float, private val 
             val bw = max(44 * d, textP.measureText(label) + 22 * d); val bh = 28 * d
             val bx = tx.coerceIn(bw / 2 + 2 * d, width - bw / 2 - 2 * d)
             val by = trackY - 24 * d - bh
-            p.setShadowLayer(6 * d, 0f, 3 * d, withAlpha(Color.BLACK, 80))
             p.color = if (dark) Color.rgb(44, 44, 48) else Color.WHITE
             cv.drawRoundRect(RectF(bx - bw / 2, by, bx + bw / 2, by + bh), 14 * d, 14 * d, p)
-            p.clearShadowLayer()
             p.color = accent
             val tri = Path().apply {
                 moveTo(tx - 6 * d, by + bh - d); lineTo(tx + 6 * d, by + bh - d); lineTo(tx, by + bh + 6 * d); close()
@@ -274,14 +260,10 @@ class IosSlider(ctx: Context, value: Float, private val min: Float, private val 
             textP.color = fg
             cv.drawText(label, bx, by + bh / 2 - (textP.descent() + textP.ascent()) / 2, textP)
         }
-        // thumb: large, soft shadow, specular
+        // thumb: large flat white, no shadow/border
         val r = 14 * d * thumbScale
-        p.setShadowLayer(5 * d, 0f, 2.5f * d, withAlpha(Color.BLACK, 110))
         p.color = Color.WHITE
         cv.drawCircle(tx, trackY, r, p)
-        p.clearShadowLayer()
-        p.style = Paint.Style.STROKE; p.strokeWidth = max(1f, d * 0.6f); p.color = withAlpha(Color.BLACK, 22)
-        cv.drawCircle(tx, trackY, r - p.strokeWidth / 2, p); p.style = Paint.Style.FILL
     }
     private fun setFromX(x: Float) {
         val pad = 16 * d
@@ -345,22 +327,16 @@ class SegmentedView(ctx: Context, private val labels: List<String>, selected: In
     }
     init { isClickable = true }
     override fun onMeasure(wSpec: Int, hSpec: Int) =
-        setMeasuredDimension(MeasureSpec.getSize(wSpec), (44 * d).roundToInt())
+        setMeasuredDimension(MeasureSpec.getSize(wSpec), (42 * d).roundToInt())
     override fun onDraw(cv: Canvas) {
         val r = height / 2f
         p.style = Paint.Style.FILL
-        p.color = if (dark) Color.rgb(36,36,38) else Color.rgb(233,233,236)
+        p.color = if (dark) Color.rgb(42,42,42) else Color.rgb(238,238,240)
         cv.drawRoundRect(RectF(0f, 0f, width.toFloat(), height.toFloat()), r, r, p)
-        p.style = Paint.Style.STROKE; p.strokeWidth = max(1f, d * 0.6f)
-        p.color = withAlpha(fg, if (dark) 30 else 22)
-        cv.drawRoundRect(RectF(0.5f, 0.5f, width - 0.5f, height - 0.5f), r, r, p)
-        p.style = Paint.Style.FILL
         val segW = (width - 6 * d) / labels.size
         val tx = 3 * d + thumbFrac * segW
-        p.setShadowLayer(4 * d, 0f, 2 * d, withAlpha(Color.BLACK, if (dark) 120 else 55))
-        p.color = if (dark) Color.rgb(58, 58, 62) else Color.WHITE
+        p.color = if (dark) Color.rgb(64, 64, 64) else Color.WHITE
         cv.drawRoundRect(RectF(tx, 3 * d, tx + segW, height - 3 * d), (height - 6 * d) / 2, (height - 6 * d) / 2, p)
-        p.clearShadowLayer()
         p.style = Paint.Style.FILL
         labels.forEachIndexed { i, label ->
             val cx = 3 * d + segW * i + segW / 2
@@ -368,11 +344,6 @@ class SegmentedView(ctx: Context, private val labels: List<String>, selected: In
                 if (i == sel) Typeface.BOLD else Typeface.NORMAL)
             textP.color = if (i == sel) fg else withAlpha(fg, 165)
             cv.drawText(label, cx, height / 2f - (textP.descent() + textP.ascent()) / 2, textP)
-            if (i > 0 && i != sel && i - 1 != sel) { // hairline separators between unselected
-                p.color = withAlpha(fg, 36)
-                val sx = 3 * d + segW * i
-                cv.drawRect(sx - d * 0.4f, height * 0.28f, sx + d * 0.4f, height * 0.72f, p)
-            }
         }
     }
     override fun onTouchEvent(ev: MotionEvent): Boolean {
@@ -410,10 +381,8 @@ class NavView(ctx: Context, private val labels: List<String>, selected: Int,
         val capW = segW - 14 * d
         val cx = segW * capFrac + segW / 2
         p.style = Paint.Style.FILL
-        p.color = withAlpha(fg, 30)
-        cv.drawRoundRect(RectF(cx - capW / 2, 7 * d, cx + capW / 2, height - 7 * d), 24 * d, 24 * d, p)
-        p.style = Paint.Style.STROKE; p.strokeWidth = max(1f, d * 0.6f); p.color = withAlpha(fg, 22)
-        cv.drawRoundRect(RectF(cx - capW / 2, 7 * d, cx + capW / 2, height - 7 * d), 24 * d, 24 * d, p)
+        p.color = withAlpha(fg, 22)
+        cv.drawRoundRect(RectF(cx - capW / 2, 7 * d, cx + capW / 2, height - 7 * d), 26 * d, 26 * d, p)
         labels.forEachIndexed { i, label ->
             val ix = segW * i + segW / 2
             val color = if (i == sel) accent else withAlpha(fg, 150)
@@ -424,7 +393,7 @@ class NavView(ctx: Context, private val labels: List<String>, selected: Int,
         }
     }
     private fun drawIcon(cv: Canvas, kind: Int, cx: Float, cy: Float, color: Int) {
-        p.style = Paint.Style.STROKE; p.strokeWidth = 1.9f * d; p.strokeCap = Paint.Cap.ROUND
+        p.style = Paint.Style.STROKE; p.strokeWidth = 2.2f * d; p.strokeCap = Paint.Cap.ROUND
         p.strokeJoin = Paint.Join.ROUND; p.color = color
         when (kind) {
             0 -> { // music note
