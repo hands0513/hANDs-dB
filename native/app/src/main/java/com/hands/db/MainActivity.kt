@@ -1,6 +1,7 @@
 package com.hands.db
 
 import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.Dialog
@@ -214,6 +215,7 @@ class MainActivity : Activity() {
     }
     private var song = Song()
     private var pcm: Pcm? = null
+    private var audioName: String = ""
     private var style = Style()
     private var res = 1440; private var fps = 60
     private var videoBitrateTier = 1 // 0 流畅 1 主流(默认) 2 高码率 3 极致
@@ -262,6 +264,7 @@ class MainActivity : Activity() {
     private var playlistName = ""; private var playlistTracks: List<PlaylistTrack> = emptyList(); private var playlistLink = ""
     private val playlistThumbs = HashMap<String, Bitmap>()
     private var spotifyClientId = ""
+    private var aiBaseUrl = ""; private var aiModel = "" // custom AI (key encrypted separately)
     private var spotifyPlaylists: List<Triple<String, String, String>> = emptyList() // id,name,cover
     private var transSource = "—"
     private var linkText = ""
@@ -507,8 +510,14 @@ class MainActivity : Activity() {
             Triple("散", "心象", 6), Triple("阶", "云阶", 7), Triple("齿", "时计", 8),
             Triple("彩", "凝彩", 9), Triple("籁", "商籁", 10), Triple("火", "花火", 11)),
         "Apple Music" to listOf(Triple("▧", "模糊封面", 12)),
-        "动态排版" to listOf(Triple("巨", "巨字", 13), Triple("⌨", "打字机", 14), Triple("霓", "霓虹", 15)),
-        "黑胶频谱" to listOf(Triple("≋", "频谱黑胶", 16))
+        "动态排版" to listOf(
+            Triple("巨", "巨字", 13), Triple("⌨", "打字机", 14), Triple("霓", "霓虹", 15),
+            Triple("B", "Brat", 17), Triple("墙", "文字墙", 18), Triple("记", "备忘录", 19)),
+        "氛围手绘" to listOf(
+            Triple("码", "代码雨", 20), Triple("粉", "粉笔", 21), Triple("蜡", "蜡笔", 22)),
+        "频谱" to listOf(Triple("≋", "频谱黑胶", 16), Triple("环", "频谱环", 23)),
+        "热门" to listOf(Triple("▶", "播放器卡", 24), Triple("∞", "Canvas 循环", 25))
+        // AI MV (26) is NOT a template: it has its own bottom tab.
     )
     // Font picker categories by language; ids encode language+style
     // (0-5 中文, 10-15 English, 20-23 日本語, 30-33 한국어), system families only.
@@ -565,7 +574,7 @@ class MainActivity : Activity() {
 
     /** Second-level picker sheet (bottom, floating rounded card). The pinned
      *  preview stays visible above it, so picks preview live. */
-    private fun showPickerSheet(title: String, build: (LinearLayout) -> Unit) {
+    private fun showPickerSheet(title: String, build: (LinearLayout) -> Unit): Dialog {
         lateinit var dialog: Dialog
         val sheet = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setPadding(dp(22), dp(12), dp(22), dp(20))
@@ -614,6 +623,7 @@ class MainActivity : Activity() {
         sheet.alpha = 0f; sheet.translationY = dp(64).toFloat()
         sheet.animate().alpha(1f).translationY(0f).setDuration(340)
             .setInterpolator(OvershootInterpolator(0.55f)).start()
+        return dialog
     }
 
     /** One selectable row inside a picker sheet; returns its repaint lambda so
@@ -669,7 +679,6 @@ class MainActivity : Activity() {
                         Haptics.selection(this@MainActivity)
                         style = style.copy(template = id); saveSettings()
                         entryValue.text = templateName()
-                        if (id == 26) ensureAiEditImages()
                         paints.forEach { it() }
                         transitionPreview()
                     }
@@ -677,26 +686,153 @@ class MainActivity : Activity() {
             }
         }
     }
-    private var aiEditLoadingKey = ""
-    /** AI剪辑 template: generate/cache section images once per song. */
-    private fun ensureAiEditImages() {
-        if (song.title.isEmpty() || style.aiImages.isNotEmpty()) return
+    private var footageLoadingKey = ""
+    /** AI MV · 实景混剪: real free-license footage per lyric section, cached
+     *  once per song, with credit lines kept for 素材来源. */
+    private fun ensureRealFootage() {
+        if (song.title.isEmpty() || style.footageImages.isNotEmpty()) return
         val key = song.title + "|" + song.artist
-        if (aiEditLoadingKey == key) return
-        aiEditLoadingKey = key
-        status("AI 剪辑：分析歌词生成段落图片…")
+        if (footageLoadingKey == key) return
+        footageLoadingKey = key
+        status("AI MV：按歌词情绪找实景素材…")
         thread {
-            val imgs = try {
-                pollinationsAiEditImages(song, cacheDir) { msg -> runOnUiThread { status(msg) } }
+            val footage = try {
+                realFootageImages(song, cacheDir, aiConfig(), style.footageStyle) { msg -> runOnUiThread { status(msg) } }
             } catch (e: Exception) { emptyList() }
             runOnUiThread {
-                aiEditLoadingKey = ""
-                if (imgs.isNotEmpty()) {
-                    style = style.copy(aiImages = imgs)
-                    status("AI 剪辑图片就绪（${imgs.size} 段，已缓存）")
+                footageLoadingKey = ""
+                if (footage.isNotEmpty()) {
+                    style = style.copy(footageImages = footage.map { it.bmp },
+                        footageCredits = footage.map { it.credit })
+                    status("实景素材就绪（${footage.size} 段，已缓存；来源见导出栏「素材来源」）")
                     transitionPreview()
-                } else status("AI 图片生成失败，先用专辑融化背景")
+                } else status("实景素材没找到，先用专辑融化背景")
             }
+        }
+    }
+    private fun clearFootageCache() {
+        try {
+            val keyBase = (song.title + "|" + song.artist + "|" + style.footageStyle).hashCode().toUInt().toString(16)
+            val dir = File(cacheDir, "real-footage")
+            for (i in 0 until 4) {
+                File(dir, "$keyBase-$i.jpg").delete(); File(dir, "$keyBase-$i.txt").delete()
+            }
+        } catch (e: Exception) { }
+    }
+    private fun showFootageCredits() {
+        val credits = style.footageCredits
+        val text = if (credits.isEmpty()) "还没有实景素材。切到「AI MV · 实景混剪」模板后会自动按歌词找素材。"
+            else credits.mapIndexed { i, c -> "${i + 1}. $c" }.joinToString("\n\n") +
+                "\n\n素材为真实图片/视频帧，来自 Wikimedia Commons / Openverse 的 CC0、Public domain 或 CC BY 授权；发布时请保留署名。"
+        AlertDialog.Builder(this).setTitle("素材来源").setMessage(text)
+            .setPositiveButton("复制署名") { _, _ ->
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("footage credits", text))
+                status("署名已复制")
+            }
+            .setNegativeButton("关闭", null).show()
+    }
+    /** Footage style preset/custom: biases real-footage search keywords and
+     *  the render grade; refetches (cache is per-style). Never generates. */
+    private fun applyFootageStyle(newStyle: String) {
+        style = style.copy(footageStyle = newStyle,
+            footageImages = emptyList(), footageCredits = emptyList())
+        saveSettings()
+        status(if (newStyle.isEmpty()) "素材风格：按歌词自动" else "素材风格：$newStyle")
+        transitionPreview()
+        if (song.title.isNotEmpty()) ensureRealFootage()
+    }
+
+    /** AI command window: MV production commands ONLY. Local rules first;
+     *  a configured custom AI may only map free text onto the same whitelist
+     *  of actions. Anything else is refused with examples. */
+    private fun runMvCommand(raw: String) {
+        val cmd = raw.trim()
+        if (cmd.isEmpty()) return
+        fun done(msg: String) {
+            saveSettings(); resizePreview(); transitionPreview(); status("指令：$msg")
+        }
+        val presets = listOf("夜景霓虹", "海边日落", "雨天街道", "山野公路",
+            "复古胶片", "黑白极简", "森林晨雾", "城市天台")
+        when {
+            cmd.contains("导出") || cmd.contains("生成视频") -> { status("指令：导出"); exportVideo() }
+            cmd.contains("播放") || cmd.contains("暂停") -> { togglePlay(); done("播放/暂停") }
+            cmd.contains("换一批") || cmd.contains("换素材") || cmd.contains("重新找") -> {
+                clearFootageCache()
+                style = style.copy(footageImages = emptyList(), footageCredits = emptyList())
+                ensureRealFootage(); done("换一批实景素材")
+            }
+            cmd.contains("找素材") || cmd.contains("实景") -> { ensureRealFootage(); done("找实景素材") }
+            cmd.contains("来源") || cmd.contains("署名") -> showFootageCredits()
+            presets.any { cmd.contains(it) || cmd.contains(it.take(2)) } -> {
+                val p = presets.first { cmd.contains(it) || cmd.contains(it.take(2)) }
+                applyFootageStyle(p)
+            }
+            cmd.contains("风格") -> {
+                val custom = cmd.substringBefore("风格").trim()
+                    .removePrefix("换").removePrefix("用").removePrefix("要").trim()
+                if (custom.isNotEmpty()) applyFootageStyle(custom)
+                else status("指令：说清风格，如「老城区黄昏风格」")
+            }
+            cmd.contains("字幕大") || cmd.contains("歌词大") || cmd.contains("字大") -> {
+                style = style.copy(fontScale = (style.fontScale + 0.1f).coerceAtMost(1.5f)); done("歌词字号加大")
+            }
+            cmd.contains("字幕小") || cmd.contains("歌词小") || cmd.contains("字小") -> {
+                style = style.copy(fontScale = (style.fontScale - 0.1f).coerceAtLeast(0.7f)); done("歌词字号减小")
+            }
+            cmd.contains("频谱") -> {
+                style = style.copy(showSpectrum = !cmd.contains("关")); done("频谱${if (style.showSpectrum) "开" else "关"}")
+            }
+            cmd.contains("翻译") -> {
+                style = style.copy(showTrans = !cmd.contains("关")); done("翻译${if (style.showTrans) "开" else "关"}")
+            }
+            cmd.contains("逐字") -> {
+                style = style.copy(karaoke = !cmd.contains("关")); done("逐字${if (style.karaoke) "开" else "关"}")
+            }
+            cmd.contains("竖屏") -> {
+                style = style.copy(aspect = 1, vertical = true); res = 1080; fps = 60; done("竖屏 9:16")
+            }
+            cmd.contains("横屏") -> {
+                style = style.copy(aspect = 0, vertical = false); res = 1440; fps = 60; done("横屏 2K60")
+            }
+            cmd.contains("水印") -> {
+                val wm = cmd.substringAfter("水印").trim().removePrefix("改成").removePrefix("换成").trim()
+                style = style.copy(watermark = wm); done("水印 ${wm.ifEmpty { "（关）" }}")
+            }
+            cmd.contains("提前") -> { offset -= 0.2f; done("歌词提前 0.2s（偏移 ${"%.2f".format(offset)}s）") }
+            cmd.contains("延后") || cmd.contains("推迟") -> {
+                offset += 0.2f; done("歌词延后 0.2s（偏移 ${"%.2f".format(offset)}s）")
+            }
+            aiConfig().valid -> {
+                status("指令理解中…")
+                thread {
+                    val action = try {
+                        aiChat(aiConfig(),
+                            "Map this MV production command to exactly ONE token from: " +
+                            "export, play, refetch, credits, bigger-lyrics, smaller-lyrics, " +
+                            "spectrum-on, spectrum-off, portrait, landscape, style:<custom style words>, none. " +
+                            "Command: $cmd\nOutput only the token.")?.trim() ?: "none"
+                    } catch (e: Exception) { "none" }
+                    runOnUiThread {
+                        when {
+                            action.startsWith("style:") ->
+                                applyFootageStyle(action.removePrefix("style:").trim())
+                            action == "export" -> exportVideo()
+                            action == "play" -> togglePlay()
+                            action == "refetch" -> runMvCommand("换一批素材")
+                            action == "credits" -> showFootageCredits()
+                            action == "bigger-lyrics" -> runMvCommand("字幕大一点")
+                            action == "smaller-lyrics" -> runMvCommand("字幕小一点")
+                            action == "spectrum-on" -> runMvCommand("开频谱")
+                            action == "spectrum-off" -> runMvCommand("关频谱")
+                            action == "portrait" -> runMvCommand("竖屏")
+                            action == "landscape" -> runMvCommand("横屏")
+                            else -> status("只支持 MV 制作指令：换素材、夜景风格、字幕大一点、横屏、导出…")
+                        }
+                    }
+                }
+            }
+            else -> status("只支持 MV 制作指令：换素材、夜景风格、字幕大一点、横屏、导出…")
         }
     }
     private fun showFontPicker(entryValue: TextView) {
@@ -878,6 +1014,9 @@ class MainActivity : Activity() {
             .setInterpolator(OvershootInterpolator(0.55f)).start()
     }
     private val sectionViews = mutableMapOf<String, Pair<LinearLayout, TextView>>()
+    // Live refs to section header summaries so value changes update in place
+    // (animated) instead of rebuilding the whole page just to refresh a label.
+    private val sectionSummaryViews = mutableMapOf<String, TextView>()
     private fun closeSectionAnimated(key: String) {
         val (box, chev) = sectionViews[key] ?: return
         if (box.visibility != View.VISIBLE) return
@@ -914,10 +1053,14 @@ class MainActivity : Activity() {
             })
         }
         head.addView(tv(name, 17f, true).apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f) })
-        if (summary.isNotEmpty()) head.addView(tv(summary, 12.5f, a = 150).apply {
-            maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
-            layoutParams = LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(6) }
-        })
+        if (summary.isNotEmpty()) {
+            val summaryTv = tv(summary, 12.5f, a = 150).apply {
+                maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(6) }
+            }
+            sectionSummaryViews[key] = summaryTv
+            head.addView(summaryTv)
+        } else sectionSummaryViews.remove(key)
         val chevron = tv("›", 22f, a = 140).apply {
             rotation = if (key in collapsed) 0f else 90f
         }
@@ -1037,6 +1180,11 @@ class MainActivity : Activity() {
     private val previewCanvas = Canvas().apply {
         drawFilter = PaintFlagsDrawFilter(0, Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     }
+    /** AI MV is its own bottom tab, not a template: on that tab rendering and
+     *  export always use the real-footage montage (26); the 生成 tab keeps
+     *  whatever template was picked there. */
+    private fun effectiveStyle(): Style =
+        if (tab == 3) style.copy(template = 26) else style
     private fun updatePreview() {
         val pv = preview ?: return
         if (pv.parent == null) return
@@ -1046,7 +1194,7 @@ class MainActivity : Activity() {
             bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888); previewBmp = bmp
         }
         val cv = previewCanvas.apply { setBitmap(bmp) }
-        drawFrame(cv, w, h, song, playTime + offset, style, spectrumAt(playTime))
+        drawFrame(cv, w, h, song, playTime + offset, effectiveStyle(), spectrumAt(playTime))
         if (pv.drawable == null) pv.setImageBitmap(bmp) else pv.invalidate()
     }
 
@@ -1058,8 +1206,8 @@ class MainActivity : Activity() {
             .putInt("res", res).putInt("fps", fps).putInt("videoBitrateTier", videoBitrateTier).putInt("audioBitrateKbps", audioBitrateKbps).putBoolean("accordionExclusive", accordionExclusive).putBoolean("normalize", normalize).putBoolean("fade", fade)
             .putInt("uiRadius", uiRadius).putBoolean("uiV6", true).putFloat("uiFontScale", uiFontScale)
             .putBoolean("hapticsOn", hapticsOn).putFloat("hapticIntensity", hapticIntensity)
-            .putString("spotifyClientId", spotifyClientId).putInt("appearanceMode", appearanceMode).putBoolean("karaoke", style.karaoke)
-            .putInt("template", style.template).putInt("fontFamily", style.fontFamily)
+            .putString("spotifyClientId", spotifyClientId).putString("aiBaseUrl", aiBaseUrl).putString("aiModel", aiModel).putInt("appearanceMode", appearanceMode).putBoolean("karaoke", style.karaoke)
+            .putInt("template", style.template).putInt("fontFamily", style.fontFamily).putString("footageStyle", style.footageStyle)
             .putBoolean("previewAutoplay", previewAutoplay).putBoolean("previewSticky", previewSticky)
             .putBoolean("showTrans", style.showTrans).putBoolean("showSpectrum", style.showSpectrum)
             .putBoolean("showTonearm", style.showTonearm).putBoolean("liquefy", style.liquefy)
@@ -1082,6 +1230,7 @@ class MainActivity : Activity() {
             normalize = sp.getBoolean("normalize", normalize); fade = sp.getBoolean("fade", fade)
             uiRadius = sp.getInt("uiRadius", uiRadius); if (!sp.getBoolean("uiV6", false)) { if (uiRadius >= 30) uiRadius = 20 }; uiFontScale = sp.getFloat("uiFontScale", uiFontScale)
             appearanceMode = sp.getInt("appearanceMode", 1); spotifyClientId = sp.getString("spotifyClientId", "") ?: ""
+            aiBaseUrl = sp.getString("aiBaseUrl", "") ?: ""; aiModel = sp.getString("aiModel", "") ?: ""
             hapticsOn = sp.getBoolean("hapticsOn", true); hapticIntensity = sp.getFloat("hapticIntensity", 1f)
             previewAutoplay = sp.getBoolean("previewAutoplay", true); previewSticky = sp.getBoolean("previewSticky", true)
             style = style.copy(showTrans = sp.getBoolean("showTrans", true),
@@ -1093,7 +1242,9 @@ class MainActivity : Activity() {
                 layout = sp.getInt("layout", 0), serif = sp.getBoolean("serif", false),
                 align = sp.getInt("align", 0), transFirst = sp.getBoolean("transFirst", false),
                 aspect = sp.getInt("aspect", 0), vertical = sp.getInt("aspect", 0) == 1,
-                template = sp.getInt("template", 0), fontFamily = sp.getInt("fontFamily", 0))
+                // 26 (AI MV) is a bottom tab now, not a template: migrate old saves.
+                template = sp.getInt("template", 0).takeIf { it in 0..25 } ?: 0,
+                fontFamily = sp.getInt("fontFamily", 0), footageStyle = sp.getString("footageStyle", "") ?: "")
         } catch (e: Exception) { }
         Haptics.enabled = hapticsOn; Haptics.intensity = hapticIntensity
     }
@@ -1133,6 +1284,10 @@ class MainActivity : Activity() {
             String(cipher.doFinal(Base64.decode(enc, Base64.NO_WRAP)), Charsets.UTF_8)
         } catch (e: Exception) { "" }
     }
+    /** Custom OpenAI-compatible AI for analysis/copy only. Key is AES-GCM
+     *  encrypted with an AndroidKeyStore key; never leaves the device except
+     *  to the base URL the user entered. */
+    private fun aiConfig() = AiConfig(aiBaseUrl, aiModel, getSecret("ai_api_key"))
     private fun spotifyLoggedIn() = getSecret("refresh").isNotEmpty() || getSecret("access").isNotEmpty()
     private fun startSpotifyLogin() {
         if (spotifyClientId.isBlank()) { status("先填 Spotify Client ID（在 developer.spotify.com 建应用，Redirect URI 填 handsdb://spotify-callback）"); return }
@@ -1276,7 +1431,7 @@ class MainActivity : Activity() {
         scroll.addView(content); main.addView(scroll); root.addView(main)
 
         // iOS large title per tab
-        val titles = listOf("生成", "歌单", "封面", "我的设置")
+        val titles = listOf("生成", "歌单", "封面", "AI MV", "我的设置")
         content.addView(tv("hANDs#dB", 11.5f, true, 120).apply {
             letterSpacing = 0.08f
             layoutParams = LinearLayout.LayoutParams(-2, -2)
@@ -1291,7 +1446,7 @@ class MainActivity : Activity() {
         content.addView(Space(this).apply { layoutParams = LinearLayout.LayoutParams(-1, dp(24)) })
 
         var stickyTopPad = dp(18)
-        if (tab == 0) { // video preview only on generate tab; cover tab has none
+        if (tab == 0 || tab == 3) { // pinned preview on 生成 and AI MV tabs; cover tab has none
             // Pinned preview: video at original size fixed to the top while
             // controls scroll underneath. Progress bar is an embedded overlay
             // inside the video: tap video shows it, idle auto-hides, drag seeks.
@@ -1359,7 +1514,7 @@ class MainActivity : Activity() {
         }
 
         currentStickyTopPad = stickyTopPad
-        when (tab) { 0 -> tabGenerate(); 1 -> tabPlaylist(); 2 -> tabCover(); else -> tabSettings() }
+        when (tab) { 0 -> tabGenerate(false); 1 -> tabPlaylist(); 2 -> tabCover(); 3 -> tabGenerate(true); else -> tabSettings() }
 
         // No sticky action: export lives in-flow at the end of the generate flow (section 4).
         // floating solid bottom nav, fully rounded capsule
@@ -1384,8 +1539,12 @@ class MainActivity : Activity() {
             }
             navWrap.addView(blurLayer, FrameLayout.LayoutParams(-1, -1))
         }
-        val nav = NavView(this, listOf("生成", "歌单", "封面", "我的设置"), tab, accent, textC) { i ->
-            if (tab != i) { tab = i; if (i != 3) settingsPage = null; buildUi(animate = true, preserveScroll = false) }
+        val nav = NavView(this, listOf("生成", "歌单", "封面", "AI MV", "我的设置"), tab, accent, textC) { i ->
+            if (tab != i) {
+                tab = i; if (i != 4) settingsPage = null
+                buildUi(animate = true, preserveScroll = false)
+                if (i == 3) ensureRealFootage()
+            }
         }
         navWrap.addView(nav, FrameLayout.LayoutParams(-1, -1))
         navWrapRef = navWrap
@@ -1434,34 +1593,137 @@ class MainActivity : Activity() {
         song.title.isNotEmpty() -> "${song.title} - ${song.artist} · 歌词 ${song.cues.size} 行 · $transSource"
         tab == 2 -> "先在生成页生成歌曲，这里只做封面与标题"
         tab == 1 -> "粘贴公开歌单链接，点一首直接生成"
+        tab == 3 -> "实景混剪：按歌词和曲风找真实素材，不生成图片"
         else -> ""
     }
 
-    private fun tabGenerate() {
+    private fun tabGenerate(aiMv: Boolean) {
         section(content, "s1", "1 · 歌曲", if (song.title.isEmpty()) "未生成" else song.title) { c ->
+            c.addView(tv("支持网易云 QQ Spotify Apple YouTube", 12.5f, a = 160))
             val (linkWrap, linkEt) = clearableInput("", linkText) { linkText = "" }
             c.addView(linkWrap)
+            fun applySong(s: Song) {
+                song = s; style = style.copy(footageImages = emptyList(), footageCredits = emptyList())
+                playTime = max(0.0, (s.cues.firstOrNull()?.t ?: 0.0) - 2.0)
+                previewPlaying = previewAutoplay; previewLastMs = SystemClock.elapsedRealtime()
+                collapsed.addAll(listOf("s2","s3","s4")); collapsed.remove("s1")
+                transSource = transCoverage(s)
+                status("已生成：${s.title} - ${s.artist}，歌词 ${s.cues.size} 行 · $transSource")
+                buildUi()
+                if (aiMv) ensureRealFootage()
+            }
             c.addView(btn("♪  生成", true) {
-                linkText = linkEt.text.toString(); status("生成中…")
+                linkText = linkEt.text.toString().trim()
+                val isLink = linkText.contains("http") || linkText.contains(".com") ||
+                    linkText.contains("163cn.tv") || linkText.contains("youtu.be")
+                status(if (isLink) "生成中…" else "搜索中…")
                 thread {
                     try {
-                        val s = fetchSong(linkText)
-                        runOnUiThread {
-                            song = s; style = style.copy(aiImages = emptyList())
-                            playTime = max(0.0, (s.cues.firstOrNull()?.t ?: 0.0) - 2.0)
-                            previewPlaying = previewAutoplay; previewLastMs = SystemClock.elapsedRealtime()
-                            collapsed.addAll(listOf("s2","s3","s4")); collapsed.remove("s1") // after generate, 歌曲 stays open
-                            transSource = transCoverage(s)
-                            status("已生成：${s.title} - ${s.artist}，歌词 ${s.cues.size} 行 · $transSource")
-                            buildUi()
-                            if (style.template == 26) ensureAiEditImages()
+                        if (isLink) {
+                            val s = fetchSong(linkText)
+                            runOnUiThread { applySong(s) }
+                        } else {
+                            // Search text: show ALL candidates in a secondary
+                            // scrolling picker (never flat-tiled, never just a few).
+                            val candidates = searchCandidates(linkText)
+                            runOnUiThread {
+                                if (candidates.size <= 1) {
+                                    thread {
+                                        try {
+                                            val s = if (candidates.size == 1)
+                                                songFromCandidate(candidates[0])
+                                                else fetchSong(linkText)
+                                            runOnUiThread { applySong(s) }
+                                        } catch (e: Exception) {
+                                            status("生成失败：${e.message}")
+                                        }
+                                    }
+                                } else {
+                                    var dlg: Dialog? = null
+                                    dlg = showPickerSheet("选择歌曲 · ${candidates.size} 个结果") { box ->
+                                        candidates.forEach { cand ->
+                                            // Row: album thumbnail + title +
+                                            // 歌手1,歌手2_《专辑》
+                                            val row = LinearLayout(this@MainActivity).apply {
+                                                orientation = LinearLayout.HORIZONTAL
+                                                gravity = Gravity.CENTER_VERTICAL
+                                                setPadding(dp(12), dp(8), dp(12), dp(8))
+                                                layoutParams = LinearLayout.LayoutParams(-1, -2)
+                                                    .apply { topMargin = dp(6) }
+                                                background = glass(
+                                                    if (dark) Color.rgb(38, 38, 38)
+                                                    else Color.rgb(240, 240, 242),
+                                                    18, if (dark) 200 else 235)
+                                                contentDescription = cand.title
+                                            }
+                                            val thumb = android.widget.ImageView(this@MainActivity).apply {
+                                                layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
+                                                    .apply { rightMargin = dp(12) }
+                                                scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+                                                background = inset(10)
+                                            }
+                                            row.addView(thumb)
+                                            if (cand.coverUrl.isNotEmpty()) thread {
+                                                val bmp = loadCover(
+                                                    cand.coverUrl.replace("3000x3000", "200x200"))
+                                                if (bmp != null) runOnUiThread { thumb.setImageBitmap(bmp) }
+                                            }
+                                            val texts = LinearLayout(this@MainActivity).apply {
+                                                orientation = LinearLayout.VERTICAL
+                                                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                                            }
+                                            texts.addView(tv(cand.title, 15f, true))
+                                            val sub = cand.artist.replace(" & ", ",")
+                                                .replace("、", ",") +
+                                                if (cand.album.isNotBlank()) "_《${cand.album}》" else ""
+                                            texts.addView(tv(sub, 12.5f, a = 160))
+                                            row.addView(texts)
+                                            pressAnim(row)
+                                            row.setOnClickListener {
+                                                dlg?.dismiss()
+                                                status("生成中…")
+                                                thread {
+                                                    try {
+                                                        val s = songFromCandidate(cand)
+                                                        runOnUiThread { applySong(s) }
+                                                    } catch (e: Exception) {
+                                                        status("生成失败：${e.message}")
+                                                    }
+                                                }
+                                            }
+                                            box.addView(row)
+                                        }
+                                    }
+                                }
+                            }
                         }
                     } catch (e: Exception) { Haptics.error(this@MainActivity); status("生成失败：${e.message}") }
                 }
             })
-            c.addView(btn(if (pcm == null) "⤒  上传本地音频" else "⤒  替换音频") {
-                startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).apply { type = "audio/*" }, 1)
-            })
+            if (pcm == null) {
+                c.addView(btn("⤒  上传本地音频") {
+                    startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).apply { type = "audio/*" }, 1)
+                })
+            } else {
+                val audioRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                }
+                val replaceBtn = btn("⤒  替换音频 · ${audioName.ifEmpty { "已载入" }}") {
+                    startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).apply { type = "audio/*" }, 1)
+                }
+                replaceBtn.layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                audioRow.addView(replaceBtn)
+                val removeBtn = btn("✕") {
+                    player?.release(); player = null
+                    pcm = null; envelope = null; audioName = ""
+                    previewPlaying = false
+                    status("音频已移除")
+                    buildUi()
+                }
+                removeBtn.contentDescription = "移除音频"
+                audioRow.addView(removeBtn)
+                c.addView(audioRow)
+            }
             c.addView(btn("▧  换封面图") {
                 startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*" }, 5)
             })
@@ -1580,14 +1842,61 @@ class MainActivity : Activity() {
 
         section(content, "s3", "3 · 版式", "") { c ->
             c.addView(fieldLabel("一键预设"))
-            segmented(c, listOf("横屏 B站 · 2K60", "竖屏抖音 · 9:16"), if (style.aspect == 1) 1 else 0) {
+            segmented(c, listOf("横屏 · 2K60", "竖屏 · 9:16"), if (style.aspect == 1) 1 else 0) {
                 if (it == 1) { style = style.copy(aspect = 1, vertical = true, layout = 0); res = 1080; fps = 60 }
                 else { style = style.copy(aspect = 0, vertical = false, layout = 0); res = 1440; fps = 60 }
                 content.post { buildUi() }
             }
-            c.addView(fieldLabel("版式"))
-            segmented(c, listOf("大封面", "黑胶", "居中字幕"), style.layout) { style = style.copy(layout = it) }
-            templateEntry(c)
+            if (aiMv) {
+                // AI MV tab: same flow as 生成, but the picture is always the
+                // real-footage montage — no template picker here.
+                c.addView(fieldLabel("实景素材"))
+                c.addView(tv("按歌词情绪和曲风找真实图片/视频素材（Wikimedia Commons / Openverse 免费授权），" +
+                    "AI 只负责分析关键词，绝不生成图片。当前 ${style.footageImages.size} 段" +
+                    if (style.footageCredits.isNotEmpty()) "，来源已标注。" else "。", 12.5f, a = 150))
+                val fRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                fRow.addView(smallBtn("找实景素材") {
+                    if (song.title.isEmpty()) status("先在第 1 步生成歌曲") else ensureRealFootage()
+                })
+                fRow.addView(smallBtn("换一批素材") {
+                    if (song.title.isEmpty()) status("先在第 1 步生成歌曲") else {
+                        clearFootageCache()
+                        style = style.copy(footageImages = emptyList(), footageCredits = emptyList())
+                        ensureRealFootage(); transitionPreview()
+                    }
+                })
+                fRow.addView(smallBtn("素材来源") { showFootageCredits() })
+                c.addView(fRow)
+                c.addView(fieldLabel("素材风格"))
+                val presets = listOf("夜景霓虹", "海边日落", "雨天街道", "山野公路",
+                    "复古胶片", "黑白极简", "森林晨雾", "城市天台")
+                var row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                presets.forEachIndexed { idx, preset ->
+                    if (idx == 4) { c.addView(row); row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL } }
+                    row.addView(smallBtn(if (style.footageStyle == preset) "✓ $preset" else preset) {
+                        applyFootageStyle(preset)
+                    })
+                }
+                c.addView(row)
+                val styleEt = input("自定义风格，如：老城区黄昏 / desert road",
+                    if (style.footageStyle in presets) "" else style.footageStyle)
+                c.addView(styleEt)
+                c.addView(smallBtn("应用自定义风格") {
+                    applyFootageStyle(styleEt.text.toString().trim())
+                })
+                c.addView(fieldLabel("AI 指令"))
+                val cmdEt = input("只认 MV 制作指令，如：换海边素材 / 字幕大一点 / 导出", "")
+                c.addView(cmdEt)
+                c.addView(btn("执行指令", true) {
+                    runMvCommand(cmdEt.text.toString()); cmdEt.setText("")
+                })
+                c.addView(tv("可说：换一批素材、夜景风格、复古一点、字幕大一点、关频谱、横屏/竖屏、" +
+                    "水印 @xxx、歌词提前、素材来源、播放、导出。其他问题这里不回答。", 12f, a = 145))
+            } else {
+                c.addView(fieldLabel("版式"))
+                segmented(c, listOf("大封面", "黑胶", "居中字幕"), style.layout) { style = style.copy(layout = it) }
+                templateEntry(c)
+            }
             c.addView(fieldLabel("画幅"))
             segmented(c, listOf("16:9", "9:16 竖屏", "1:1"), style.aspect) {
                 style = style.copy(aspect = it, vertical = it == 1)
@@ -1631,21 +1940,57 @@ class MainActivity : Activity() {
                 if (song.title.isEmpty()) "先在第 1 步生成歌曲，再回来导出。"
                 else if (pcm == null) "还没有音频：可以先导出无声视频，或回第 1 步上传音频再导出带声音的。"
                 else "音频已就绪，导出带声音的完整视频。", 13.5f, a = 170))
+            // Export spec switching is in-place only: the segmented thumb slides
+            // (nonlinear), the header summary pulses, and the estimate numbers
+            // roll to the new values. Never rebuild the page for a spec change —
+            // that killed the thumb animation and flashed the whole screen.
+            var shownMbps = estVideoMbps()
+            var shownMbMin = shownMbps * 60 / 8 + audioBitrateKbps * 60 / 8000.0
+            var estAnim: ValueAnimator? = null
+            fun estText(mbps: Double, mbMin: Double) =
+                "当前约 ${"%.1f".format(mbps)} Mbps · 约 ${"%.0f".format(mbMin)} MB/分钟。主流为平台推荐档，默认。"
+            val estTv = tv(estText(shownMbps, shownMbMin), 12f, a = 145)
+            fun refreshExportSpec() {
+                sectionSummaryViews["s4"]?.let { sv ->
+                    sv.text = "${resLabel()} ${fps}fps · ${videoBitrateLabel()}码率"
+                    sv.animate().cancel(); sv.scaleX = 1f; sv.scaleY = 1f
+                    sv.animate().scaleX(1.08f).scaleY(1.08f).setDuration(150)
+                        .setInterpolator(DecelerateInterpolator(1.6f))
+                        .withEndAction {
+                            sv.animate().scaleX(1f).scaleY(1f).setDuration(260)
+                                .setInterpolator(OvershootInterpolator(1.6f)).start()
+                        }.start()
+                }
+                val targetMbps = estVideoMbps()
+                val targetMbMin = targetMbps * 60 / 8 + audioBitrateKbps * 60 / 8000.0
+                estAnim?.cancel()
+                val fromMbps = shownMbps; val fromMbMin = shownMbMin
+                estAnim = ValueAnimator.ofFloat(0f, 1f).apply {
+                    duration = 380; interpolator = DecelerateInterpolator(1.8f)
+                    addUpdateListener {
+                        val f = it.animatedValue as Float
+                        shownMbps = fromMbps + (targetMbps - fromMbps) * f
+                        shownMbMin = fromMbMin + (targetMbMin - fromMbMin) * f
+                        estTv.text = estText(shownMbps, shownMbMin)
+                    }
+                    start()
+                }
+            }
             c.addView(fieldLabel("画质 / 帧率"))
             segmented(c, listOf("720p", "1080p", "2K", "4K"), listOf(720,1080,1440,2160).indexOf(res).coerceAtLeast(0)) {
-                res = listOf(720,1080,1440,2160)[it]; content.post { buildUi() }
+                res = listOf(720,1080,1440,2160)[it]; refreshExportSpec()
             }
             segmented(c, listOf("30fps", "60fps"), if (fps == 60) 1 else 0) {
-                fps = if (it == 1) 60 else 30; content.post { buildUi() }
+                fps = if (it == 1) 60 else 30; refreshExportSpec()
             }
             c.addView(fieldLabel("视频码率"))
             segmented(c, listOf("流畅", "主流", "高码率", "极致"), videoBitrateTier) {
-                videoBitrateTier = it; content.post { buildUi() }
+                videoBitrateTier = it; refreshExportSpec()
             }
-            c.addView(tv("当前约 ${"%.1f".format(estVideoMbps())} Mbps · 约 ${"%.0f".format(estVideoMbps()*60/8 + audioBitrateKbps*60/8000.0)} MB/分钟。主流为平台推荐档，默认。", 12f, a = 145))
+            c.addView(estTv)
             c.addView(fieldLabel("音频码率"))
             segmented(c, listOf("192k", "256k", "320k"), listOf(192,256,320).indexOf(audioBitrateKbps).coerceAtLeast(0)) {
-                audioBitrateKbps = listOf(192,256,320)[it]; content.post { buildUi() }
+                audioBitrateKbps = listOf(192,256,320)[it]; refreshExportSpec()
             }
             c.addView(fieldLabel("生成时长"))
             segmented(c, listOf("全曲", "15 秒", "30 秒", "60 秒"),
@@ -1666,6 +2011,7 @@ class MainActivity : Activity() {
             other.addView(smallBtn("歌词 LRC") {
                 saveText(exportLRC(song.cues, offset.toDouble()), "${song.title.ifEmpty { "lyrics" }}.lrc")
             })
+            other.addView(smallBtn("素材来源") { showFootageCredits() })
             c.addView(other)
         }
     }
@@ -1776,7 +2122,7 @@ class MainActivity : Activity() {
                         c.copy(t = c.t + offset - start,
                             words = c.words.map { it.copy(start = it.start + offset - start, end = it.end + offset - start) })
                     }.toMutableList())
-                exportMp4(tmp, shifted, style, segPcm, w / 2 * 2, h / 2 * 2, fps, normalize,
+                exportMp4(tmp, shifted, effectiveStyle(), segPcm, w / 2 * 2, h / 2 * 2, fps, normalize,
                     videoBitrateTier, audioBitrateKbps,
                     if (fade) fadeInSec.toDouble() else 0.0, if (fade) fadeOutSec.toDouble() else 0.0,
                     { t -> spectrumAt(t + start) },
@@ -1994,13 +2340,12 @@ class MainActivity : Activity() {
                         try {
                             val s = fetchSong("${tr.title} ${tr.artist}".trim())
                             runOnUiThread {
-                                song = s; style = style.copy(aiImages = emptyList()); tab = 0
+                                song = s; style = style.copy(footageImages = emptyList(), footageCredits = emptyList()); tab = 0
                                 playTime = max(0.0, (s.cues.firstOrNull()?.t ?: 0.0) - 2.0)
                                 previewPlaying = previewAutoplay; previewLastMs = SystemClock.elapsedRealtime()
                                 collapsed.addAll(listOf("s2","s3","s4")); collapsed.remove("s1") // after generate, 歌曲 stays open; transSource = transCoverage(s)
                                 status("已生成：${s.title} - ${s.artist}，歌词 ${s.cues.size} 行")
                                 buildUi(animate = true, preserveScroll = false)
-                                if (style.template == 26) ensureAiEditImages()
                             }
                         } catch (e: Exception) {
                             runOnUiThread { Haptics.error(this@MainActivity); status("生成失败：${e.message}") }
@@ -2050,7 +2395,7 @@ class MainActivity : Activity() {
                 status("AI 生成中…")
                 thread {
                     try {
-                        val copy = pollinationsCopy(song)
+                        val copy = pollinationsCopy(song, aiConfig())
                         val bgBmp = pollinationsBg(song)
                         runOnUiThread {
                             coverTitles = copy; titlesTv.text = copy
@@ -2081,9 +2426,9 @@ class MainActivity : Activity() {
             if (style.aiBg != null) c.addView(smallBtn("恢复专辑融化背景") {
                 style = style.copy(aiBg = null); buildUi()
             })
-            c.addView(btn("保存B站封面 1280×800") { saveCover(drawCover(song, 1280, 800, style), "${song.title}-cover-bilibili.png") })
-            c.addView(btn("保存抖音封面 1080×1440") { saveCover(drawCover(song, 1080, 1440, style.copy(vertical = true)), "${song.title}-cover-douyin.png") })
-            c.addView(btn("保存抖音封面 1080×1920") { saveCover(drawCover(song, 1080, 1920, style.copy(vertical = true)), "${song.title}-cover-douyin916.png") })
+            c.addView(btn("保存横屏封面 1280×800") { saveCover(drawCover(song, 1280, 800, style), "${song.title}-cover-1280x800.png") })
+            c.addView(btn("保存竖屏封面 1080×1440") { saveCover(drawCover(song, 1080, 1440, style.copy(vertical = true)), "${song.title}-cover-1080x1440.png") })
+            c.addView(btn("保存竖屏封面 1080×1920") { saveCover(drawCover(song, 1080, 1920, style.copy(vertical = true)), "${song.title}-cover-1080x1920.png") })
         }
     }
     private fun copyText(s: String) {
@@ -2176,7 +2521,8 @@ class MainActivity : Activity() {
             val g2 = card(); content.addView(g2)
             settingsRow(g2, "◉", "震动与预览", if (hapticsOn) "震动开" else "震动关", "haptics")
             settingsRow(g2, "▤", "草稿", if (song.title.isEmpty()) "无" else song.title, "draft")
-            settingsRow(g2, "ⓘ", "关于", "0.0.9", "about", last = true)
+            settingsRow(g2, "✦", "AI 接口", if (aiConfig().valid) aiModel else "免费接口", "ai")
+            settingsRow(g2, "ⓘ", "关于", "0.1.0", "about", last = true)
             return
         }
         when (page) {
@@ -2227,6 +2573,49 @@ class MainActivity : Activity() {
                 switchRow(c, "预览置顶", previewSticky) { previewSticky = it }
                 switchRow(c, "折叠互斥（开一栏关其他）", accordionExclusive) { accordionExclusive = it; saveSettings() }
             }
+            "ai" -> {
+                subHeader("AI 接口")
+                val c = card(); content.addView(c)
+                c.addView(tv("自定义 OpenAI 兼容接口，只用于歌词分析（实景素材关键词）和标题文案，" +
+                    "绝不生成图片；AI MV 素材永远是真实图片/视频。留空则用免费接口。" +
+                    "Key 用 AndroidKeyStore AES-GCM 加密存在本机，只发给你填的地址。", 12.5f, a = 150))
+                c.addView(fieldLabel("Base URL"))
+                val baseEt = input("https://api.openai.com/v1", aiBaseUrl); c.addView(baseEt)
+                c.addView(fieldLabel("模型"))
+                val modelEt = input("gpt-4o-mini", aiModel); c.addView(modelEt)
+                c.addView(fieldLabel("API Key"))
+                val keyEt = input(if (getSecret("ai_api_key").isNotEmpty()) "已保存（输入新 Key 可替换）" else "sk-…", "")
+                keyEt.inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                    android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+                c.addView(keyEt)
+                fun saveAi() {
+                    aiBaseUrl = baseEt.text.toString().trim()
+                    aiModel = modelEt.text.toString().trim()
+                    val k = keyEt.text.toString().trim()
+                    if (k.isNotEmpty()) putSecret("ai_api_key", k)
+                    saveSettings()
+                }
+                c.addView(btn("保存 AI 接口", true) {
+                    saveAi(); status(if (aiConfig().valid) "AI 接口已保存：$aiModel" else "已保存（信息不全，仍用免费接口）")
+                })
+                val aiRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                aiRow.addView(smallBtn("测试连接") {
+                    saveAi()
+                    if (!aiConfig().valid) status("先填 Base URL、模型和 Key")
+                    else {
+                        status("AI 接口测试中…")
+                        thread {
+                            val r = try { aiChat(aiConfig(), "Reply with exactly: ok") }
+                                catch (e: Exception) { "失败：${e.message}" }
+                            runOnUiThread { status("AI 接口测试：${r ?: "无回复"}") }
+                        }
+                    }
+                })
+                aiRow.addView(smallBtn("清除 Key") {
+                    putSecret("ai_api_key", ""); keyEt.setText(""); status("AI Key 已清除，回到免费接口")
+                })
+                c.addView(aiRow)
+            }
             "draft" -> {
                 subHeader("草稿")
                 val c = card(); content.addView(c)
@@ -2247,14 +2636,14 @@ class MainActivity : Activity() {
                 subHeader("关于")
                 val c = card(); content.addView(c)
                 c.addView(tv("hANDs#dB", 20f, true))
-                c.addView(tv("版本 0.0.9\nKotlin 原生，Whisper tiny 内置离线对齐。\n音频本地上传，不提供在线下载。\n默认纯黑底 · 2K 60fps · 大封面 · 翻译+频谱 · 水印 @hANDs_dB", 13.5f, a = 170))
+                c.addView(tv("版本 0.1.0\nKotlin 原生，Whisper tiny 内置离线对齐。\n音频本地上传，不提供在线下载。\n默认纯黑底 · 2K 60fps · 大封面 · 翻译+频谱 · 水印 @hANDs_dB", 13.5f, a = 170))
             }
         }
     }
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (tab == 3 && settingsPage != null) { settingsPage = null; buildUi(animate = true, preserveScroll = false) }
+        if (tab == 4 && settingsPage != null) { settingsPage = null; buildUi(animate = true, preserveScroll = false) }
         else super.onBackPressed()
     }
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -2262,6 +2651,12 @@ class MainActivity : Activity() {
         val uri: Uri = data?.data ?: return
         when (requestCode) {
             1 -> {
+                audioName = try {
+                    contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                        null, null, null)?.use { cur ->
+                        if (cur.moveToFirst()) cur.getString(0) ?: "" else ""
+                    } ?: ""
+                } catch (e: Exception) { "" }
                 status("解码音频中…")
                 thread {
                     val p = decodePcm(this, uri)
@@ -2281,7 +2676,7 @@ class MainActivity : Activity() {
                                 if (wasPlaying) start()
                             }
                             previewPlaying = false; collapsed.addAll(listOf("s1","s3","s4")); collapsed.remove("s2")
-                            status("音频已载入 ${"%.0f".format(p.duration)}s，预览带声音，可在第 2 步对齐")
+                            status("音频已载入 ${audioName} ${"%.0f".format(p.duration)}s，预览带声音，可在第 2 步对齐")
                             buildUi()
                         } else status("音频解码失败")
                     }

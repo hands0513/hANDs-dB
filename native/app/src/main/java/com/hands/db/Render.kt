@@ -19,7 +19,9 @@ data class Style(
     var serif: Boolean = false, var align: Int = 0,
     var transFirst: Boolean = false, var aspect: Int = 0,
     var coverLayout: Int = 0, var aiBg: Bitmap? = null, var karaoke: Boolean = true,
-    var aiImages: List<Bitmap> = emptyList(), // AI剪辑 section images (cached)
+    var footageImages: List<Bitmap> = emptyList(), // AI MV real-footage section images (cached)
+    var footageCredits: List<String> = emptyList(), // credit line per footage image
+    var footageStyle: String = "", // real-footage style preset/custom (selection + grade)
     var template: Int = 0, // see drawTemplate list; 0 = classic large cover (default)
     var fontFamily: Int = 0 // 0 sans 1 serif 2 mono 3 rounded 4 handwriting 5 condensed
 )
@@ -314,7 +316,10 @@ private var lyricLastT = -1.0
  * Folia-inspired: 3 浮名 4 流光 5 群唱气泡 6 心象散字 7 云阶 8 时计齿轮
  * 9 凝彩 10 商籁 11 花火 | 12 Apple Music blurred
  * Versecraft-inspired dynamic type: 13 巨字 14 打字机 15 霓虹
- * coverbeat-inspired: 16 黑胶频谱 */
+ * coverbeat-inspired: 16 黑胶频谱
+ * Web-popular: 17 Brat 18 文字墙 19 备忘录 20 代码雨 21 粉笔 22 蜡笔
+ * 23 频谱环 24 播放器卡 25 Canvas 循环 26 AI MV · 实景混剪
+ * Picker categories in MainActivity.templateCats must list every id 0..26. */
 private fun cueAt(song: Song, t: Double): Int = song.cues.indexOfLast { it.t <= t }
 private fun cueProgress(song: Song, idx: Int, t: Double): Double {
     if (idx < 0) return 0.0
@@ -330,10 +335,39 @@ private fun easeInOut(x: Double): Double { val t = x.coerceIn(0.0, 1.0); return 
 /** 0..1 entry progress for the current cue (0.35s ease-out rise/fade). */
 private fun cueEnter(song: Song, idx: Int, time: Double): Double =
     if (idx < 0) 1.0 else easeOutCubic((time - song.cues[idx].t) / 0.35)
-private fun drawFullImage(cv: Canvas, bmp: Bitmap, w: Int, h: Int, zoom: Float, panX: Float, alpha: Int = 255) {
+/** Color grade for real-footage style presets (selection keywords live in Core). */
+private fun footageGrade(style: String): android.graphics.ColorFilter? {
+    val m = android.graphics.ColorMatrix()
+    when {
+        style.contains("黑白") -> m.setSaturation(0f)
+        style.contains("复古") || style.contains("胶片") -> {
+            m.setSaturation(0.75f)
+            m.postConcat(android.graphics.ColorMatrix(floatArrayOf(
+                1.12f, 0.08f, 0f, 0f, 12f, 0f, 1.02f, 0.04f, 0f, 4f,
+                0f, 0f, 0.82f, 0f, -8f, 0f, 0f, 0f, 1f, 0f)))
+        }
+        style.contains("夜景") || style.contains("霓虹") -> {
+            m.setSaturation(1.25f)
+            m.postConcat(android.graphics.ColorMatrix(floatArrayOf(
+                0.92f, 0f, 0.08f, 0f, -6f, 0f, 1f, 0.04f, 0f, 0f,
+                0.06f, 0f, 1.18f, 0f, 10f, 0f, 0f, 0f, 1f, 0f)))
+        }
+        style.contains("海边") || style.contains("日落") -> {
+            m.setSaturation(1.18f)
+            m.postConcat(android.graphics.ColorMatrix(floatArrayOf(
+                1.1f, 0.04f, 0f, 0f, 10f, 0f, 1.02f, 0f, 0f, 2f,
+                0f, 0f, 0.9f, 0f, -6f, 0f, 0f, 0f, 1f, 0f)))
+        }
+        style.contains("雨") -> m.setSaturation(0.82f)
+        else -> return null
+    }
+    return android.graphics.ColorMatrixColorFilter(m)
+}
+private fun drawFullImage(cv: Canvas, bmp: Bitmap, w: Int, h: Int, zoom: Float, panX: Float,
+                          alpha: Int = 255, grade: android.graphics.ColorFilter? = null) {
     val s = max(w.toFloat() / bmp.width, h.toFloat() / bmp.height) * zoom
     val dw = bmp.width * s; val dh = bmp.height * s
-    val p = Paint(Paint.FILTER_BITMAP_FLAG).apply { this.alpha = alpha }
+    val p = Paint(Paint.FILTER_BITMAP_FLAG).apply { this.alpha = alpha; colorFilter = grade }
     cv.drawBitmap(bmp, null, RectF((w - dw) / 2 + panX, (h - dh) / 2, (w + dw) / 2 + panX, (h + dh) / 2), p)
 }
 /** Centered lyric with entry rise/fade; color-parameterized for light templates. */
@@ -879,14 +913,14 @@ private fun drawTemplate(cv: Canvas, w: Int, h: Int, song: Song, time: Double, s
             centeredLyric(cv, song, time, st, cx, h * 0.84f, w * 0.84f, u, 44f,
                 Color.WHITE, Color.argb(210, 255, 255, 255))
         }
-        26 -> { // AI剪辑: section images, lyric-boundary cuts, cover-melt fallback
-            val imgs = st.aiImages
+        26 -> { // AI MV real-footage montage: section images, lyric-boundary cuts, cover-melt fallback
+            val imgs = st.footageImages
             if (imgs.isEmpty()) {
                 titleBlock(cv, song, st, cx, h * 0.16f, w * 0.8f, u)
                 bigLyric(cv, song, time, st, accent, cx, h * 0.56f, w * 0.84f, u, 56f, glow = true)
                 p.setFont(st.serif, 500, 22f * u); p.textAlign = Paint.Align.CENTER
                 p.color = Color.argb(170, 255, 255, 255)
-                cv.drawTextMid("AI 段落图片生成中…", cx, h * 0.88f, p)
+                cv.drawTextMid("实景素材加载中…", cx, h * 0.88f, p)
             } else {
                 val dur = if (song.duration > 0) song.duration else (song.cues.lastOrNull()?.t ?: 0.0) + 4
                 // Section boundaries snapped to nearest cue starts (lyric cuts)
@@ -901,12 +935,12 @@ private fun drawTemplate(cv: Canvas, w: Int, h: Int, song: Song, time: Double, s
                 val local = ((time - secStart) / max(0.5, secEnd - secStart)).coerceIn(0.0, 1.0)
                 val ken = easeInOut(local)
                 drawFullImage(cv, imgs[sec], w, h, (1.06 + 0.09 * ken).toFloat(),
-                    ((ken - 0.5) * 30f * u).toFloat())
+                    ((ken - 0.5) * 30f * u).toFloat(), grade = footageGrade(st.footageStyle))
                 // crossfade into next section over the last 0.55s (beat/lyric cut, eased)
                 val remain = secEnd - time
                 if (sec < imgs.size - 1 && remain < 0.55) {
                     val a = easeInOut(1 - remain / 0.55)
-                    drawFullImage(cv, imgs[sec + 1], w, h, 1.06f, 0f, (255 * a).roundToInt())
+                    drawFullImage(cv, imgs[sec + 1], w, h, 1.06f, 0f, (255 * a).roundToInt(), footageGrade(st.footageStyle))
                 }
                 p.shader = LinearGradient(0f, h * 0.52f, 0f, h.toFloat(),
                     intArrayOf(Color.TRANSPARENT, Color.argb(205, 0, 0, 0)),

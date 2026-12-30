@@ -341,8 +341,41 @@ fun exportLRC(cues: List<Cue>, offset: Double): String =
         "[${fmtT(c.t + offset, false)}]${c.en}" + if (c.zh.isNotEmpty()) " (${c.zh})" else ""
     }
 
+
+/** Custom OpenAI-compatible AI endpoint (user-supplied, key stored encrypted
+ *  on device by the UI layer). Used ONLY for text analysis / copywriting:
+ *  lyric-mood keywords for real-footage search and title/intro copy.
+ *  It never generates images; AI MV pictures are always real footage. */
+data class AiConfig(val baseUrl: String = "", val model: String = "", val apiKey: String = "") {
+    val valid: Boolean get() = baseUrl.startsWith("http") && model.isNotBlank() && apiKey.isNotBlank()
+}
+fun aiChat(ai: AiConfig?, prompt: String): String? {
+    if (ai == null || !ai.valid) return null
+    val base = ai.baseUrl.trim().trimEnd('/')
+    val url = if (base.endsWith("/chat/completions")) base else "$base/chat/completions"
+    val body = JSONObject()
+        .put("model", ai.model)
+        .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", prompt)))
+        .put("temperature", 0.7)
+    val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+    c.requestMethod = "POST"; c.connectTimeout = 20000; c.readTimeout = 60000
+    c.setRequestProperty("Content-Type", "application/json")
+    c.setRequestProperty("Authorization", "Bearer ${ai.apiKey}")
+    c.doOutput = true
+    c.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+    val text = (if (c.responseCode in 200..299) c.inputStream else c.errorStream)
+        ?.bufferedReader(Charsets.UTF_8)?.readText() ?: return null
+    if (c.responseCode !in 200..299) throw Exception("AI 接口 ${c.responseCode}：${text.take(160)}")
+    val content = JSONObject(text).optJSONArray("choices")?.optJSONObject(0)
+        ?.optJSONObject("message")?.optString("content") ?: ""
+    return content.ifBlank { null }
+}
+/** Custom AI first, free Pollinations fallback. Text only. */
+fun aiText(ai: AiConfig?, prompt: String): String =
+    aiChat(ai, prompt) ?: httpText("https://text.pollinations.ai/${enc(prompt)}?model=openai", 30000)
+
 // Pollinations free AI: copy (concise title/intro/tags format) + cover background (no text in image)
-fun pollinationsCopy(song: Song): String {
+fun pollinationsCopy(song: Song, ai: AiConfig? = null): String {
     // Sample lyric lines across the song (with translation when present) so the
     // hook/intro fit the actual lyric story instead of generic praise.
     val cues = song.cues.filter { it.en.isNotBlank() }
@@ -354,7 +387,7 @@ fun pollinationsCopy(song: Song): String {
         为一首歌写音乐分享文案，只输出下面这个格式，不要解释、不要多个标题、不要「简介：」「标签：」这类标签词：
         「一句贴合歌词意象的钩子」| 歌手名《歌名》
 
-        第一段：一到两句，曲风 + 一点点歌手背景，像人说话。
+        第一段：曲风介绍，两到三句。先说清这是什么流派、标志性元素是什么（节奏、贝斯、音色、律动、采样等具体听感），适合什么场景听；再带一点点歌手背景，像人说话，不要百科腔。
         第二段：一到两句，歌词在讲什么、听感如何，落到一句具体歌词意象上。
 
         #曲风 #歌手名 #宝藏歌曲 #小众音乐 #深夜歌单
@@ -368,11 +401,11 @@ fun pollinationsCopy(song: Song): String {
 
         #House #ANOTR #EmilyWarren #电子音乐 #宝藏歌曲 #迪斯科
 
-        要求：标题只给一个，钩子诗意但像人话、贴曲风和歌词；简介两段加起来中不溜，不要营销腔，不要「神仙」「绝绝子」「天花板」；歌手背景不确定的不要编，只写曲风和歌词；标签一行 5 到 6 个。
+        要求：标题只给一个，钩子诗意但像人话、贴曲风和歌词；简介必须包含曲风介绍，流派拿不准就写听感特征，不要瞎编流派名；简介两段加起来中不溜，不要营销腔，不要「神仙」「绝绝子」「天花板」；歌手背景不确定的不要编，只写曲风和歌词；标签一行 5 到 6 个。
         歌曲：《${song.title}》 歌手：${song.artist} 专辑：${song.album.ifBlank { "未知" }}
         歌词节选：$lyrics
     """.trimIndent()
-    val raw = httpText("https://text.pollinations.ai/${enc(prompt)}?model=openai", 30000)
+    val raw = aiText(ai, prompt)
     // Light cleanup only: drop code fences / label prefixes the model may add.
     return raw.lines().map { line ->
         line.trim().removePrefix("```").removePrefix("简介：").removePrefix("简介:")
@@ -386,11 +419,120 @@ fun pollinationsBg(song: Song): Bitmap? {
     return loadBitmap("https://image.pollinations.ai/prompt/${enc(prompt)}?width=1280&height=800&nologo=true&seed=${(Math.random() * 99999).toInt()}")
 }
 
-/** AI剪辑: analyze lyric mood per section (Pollinations text), generate one
- *  image per section (Pollinations image), cache on disk by song+section.
- *  Any failure yields fewer/no images; renderer falls back to cover melt. */
-fun pollinationsAiEditImages(song: Song, cacheDir: File?,
-                             onProgress: (String) -> Unit = {}): List<Bitmap> {
+/** AI MV · 实景混剪: REAL internet footage, not generated images.
+ *  AI only turns lyric mood into English search keywords; the pictures come
+ *  from free-license sources that need no API key:
+ *   1) Wikimedia Commons (primary, no key) — CC0 / Public domain / CC BY only
+ *   2) Openverse (fallback, anonymous, rate-limited) — cc0/pdm/by only
+ *  Pexels/Pixabay APIs require a personal API key, so they are not embedded.
+ *  Every item carries a credit line (source · title · author · license · URL)
+ *  shown in-app via 素材来源. Cached on disk by song+section. Any failure
+ *  yields fewer/no images; renderer falls back to cover melt. */
+data class Footage(val bmp: Bitmap, val credit: String)
+
+private fun stripHtml(s: String): String =
+    s.replace(Regex("<[^>]+>"), " ").replace("&amp;", "&").replace("&quot;", "\"")
+        .replace("&#039;", "'").replace(Regex("\\s+"), " ").trim()
+
+private fun licenseOk(lic: String): Boolean {
+    val l = lic.lowercase()
+    if (l.contains("nc") || l.contains("nd") || l.contains("sa")) return false
+    return l.contains("cc0") || l.contains("public domain") || l == "pd" ||
+        l.startsWith("cc by") || l == "by"
+}
+
+private fun wikimediaFootage(keywords: String, video: Boolean): Footage? {
+    val kind = if (video) "filetype:video" else "filetype:bitmap"
+    val url = "https://commons.wikimedia.org/w/api.php?action=query&format=json" +
+        "&generator=search&gsrsearch=${enc("$keywords $kind")}&gsrnamespace=6&gsrlimit=10" +
+        "&prop=imageinfo&iiprop=${enc("url|size|mime|extmetadata")}&iiurlwidth=1280"
+    val pages = (httpJson(url) as? JSONObject)?.optJSONObject("query")?.optJSONObject("pages") ?: return null
+    val items = mutableListOf<JSONObject>()
+    val keys = pages.keys()
+    while (keys.hasNext()) pages.optJSONObject(keys.next())?.let { items.add(it) }
+    items.sortBy { it.optInt("index", 99) }
+    for (page in items) {
+        val info = page.optJSONArray("imageinfo")?.optJSONObject(0) ?: continue
+        val mime = info.optString("mime")
+        val meta = info.optJSONObject("extmetadata")
+        val lic = meta?.optJSONObject("LicenseShortName")?.optString("value") ?: ""
+        if (!licenseOk(lic)) continue
+        val artist = stripHtml(meta?.optJSONObject("Artist")?.optString("value") ?: "").ifEmpty { "Unknown" }
+        val title = page.optString("title").removePrefix("File:")
+        val pageUrl = info.optString("descriptionurl")
+        val credit = "Wikimedia Commons · $title · $artist · $lic · $pageUrl"
+        if (!video) {
+            if (mime != "image/jpeg" && mime != "image/png") continue
+            if (info.optInt("width") < 800) continue
+            val thumb = info.optString("thumburl").ifEmpty { info.optString("url") }
+            val bmp = loadBitmap(thumb) ?: continue
+            if (bmp.width >= 640) return Footage(bmp, credit)
+        } else {
+            // Real video file: small only, extract a mid frame for the montage.
+            if (!mime.startsWith("video/")) continue
+            if (info.optLong("size") !in 1..12_000_000L) continue
+            val frame = videoFrame(info.optString("url")) ?: continue
+            return Footage(frame, credit + "（视频帧）")
+        }
+    }
+    return null
+}
+
+private fun videoFrame(url: String): Bitmap? {
+    var tmp: File? = null
+    return try {
+        tmp = File.createTempFile("footage", ".webm")
+        val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+        c.connectTimeout = 15000; c.readTimeout = 30000
+        c.setRequestProperty("User-Agent", "Mozilla/5.0 hANDs-dB")
+        c.inputStream.use { input -> FileOutputStream(tmp).use { input.copyTo(it, 64 * 1024) } }
+        val r = android.media.MediaMetadataRetriever()
+        r.setDataSource(tmp.absolutePath)
+        val durMs = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
+            ?.toLongOrNull() ?: 0L
+        val bmp = r.getFrameAtTime(maxOf(0L, durMs / 2) * 1000,
+            android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+        r.release()
+        bmp
+    } catch (e: Exception) { null } finally { tmp?.delete() }
+}
+
+private fun openverseFootage(keywords: String): Footage? {
+    val url = "https://api.openverse.org/v1/images/?q=${enc(keywords)}" +
+        "&page_size=6&license=cc0,pdm,by&filter_dead=false&mature=false"
+    val results = (httpJson(url) as? JSONObject)?.optJSONArray("results") ?: return null
+    for (i in 0 until results.length()) {
+        val o = results.optJSONObject(i) ?: continue
+        val lic = o.optString("license")
+        if (!licenseOk(if (lic == "by") "cc by" else lic)) continue
+        val imgUrl = o.optString("url")
+        if (imgUrl.isEmpty()) continue
+        val bmp = loadBitmap(imgUrl) ?: continue
+        if (bmp.width < 640) continue
+        val credit = "Openverse · ${o.optString("title").ifEmpty { keywords }} · " +
+            "${o.optString("creator").ifEmpty { "Unknown" }} · CC ${lic.uppercase()} · " +
+            o.optString("foreign_landing_url")
+        return Footage(bmp, credit)
+    }
+    return null
+}
+
+/** Style preset -> English search keywords (selection) ; grade in Render. */
+fun footageStyleKeywords(style: String): String = when {
+    style.contains("夜景") || style.contains("霓虹") -> "neon night city"
+    style.contains("海边") || style.contains("日落") -> "ocean sunset beach"
+    style.contains("雨") -> "rainy street"
+    style.contains("山野") || style.contains("公路") -> "mountain road"
+    style.contains("复古") || style.contains("胶片") -> "vintage film street"
+    style.contains("黑白") || style.contains("极简") -> "minimal architecture"
+    style.contains("森林") || style.contains("晨雾") -> "forest fog"
+    style.contains("天台") || style.contains("城市") -> "city skyline rooftop"
+    style.isNotBlank() && style.all { it.code < 128 } -> style.trim()
+    else -> ""
+}
+fun realFootageImages(song: Song, cacheDir: File?, ai: AiConfig? = null,
+                      styleHint: String = "",
+                      onProgress: (String) -> Unit = {}): List<Footage> {
     val sections = 4
     val cues = song.cues.filter { it.en.isNotBlank() }
     fun sectionLyric(i: Int): String {
@@ -399,41 +541,52 @@ fun pollinationsAiEditImages(song: Song, cacheDir: File?,
         return cues.subList(from, minOf(to, cues.size)).take(4)
             .joinToString(" / ") { if (it.zh.isNotBlank()) "${it.en}（${it.zh}）" else it.en }.take(320)
     }
-    val keyBase = (song.title + "|" + song.artist).hashCode().toUInt().toString(16)
-    val dir = cacheDir?.let { File(it, "ai-edit").apply { mkdirs() } }
-    // Return fully cached set without any network call.
+    val keyBase = (song.title + "|" + song.artist + "|" + styleHint).hashCode().toUInt().toString(16)
+    val dir = cacheDir?.let { File(it, "real-footage").apply { mkdirs() } }
     val cached = (0 until sections).map { i ->
-        dir?.let { File(it, "$keyBase-$i.jpg") }?.takeIf { it.exists() && it.length() > 4096 }
-            ?.let { BitmapFactory.decodeFile(it.absolutePath) }
+        val img = dir?.let { File(it, "$keyBase-$i.jpg") }?.takeIf { it.exists() && it.length() > 4096 }
+        val bmp = img?.let { BitmapFactory.decodeFile(it.absolutePath) }
+        val credit = dir?.let { File(it, "$keyBase-$i.txt") }?.takeIf { it.exists() }?.readText()
+        if (bmp != null && credit != null) Footage(bmp, credit) else null
     }
     if (cached.all { it != null }) return cached.filterNotNull()
-    onProgress("AI 分析歌词情绪…")
-    val prompts: List<String> = try {
+    onProgress("AI MV：按歌词情绪找实景素材…")
+    // AI (Pollinations text) only writes search keywords; pictures are real.
+    val fallbackKw = listOf("night city lights", "ocean sunset waves",
+        "rain window street", "mountain road sky")
+    val keywords: List<String> = try {
         val ask = "Song: ${song.title} by ${song.artist}. Four lyric sections:\n" +
             (0 until sections).joinToString("\n") { "${it + 1}. ${sectionLyric(it)}" } +
-            "\nWrite exactly 4 lines, one English image prompt per section: cinematic scene, mood, " +
-            "lighting, color palette matching the lyric emotion. No text, no letters, no faces close-up, " +
-            "no watermark. Output only the 4 lines."
-        httpText("https://text.pollinations.ai/${enc(ask)}?model=openai", 30000)
-            .lines().map { it.trim().replace(Regex("^\\d+[.、)]\\s*"), "") }
-            .filter { it.length > 12 }.take(sections)
+            (if (styleHint.isNotBlank()) "\nVisual style requirement: $styleHint. Bias every line toward it." else "") +
+            "\nFor each section output ONE line of 2-4 English stock-photo search keywords " +
+            "(scene/mood/light, e.g. 'neon night street'). No people names, no song title. " +
+            "Output only the 4 lines."
+        aiText(ai, ask)
+            .lines().map { it.trim().replace(Regex("^\\d+[.、)]\\s*"), "")
+                .replace(Regex("[^A-Za-z ]"), "").trim() }
+            .filter { it.length in 3..48 }.take(sections)
     } catch (e: Exception) { emptyList() }
-    val out = mutableListOf<Bitmap>()
+    val out = mutableListOf<Footage>()
     for (i in 0 until sections) {
-        val hit = cached[i]
-        if (hit != null) { out.add(hit); continue }
-        onProgress("AI 生成段落图片 ${i + 1}/$sections…")
-        val prompt = (prompts.getOrNull(i)
-            ?: "cinematic music video still, emotional scene inspired by: ${sectionLyric(i)}") +
-            ", wide 16:9 composition, soft light, no text, no watermark, no close-up faces"
-        val seed = (keyBase.hashCode() + i * 7919) and 0x7fffffff
-        val bmp = loadBitmap("https://image.pollinations.ai/prompt/${enc(prompt)}" +
-            "?width=1280&height=720&nologo=true&seed=$seed")
-        if (bmp != null) {
-            out.add(bmp)
+        val cachedHit = cached[i]
+        if (cachedHit != null) { out.add(cachedHit); continue }
+        val styleKw = footageStyleKeywords(styleHint)
+        val kw = listOfNotNull(keywords.getOrNull(i), styleKw.ifEmpty { null })
+            .joinToString(" ").ifEmpty { fallbackKw[(keyBase.hashCode() + i).mod(fallbackKw.size)] }
+        onProgress("实景素材 ${i + 1}/$sections：$kw")
+        val hit = try { wikimediaFootage(kw, video = false) } catch (e: Exception) { null }
+            ?: try { openverseFootage(kw) } catch (e: Exception) { null }
+            ?: try { wikimediaFootage(kw, video = true) } catch (e: Exception) { null }
+            ?: try { wikimediaFootage(fallbackKw[i % fallbackKw.size], video = false) }
+               catch (e: Exception) { null }
+        if (hit != null) {
+            out.add(hit)
             try {
-                dir?.let { FileOutputStream(File(it, "$keyBase-$i.jpg")).use { os ->
-                    bmp.compress(Bitmap.CompressFormat.JPEG, 88, os) } }
+                dir?.let { d ->
+                    FileOutputStream(File(d, "$keyBase-$i.jpg")).use { os ->
+                        hit.bmp.compress(Bitmap.CompressFormat.JPEG, 88, os) }
+                    File(d, "$keyBase-$i.txt").writeText(hit.credit)
+                }
             } catch (e: Exception) { }
         }
     }
@@ -541,4 +694,29 @@ fun fetchPlaylist(inputRaw: String): Pair<String, List<PlaylistTrack>> {
     }
     if (tracks.isEmpty()) throw Exception("歌单为空或不公开")
     return name to tracks.take(100)
+}
+
+/** Search candidate (artist/song picker): ALL iTunes results, not just few. */
+data class Candidate(val title: String, val artist: String, val album: String,
+                     val coverUrl: String, val duration: Double)
+fun searchCandidates(query: String): List<Candidate> {
+    val url = "https://itunes.apple.com/search?term=${enc(query)}&entity=song&limit=50&country=US"
+    val results = (httpJson(url) as? JSONObject)?.optJSONArray("results") ?: return emptyList()
+    val out = mutableListOf<Candidate>()
+    for (i in 0 until results.length()) {
+        val r = results.optJSONObject(i) ?: continue
+        val t = r.optString("trackName"); if (t.isEmpty()) continue
+        out.add(Candidate(t, r.optString("artistName"), r.optString("collectionName"),
+            r.optString("artworkUrl100").replace("100x100", "3000x3000"),
+            r.optLong("trackTimeMillis") / 1000.0))
+    }
+    return out
+}
+fun songFromCandidate(c: Candidate): Song {
+    val song = Song(title = c.title, artist = c.artist, album = c.album,
+        coverUrl = c.coverUrl, duration = c.duration)
+    fillLrclib(song)
+    if (song.coverUrl.isNotEmpty()) song.cover = loadCover(song.coverUrl)
+    if (song.cues.any { it.zh.isEmpty() && !mostlyHan(it.en) }) translateCues(song.cues)
+    return song
 }

@@ -306,6 +306,7 @@ class SegmentedView(ctx: Context, private val labels: List<String>, selected: In
     private val d = resources.displayMetrics.density
     private var sel = selected
     private var thumbFrac = selected.toFloat()
+    private var thumbAnim: ValueAnimator? = null
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val textP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textSize = 13.5f * d; textAlign = Paint.Align.CENTER
@@ -337,7 +338,10 @@ class SegmentedView(ctx: Context, private val labels: List<String>, selected: In
             val i = ((ev.x - 3 * d) / segW).toInt().coerceIn(0, labels.size - 1)
             if (i != sel) {
                 sel = i; Haptics.selection(context)
-                ValueAnimator.ofFloat(thumbFrac, i.toFloat()).apply {
+                // Nonlinear in-place thumb slide; cancel any in-flight slide so
+                // rapid taps retarget from the current position, never jump.
+                thumbAnim?.cancel()
+                thumbAnim = ValueAnimator.ofFloat(thumbFrac, i.toFloat()).apply {
                     duration = 320; interpolator = OvershootInterpolator(0.9f)
                     addUpdateListener { thumbFrac = it.animatedValue as Float; invalidate() }; start()
                 }
@@ -405,6 +409,16 @@ class NavView(ctx: Context, private val labels: List<String>, selected: Int,
                     lineTo(cx + 3 * d, cy + 3.5f * d); lineTo(cx + 6 * d, cy + 1 * d); lineTo(cx + 9 * d, cy + 4 * d)
                 }
                 cv.drawPath(path, p)
+            }
+            3 -> { // AI MV: film frame + play triangle
+                cv.drawRoundRect(RectF(cx - 10 * d, cy - 8 * d, cx + 10 * d, cy + 8 * d), 4.5f * d, 4.5f * d, p)
+                cv.drawLine(cx - 6 * d, cy - 8 * d, cx - 6 * d, cy + 8 * d, p)
+                cv.drawLine(cx + 6 * d, cy - 8 * d, cx + 6 * d, cy + 8 * d, p)
+                p.style = Paint.Style.FILL
+                val tri = Path().apply {
+                    moveTo(cx - 2.5f * d, cy - 4 * d); lineTo(cx + 4 * d, cy); lineTo(cx - 2.5f * d, cy + 4 * d); close()
+                }
+                cv.drawPath(tri, p)
             }
             else -> { // sliders / settings
                 for ((yy, knobX) in listOf(cy - 6 * d to cx + 3 * d, cy to cx - 4 * d, cy + 6 * d to cx + 5 * d)) {

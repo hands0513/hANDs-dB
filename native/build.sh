@@ -6,7 +6,7 @@ export PATH=$JAVA_HOME/bin:$PATH
 SDK=~/workspace/android-toolchain/android-sdk
 BT=$SDK/build-tools/34.0.0
 AJ=$SDK/platforms/android-34/android.jar
-cd "$(dirname "$0")"
+cd ~/workspace/hands-db-native
 rm -rf build && mkdir -p build/gen build/classes build/dex
 $BT/aapt2 compile --dir app/src/main/res -o build/res.zip
 $BT/aapt2 link -o build/unsigned.apk -I $AJ --manifest app/src/main/AndroidManifest.xml --java build/gen -A app/src/main/assets build/res.zip
@@ -33,11 +33,11 @@ zout.close(); zin.close(); shutil.move(dst,src)
 PY
 $BT/zipalign -f -p 4 build/unsigned.apk build/aligned.apk
 if [ ! -f handsdb-v001.keystore ]; then
-  keytool -genkeypair -keystore handsdb-v001.keystore -alias handsdb -keyalg RSA -keysize 2048 -validity 10000 -storepass ${KS_PASS:?set KS_PASS} -keypass ${KS_PASS:?set KS_PASS} -dname "CN=hANDs dB"
+  keytool -genkeypair -keystore handsdb-v001.keystore -alias handsdb -keyalg RSA -keysize 2048 -validity 10000 -storepass handsdb123 -keypass handsdb123 -dname "CN=hANDs dB"
 fi
 mkdir -p ~/workspace/your_files/yin-le-shi-pin-mo-ban-dao-chu
-OUT=${OUT:-hANDs-dB.apk}
-$BT/apksigner sign --ks handsdb-v001.keystore --ks-pass pass:${KS_PASS:?set KS_PASS} --key-pass pass:${KS_PASS:?set KS_PASS} --out $OUT build/aligned.apk
+OUT=~/workspace/your_files/yin-le-shi-pin-mo-ban-dao-chu/hANDs-dB-v0.1.0.apk
+$BT/apksigner sign --ks handsdb-v001.keystore --ks-pass pass:handsdb123 --key-pass pass:handsdb123 --out $OUT build/aligned.apk
 $BT/apksigner verify --print-certs $OUT | head -5 || true
 $BT/aapt2 dump badging $OUT | head -8 || true
 unzip -l $OUT | grep -E "classes.dex|libonnx|whisper|vocab" 
