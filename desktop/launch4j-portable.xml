@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<launch4jConfig>
+  <dontWrapJar>false</dontWrapJar>
+  <headerType>gui</headerType>
+  <jar>/home/hatch/workspace/your_files/yin-le-shi-pin-mo-ban-dao-chu/hANDs-dB-desktop-v0.1.0.jar</jar>
+  <outfile>/home/hatch/workspace/your_files/yin-le-shi-pin-mo-ban-dao-chu/hANDs-dB-desktop-v0.1.0.exe</outfile>
+  <errTitle>hANDs#dB</errTitle>
+  <cmdLine></cmdLine>
+  <chdir>.</chdir>
+  <priority>normal</priority>
+  <downloadUrl>https://adoptium.net/temurin/releases/?version=17</downloadUrl>
+  <supportUrl>https://github.com/hands0513/hANDs-dB</supportUrl>
+  <stayAlive>false</stayAlive>
+  <restartOnCrash>false</restartOnCrash>
+  <manifest></manifest>
+  <icon>/tmp/handsdb.ico</icon>
+  <singleInstance>
+    <mutexName>hANDs-dB-desktop</mutexName>
+    <windowTitle>hANDs#dB</windowTitle>
+  </singleInstance>
+  <jre>
+    <path>jre</path>
+    <bundledJre64Bit>true</bundledJre64Bit>
+    <bundledJreAsFallback>false</bundledJreAsFallback>
+    <minVersion>17</minVersion>
+    <maxVersion></maxVersion>
+    <jdkPreference>preferJre</jdkPreference>
+    <runtimeBits>64/32</runtimeBits>
+    <initialHeapSize>256</initialHeapSize>
+    <maxHeapSize>2048</maxHeapSize>
+    <options>
+      <option>-Dfile.encoding=UTF-8</option>
+    </options>
+  </jre>
+  <versionInfo>
+    <fileVersion>0.1.0.0</fileVersion>
+    <txtFileVersion>0.1.0</txtFileVersion>
+    <fileDescription>hANDs#dB - lyric video generator (desktop)</fileDescription>
+    <copyright>hANDs</copyright>
+    <productVersion>0.1.0.0</productVersion>
+    <txtProductVersion>0.1.0</txtProductVersion>
+    <productName>hANDs#dB</productName>
+    <companyName>hANDs</companyName>
+    <internalName>hANDs-dB-desktop</internalName>
+    <originalFilename>hANDs-dB-desktop-v0.1.0.exe</originalFilename>
+  </versionInfo>
+  <messages>
+    <startupErr>Failed to start hANDs#dB. Keep the jre and ffmpeg folders next to the exe.</startupErr>
+    <jreVersionErr>Bundled JRE missing. Keep the jre folder next to the exe.</jreVersionErr>
+    <instanceAlreadyExistsMsg>hANDs#dB is already running.</instanceAlreadyExistsMsg>
+  </messages>
+</launch4jConfig>
