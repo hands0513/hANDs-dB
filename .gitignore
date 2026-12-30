@@ -1,0 +1,15 @@
+*.keystore
+*.jks
+*.apk
+*.aab
+build/
+.gradle/
+local.properties
+native/libs/
+native/app/src/main/assets/models/
+*.onnx
+*.so
+*.jar
+.env
+*secret*
+*credential*
