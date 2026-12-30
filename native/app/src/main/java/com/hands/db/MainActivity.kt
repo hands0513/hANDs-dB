@@ -857,40 +857,8 @@ class MainActivity : Activity() {
             }
             content.setPadding(dp(20), stickyTopPad, dp(20), dp(104))
 
-            // Playback controls scroll with the content, below the PiP.
-            val controls = card()
-            if (song.title.isEmpty()) {
-                
-            }
-            previewWave = WaveView(this).apply {
-                env = envelope; duration = previewDuration(); playT = playTime
-                cueTimes = song.cues.map { it.t + offset }; accent = this@MainActivity.accent; fg = textC
-                layoutParams = LinearLayout.LayoutParams(-1, dp(44))
-                onSeek = { t ->
-                    playTime = t; player?.seekTo((t * 1000).toInt())
-                    previewLastMs = SystemClock.elapsedRealtime()
-                    updatePreview(); refreshPlayUi(); wave?.let { it.playT = t; it.invalidate() }
-                }
-            }
-            controls.addView(previewWave)
-            val playRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            }
-            playBtn = smallBtn(if (previewPlaying) "⏸ 暂停" else "▶ 预览") { togglePlay() }
-            playRow.addView(playBtn)
-            playRow.addView(smallBtn("回到开头") {
-                player?.seekTo(0); playTime = 0.0
-                previewLastMs = SystemClock.elapsedRealtime()
-                updatePreview(); refreshPlayUi()
-            })
-            timeTv = tv("", 12.5f, a = 160).apply {
-                layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(6) }
-            }
-            playRow.addView(timeTv)
-            controls.addView(playRow)
-            if (previewSticky) controls.addView(tv(
-                "视频预览固定在顶部，滑动时一直可见；点按视频播放 / 暂停。", 12f, a = 135))
-            content.addView(controls)
+            // No preview control card: pinned video only, tap video to play/pause.
+            playBtn = null; timeTv = null; previewWave = null
         } else { preview = null; playBtn = null; timeTv = null; previewWave = null }
 
         when (tab) { 0 -> tabGenerate(); 1 -> tabPlaylist(); 2 -> tabCover(); else -> tabSettings() }
