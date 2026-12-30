@@ -67,7 +67,9 @@ fun mixColor(a: Int, b: Int, t: Float): Int = Color.rgb(
     (Color.blue(a) + (Color.blue(b) - Color.blue(a)) * t).roundToInt())
 fun withAlpha(c: Int, a: Int) = Color.argb(a, Color.red(c), Color.green(c), Color.blue(c))
 
-/** Frosted-glass surface: translucent fill, hairline edge, specular top highlight (lensing feel). */
+/** Flat solid surface: one solid color (alpha gives subtle material
+ *  translucency on cards/nav), large radius. No gradient, no sheen,
+ *  no border, no highlight arc, no shadow. */
 class GlassDrawable(
     private val fill: Int, private val radiusPx: Float,
     private val stroke: Int, private val highlight: Int,
@@ -75,42 +77,25 @@ class GlassDrawable(
 ) : Drawable() {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     override fun draw(cv: Canvas) {
-        val r = RectF(bounds)
-        // Frosted material: translucent fill with a soft vertical light falloff
-        // (lighter at top, settling to the fill). No border, no arc, no shadow.
-        val top = Color.argb(Color.alpha(fill),
-            min(255, Color.red(fill) + 14), min(255, Color.green(fill) + 14), min(255, Color.blue(fill) + 14))
-        p.shader = LinearGradient(0f, r.top, 0f, r.bottom, top, fill, Shader.TileMode.CLAMP)
-        p.style = Paint.Style.FILL
-        cv.drawRoundRect(r, radiusPx, radiusPx, p)
-        p.shader = null
+        p.shader = null; p.style = Paint.Style.FILL; p.color = fill
+        cv.drawRoundRect(RectF(bounds), radiusPx, radiusPx, p)
     }
     override fun setAlpha(alpha: Int) { p.alpha = alpha }
     override fun setColorFilter(cf: ColorFilter?) { p.colorFilter = cf }
     @Suppress("DEPRECATION") override fun getOpacity() = PixelFormat.TRANSLUCENT
 }
 
-/** Ambient background: deep base, soft accent/indigo halos, faint diagonal sheen. No glow clutter. */
+/** Background: one flat solid color. No halo, no gradient, no sheen. */
 class BgView(ctx: Context, private val bg: Int, private val accent: Int, private val dark: Boolean) : View(ctx) {
-    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val p = Paint()
     override fun onDraw(cv: Canvas) {
-        p.shader = null; p.color = bg // pure black base
+        p.shader = null; p.color = bg
         cv.drawRect(0f, 0f, width.toFloat(), height.toFloat(), p)
-        if (dark) { // faint top light so translucent frosted cards read as material
-            p.shader = RadialGradient(width * 0.5f, -height * 0.12f, width * 0.95f,
-                intArrayOf(Color.argb(26, 255, 255, 255), Color.TRANSPARENT), null, Shader.TileMode.CLAMP)
-            cv.drawRect(0f, 0f, width.toFloat(), height.toFloat(), p)
-            p.shader = null
-        }
     }
-    /** Small bitmap of this ambience, used as the real-blur backdrop for the nav bar. */
+    /** Small solid bitmap, used as the subtle real-blur backdrop for the nav bar. */
     fun snapshot(w: Int, h: Int): Bitmap {
         val bmp = Bitmap.createBitmap(max(2, w), max(2, h), Bitmap.Config.ARGB_8888)
-        val cv = Canvas(bmp)
-        val oldW = width; val oldH = height
-        measure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY))
-        layout(0, 0, w, h); draw(cv)
-        if (oldW > 0) { measure(MeasureSpec.makeMeasureSpec(oldW, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(oldH, MeasureSpec.EXACTLY)); layout(0, 0, oldW, oldH) }
+        Canvas(bmp).drawColor(bg)
         return bmp
     }
 }
@@ -135,7 +120,7 @@ class IosSwitch(ctx: Context, checked: Boolean, private val accent: Int, private
     override fun onDraw(cv: Canvas) {
         val trackW = 51 * d; val trackH = 31 * d
         val top = (height - trackH) / 2f
-        val off = if (dark) Color.rgb(57, 57, 61) else Color.rgb(233, 233, 234)
+        val off = if (dark) Color.rgb(48, 48, 52) else Color.rgb(233, 233, 234)
         p.style = Paint.Style.FILL
         p.color = mixColor(off, accent, frac.coerceIn(0f, 1f))
         cv.drawRoundRect(RectF(0f, top, trackW, top + trackH), trackH / 2, trackH / 2, p)
@@ -331,11 +316,11 @@ class SegmentedView(ctx: Context, private val labels: List<String>, selected: In
     override fun onDraw(cv: Canvas) {
         val r = height / 2f
         p.style = Paint.Style.FILL
-        p.color = if (dark) Color.rgb(42,42,42) else Color.rgb(238,238,240)
+        p.color = if (dark) Color.rgb(36,36,36) else Color.rgb(240,240,242)
         cv.drawRoundRect(RectF(0f, 0f, width.toFloat(), height.toFloat()), r, r, p)
         val segW = (width - 6 * d) / labels.size
         val tx = 3 * d + thumbFrac * segW
-        p.color = if (dark) Color.rgb(64, 64, 64) else Color.WHITE
+        p.color = if (dark) Color.rgb(58, 58, 58) else Color.WHITE
         cv.drawRoundRect(RectF(tx, 3 * d, tx + segW, height - 3 * d), (height - 6 * d) / 2, (height - 6 * d) / 2, p)
         p.style = Paint.Style.FILL
         labels.forEachIndexed { i, label ->
@@ -381,7 +366,7 @@ class NavView(ctx: Context, private val labels: List<String>, selected: Int,
         val capW = segW - 14 * d
         val cx = segW * capFrac + segW / 2
         p.style = Paint.Style.FILL
-        p.color = withAlpha(fg, 22)
+        p.color = withAlpha(fg, 30)
         cv.drawRoundRect(RectF(cx - capW / 2, 7 * d, cx + capW / 2, height - 7 * d), 26 * d, 26 * d, p)
         labels.forEachIndexed { i, label ->
             val ix = segW * i + segW / 2
@@ -468,5 +453,63 @@ class RingView(ctx: Context, private val accent: Int, private val fg: Int) : Vie
         cv.drawCircle(cx, cy, r, p)
         p.color = accent
         cv.drawArc(RectF(cx - r, cy - r, cx + r, cy + r), -90f, 360f * shown, false, p)
+    }
+}
+
+/** Minimal flat preview progress overlay: thin track, white fill/thumb,
+ *  draggable seek with 5% detent haptic ticks and edge thud. */
+class PreviewProgressView(ctx: Context) : View(ctx) {
+    private val d = resources.displayMetrics.density
+    var progress: Float = 0f
+        set(v) { field = v.coerceIn(0f, 1f); invalidate() }
+    var onSeek: ((Float) -> Unit)? = null
+    var onScrub: ((Boolean) -> Unit)? = null
+    private var lastTick = -1
+    private var atEdge = 0
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    init { isClickable = true; contentDescription = "预览进度，拖动跳转" }
+    override fun onMeasure(wSpec: Int, hSpec: Int) =
+        setMeasuredDimension(MeasureSpec.getSize(wSpec), (28 * d).roundToInt())
+    override fun onDraw(cv: Canvas) {
+        val pad = 14 * d; val cy = height / 2f; val h = 4 * d
+        val x0 = pad; val x1 = width - pad
+        val tx = x0 + progress * (x1 - x0)
+        p.style = Paint.Style.FILL; p.color = Color.argb(80, 255, 255, 255)
+        cv.drawRoundRect(RectF(x0, cy - h / 2, x1, cy + h / 2), h / 2, h / 2, p)
+        if (tx > x0) {
+            p.color = Color.WHITE
+            cv.drawRoundRect(RectF(x0, cy - h / 2, tx, cy + h / 2), h / 2, h / 2, p)
+        }
+        p.color = Color.WHITE
+        cv.drawCircle(tx, cy, 7 * d, p)
+        p.style = Paint.Style.STROKE; p.strokeWidth = 1 * d
+        p.color = Color.argb(90, 0, 0, 0)
+        cv.drawCircle(tx, cy, 7 * d, p)
+        p.style = Paint.Style.FILL
+    }
+    private fun seekToX(x: Float) {
+        val pad = 14 * d
+        val f = ((x - pad) / (width - 2 * pad).coerceAtLeast(1f)).coerceIn(0f, 1f)
+        progress = f
+        val tick = (f * 20).roundToInt()
+        if (tick != lastTick) { if (lastTick >= 0) Haptics.detent(context); lastTick = tick }
+        val edge = when { f <= 0f -> -1; f >= 1f -> 1; else -> 0 }
+        if (edge != 0 && edge != atEdge) Haptics.thud(context, 0.6f)
+        atEdge = edge
+        onSeek?.invoke(f)
+    }
+    override fun onTouchEvent(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                parent?.requestDisallowInterceptTouchEvent(true)
+                lastTick = (progress * 20).roundToInt(); atEdge = 0
+                onScrub?.invoke(true); seekToX(ev.x); return true
+            }
+            MotionEvent.ACTION_MOVE -> { seekToX(ev.x); return true }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                onScrub?.invoke(false); return true
+            }
+        }
+        return super.onTouchEvent(ev)
     }
 }

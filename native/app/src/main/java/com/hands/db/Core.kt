@@ -7,6 +7,8 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.io.File
+import java.io.FileOutputStream
 
 // Word-by-word timing model (idea borrowed from Kirakara/MiliKara data models):
 // each cue carries per-word start times; when only line timing exists, words are
@@ -318,17 +320,103 @@ fun exportLRC(cues: List<Cue>, offset: Double): String =
         "[${fmtT(c.t + offset, false)}]${c.en}" + if (c.zh.isNotEmpty()) " (${c.zh})" else ""
     }
 
-// Pollinations free AI: copy + liquid-glass minimal cover background (no text in image)
+// Pollinations free AI: copy (concise title/intro/tags format) + cover background (no text in image)
 fun pollinationsCopy(song: Song): String {
-    val lyric = song.cues.maxByOrNull { it.en.length }?.en ?: ""
-    val prompt = "为歌曲《${song.title}》歌手 ${song.artist} 写5个B站音乐分享标题（格式：「情绪钩子」|《歌名》）、一段60字内简介、5个标签。代表歌词：$lyric。只输出标题简介标签，不要解释。"
-    return httpText("https://text.pollinations.ai/${enc(prompt)}?model=openai", 30000)
+    // Sample lyric lines across the song (with translation when present) so the
+    // hook/intro fit the actual lyric story instead of generic praise.
+    val cues = song.cues.filter { it.en.isNotBlank() }
+    val sample = if (cues.size <= 8) cues else (0 until 8).map { cues[it * cues.size / 8] }
+    val lyrics = sample.joinToString(" / ") { c ->
+        if (c.zh.isNotBlank()) "${c.en}（${c.zh}）" else c.en
+    }.take(900)
+    val prompt = """
+        为一首歌写音乐分享文案，只输出下面这个格式，不要解释、不要多个标题、不要「简介：」「标签：」这类标签词：
+        「一句贴合歌词意象的钩子」| 歌手名《歌名》
+
+        第一段：一到两句，曲风 + 一点点歌手背景，像人说话。
+        第二段：一到两句，歌词在讲什么、听感如何，落到一句具体歌词意象上。
+
+        #曲风 #歌手名 #宝藏歌曲 #小众音乐 #深夜歌单
+
+        格式示例（只学格式和语气，内容换成这首歌的）：
+        「银线从你眼里落下来，别跑」| ANOTR《Silver Lines》
+
+        荷兰双人组 ANOTR 做的是带迪斯科和 funk 味的 house，贝斯线一弹一弹的，Emily Warren 的人声飘在上面，又甜又有点想哭。
+
+        歌词讲一段已经结束、却还舍不得放手的关系，眼泪成了 silver lines。副歌一直求对方别跑，舞池里听着，越跳越难过。
+
+        #House #ANOTR #EmilyWarren #电子音乐 #宝藏歌曲 #迪斯科
+
+        要求：标题只给一个，钩子诗意但像人话、贴曲风和歌词；简介两段加起来中不溜，不要营销腔，不要「神仙」「绝绝子」「天花板」；歌手背景不确定的不要编，只写曲风和歌词；标签一行 5 到 6 个。
+        歌曲：《${song.title}》 歌手：${song.artist} 专辑：${song.album.ifBlank { "未知" }}
+        歌词节选：$lyrics
+    """.trimIndent()
+    val raw = httpText("https://text.pollinations.ai/${enc(prompt)}?model=openai", 30000)
+    // Light cleanup only: drop code fences / label prefixes the model may add.
+    return raw.lines().map { line ->
+        line.trim().removePrefix("```").removePrefix("简介：").removePrefix("简介:")
+            .removePrefix("标签：").removePrefix("标签:").trim()
+    }.joinToString("\n").replace(Regex("\n{3,}"), "\n\n").trim()
 }
 fun pollinationsBg(song: Song): Bitmap? {
     val prompt = "minimal liquid glass abstract background, gaussian blur soft color halos, " +
         "pure black base with rose pink and deep indigo glow, translucent glass, generous negative space, " +
         "song mood: ${song.title} ${song.artist}, no text, no letters, no watermark, no people, no clutter, no collage"
     return loadBitmap("https://image.pollinations.ai/prompt/${enc(prompt)}?width=1280&height=800&nologo=true&seed=${(Math.random() * 99999).toInt()}")
+}
+
+/** AI剪辑: analyze lyric mood per section (Pollinations text), generate one
+ *  image per section (Pollinations image), cache on disk by song+section.
+ *  Any failure yields fewer/no images; renderer falls back to cover melt. */
+fun pollinationsAiEditImages(song: Song, cacheDir: File?,
+                             onProgress: (String) -> Unit = {}): List<Bitmap> {
+    val sections = 4
+    val cues = song.cues.filter { it.en.isNotBlank() }
+    fun sectionLyric(i: Int): String {
+        if (cues.isEmpty()) return song.title
+        val from = cues.size * i / sections; val to = maxOf(from + 1, cues.size * (i + 1) / sections)
+        return cues.subList(from, minOf(to, cues.size)).take(4)
+            .joinToString(" / ") { if (it.zh.isNotBlank()) "${it.en}（${it.zh}）" else it.en }.take(320)
+    }
+    val keyBase = (song.title + "|" + song.artist).hashCode().toUInt().toString(16)
+    val dir = cacheDir?.let { File(it, "ai-edit").apply { mkdirs() } }
+    // Return fully cached set without any network call.
+    val cached = (0 until sections).map { i ->
+        dir?.let { File(it, "$keyBase-$i.jpg") }?.takeIf { it.exists() && it.length() > 4096 }
+            ?.let { BitmapFactory.decodeFile(it.absolutePath) }
+    }
+    if (cached.all { it != null }) return cached.filterNotNull()
+    onProgress("AI 分析歌词情绪…")
+    val prompts: List<String> = try {
+        val ask = "Song: ${song.title} by ${song.artist}. Four lyric sections:\n" +
+            (0 until sections).joinToString("\n") { "${it + 1}. ${sectionLyric(it)}" } +
+            "\nWrite exactly 4 lines, one English image prompt per section: cinematic scene, mood, " +
+            "lighting, color palette matching the lyric emotion. No text, no letters, no faces close-up, " +
+            "no watermark. Output only the 4 lines."
+        httpText("https://text.pollinations.ai/${enc(ask)}?model=openai", 30000)
+            .lines().map { it.trim().replace(Regex("^\\d+[.、)]\\s*"), "") }
+            .filter { it.length > 12 }.take(sections)
+    } catch (e: Exception) { emptyList() }
+    val out = mutableListOf<Bitmap>()
+    for (i in 0 until sections) {
+        val hit = cached[i]
+        if (hit != null) { out.add(hit); continue }
+        onProgress("AI 生成段落图片 ${i + 1}/$sections…")
+        val prompt = (prompts.getOrNull(i)
+            ?: "cinematic music video still, emotional scene inspired by: ${sectionLyric(i)}") +
+            ", wide 16:9 composition, soft light, no text, no watermark, no close-up faces"
+        val seed = (keyBase.hashCode() + i * 7919) and 0x7fffffff
+        val bmp = loadBitmap("https://image.pollinations.ai/prompt/${enc(prompt)}" +
+            "?width=1280&height=720&nologo=true&seed=$seed")
+        if (bmp != null) {
+            out.add(bmp)
+            try {
+                dir?.let { FileOutputStream(File(it, "$keyBase-$i.jpg")).use { os ->
+                    bmp.compress(Bitmap.CompressFormat.JPEG, 88, os) } }
+            } catch (e: Exception) { }
+        }
+    }
+    return out
 }
 
 // Draft file JSON (audio excluded, cover by URL)

@@ -156,7 +156,7 @@ class MainActivity : Activity() {
     private fun glass(fill: Int, radius: Int, fillAlpha: Int = 255) = GlassDrawable(
         alpha(fill, fillAlpha), dp(radius).toFloat(), Color.TRANSPARENT, Color.TRANSPARENT)
     private fun inset(radius: Int = 16) = GlassDrawable(
-        alpha(if (dark) Color.rgb(44, 44, 44) else Color.rgb(238, 238, 240), if (dark) 205 else 235),
+        alpha(if (dark) Color.rgb(38, 38, 38) else Color.rgb(240, 240, 242), if (dark) 200 else 235),
         dp(radius).toFloat(), Color.TRANSPARENT, Color.TRANSPARENT)
     private fun input(hintText: String, initial: String = "") = EditText(this).apply {
         hint = hintText; setText(initial); setTextColor(textC); textSize = 15f
@@ -167,11 +167,15 @@ class MainActivity : Activity() {
             background = if (has) GlassDrawable(
                 if (dark) Color.rgb(52, 52, 52) else Color.rgb(228, 228, 232),
                 dp(14).toFloat(), Color.TRANSPARENT, Color.TRANSPARENT) else inset(14)
-            if (has) Haptics.tick(this@MainActivity, 0.3f)
+            if (has) {
+                Haptics.tick(this@MainActivity, 0.3f)
+                focusHideAtMs = SystemClock.elapsedRealtime()
+                setKeyboardOpen(true)
+            }
         }
     }
-    private fun fieldLabel(t: String) = tv(t.uppercase(), 11.5f, true, 150).apply {
-        letterSpacing = 0.08f
+    private fun fieldLabel(t: String) = tv(t.uppercase(), 11f, true, 125).apply {
+        letterSpacing = 0.12f
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14); bottomMargin = dp(2) }
     }
 
@@ -189,6 +193,30 @@ class MainActivity : Activity() {
     private lateinit var content: LinearLayout
     private lateinit var statusTv: TextView
     private var preview: ImageView? = null
+    private var previewWrap: FrameLayout? = null
+    private var previewProgress: PreviewProgressView? = null
+    private var progressScrubbing = false
+    private val hideProgressRunnable = Runnable { hidePreviewProgress() }
+    /** Tap video: show the embedded progress overlay; idle 2.6s auto-hides. */
+    private fun showPreviewProgress() {
+        val bar = previewProgress ?: return
+        handler.removeCallbacks(hideProgressRunnable)
+        bar.animate().cancel()
+        if (bar.visibility != View.VISIBLE) {
+            bar.visibility = View.VISIBLE; bar.alpha = 0f; bar.translationY = dp(6).toFloat()
+        }
+        bar.animate().alpha(1f).translationY(0f).setDuration(260)
+            .setInterpolator(OvershootInterpolator(0.8f)).start()
+        if (!progressScrubbing) handler.postDelayed(hideProgressRunnable, 2600)
+    }
+    private fun hidePreviewProgress() {
+        val bar = previewProgress ?: return
+        if (progressScrubbing) return
+        bar.animate().cancel()
+        bar.animate().alpha(0f).translationY(dp(6).toFloat()).setDuration(240)
+            .setInterpolator(DecelerateInterpolator(1.6f))
+            .withEndAction { bar.visibility = View.INVISIBLE }.start()
+    }
     private var wave: WaveView? = null
     private var tab = 0
     private var envelope: FloatArray? = null
@@ -214,6 +242,30 @@ class MainActivity : Activity() {
     private var hapticIntensity = 1f
     private var previewAutoplay = true
     private var previewSticky = true
+    // Keyboard / bottom nav: nav hides the moment an input gains focus (before
+    // the IME resize can push it up) and only returns once the window height /
+    // IME inset proves the keyboard is really gone.
+    private var navWrapRef: FrameLayout? = null
+    private var keyboardOpen = false
+    private var focusHideAtMs = 0L
+    private var rootFullW = 0; private var rootFullH = 0
+    private var currentStickyTopPad = 0
+    private fun setKeyboardOpen(open: Boolean) {
+        keyboardOpen = open
+        if (::content.isInitialized)
+            content.setPadding(dp(20), currentStickyTopPad, dp(20), if (open) dp(24) else dp(100))
+        val nav = navWrapRef ?: return
+        nav.animate().cancel()
+        if (open) {
+            // Instant GONE: any fade/slide would still ride the IME resize upward.
+            nav.visibility = View.GONE; nav.alpha = 1f; nav.translationY = 0f
+        } else if (nav.visibility != View.VISIBLE) {
+            nav.visibility = View.VISIBLE
+            nav.alpha = 0f; nav.translationY = dp(14).toFloat()
+            nav.animate().alpha(1f).translationY(0f).setDuration(320)
+                .setInterpolator(OvershootInterpolator(0.8f)).start()
+        }
+    }
     private fun previewDuration(): Double = when {
         pcm != null -> pcm!!.duration
         song.duration > 0 -> song.duration
@@ -228,6 +280,10 @@ class MainActivity : Activity() {
         playBtn?.text = if (playing) "⏸ 暂停" else "▶ 预览"
         timeTv?.text = "${fmtTime(playTime)} / ${fmtTime(previewDuration())}"
         previewWave?.let { it.playT = playTime; it.duration = previewDuration(); it.invalidate() }
+        if (!progressScrubbing) {
+            val dur = previewDuration()
+            previewProgress?.progress = if (dur > 0) (playTime / dur).toFloat() else 0f
+        }
     }
 
     private fun haptic(kind: Int = HapticFeedbackConstants.KEYBOARD_TAP) {
@@ -243,27 +299,48 @@ class MainActivity : Activity() {
         loadSettings()
         handleSpotifyCallback(intent)
         buildUi(animate = false)
-        val tick = object : Runnable {
-            override fun run() {
-                val p = player
-                val now = SystemClock.elapsedRealtime()
-                if (p != null && try { p.isPlaying } catch (e: Exception) { false }) {
-                    playTime = p.currentPosition / 1000.0; updatePreview(); refreshPlayUi()
-                    wave?.let { it.playT = playTime; it.invalidate() }
-                } else if (previewPlaying) {
-                    val dur = previewDuration()
-                    if (previewLastMs > 0 && dur > 0) {
-                        playTime += ((now - previewLastMs) / 1000.0).coerceAtMost(0.5)
-                        if (playTime >= dur) { playTime = dur; previewPlaying = false }
-                    }
-                    updatePreview(); refreshPlayUi()
-                    wave?.let { it.playT = playTime; it.invalidate() }
+        ensureFrameLoop()
+    }
+
+    // Vsync-driven preview loop (Choreographer): one draw per display frame
+    // while playing (~60fps), fully stopped when paused/idle. The old 100ms
+    // handler tick capped preview at 10fps. Static layers (background
+    // composite, overlay, cover card, lyric layout, typefaces) are cached in
+    // Render.kt, so each frame only redraws lyrics/spectrum/progress.
+    private var frameLoopRunning = false
+    private var lastFrameNs = 0L
+    private var frameCount = 0
+    private val frameCallback = object : Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            val dt = if (lastFrameNs > 0)
+                ((frameTimeNanos - lastFrameNs) / 1e9).coerceIn(0.0, 0.1) else 0.0
+            lastFrameNs = frameTimeNanos
+            val p = player
+            val playerPlaying = p != null && try { p.isPlaying } catch (e: Exception) { false }
+            if (playerPlaying) {
+                playTime = p!!.currentPosition / 1000.0
+                updatePreview(); refreshPlayUi()
+                if (++frameCount % 6 == 0) wave?.let { it.playT = playTime; it.invalidate() }
+            } else if (previewPlaying) {
+                val dur = previewDuration()
+                if (dur > 0) {
+                    playTime += dt
+                    if (playTime >= dur) { playTime = dur; previewPlaying = false }
                 }
-                previewLastMs = now
-                handler.postDelayed(this, 100)
+                updatePreview(); refreshPlayUi()
+                if (++frameCount % 6 == 0) wave?.let { it.playT = playTime; it.invalidate() }
             }
+            previewLastMs = SystemClock.elapsedRealtime()
+            if (playerPlaying || previewPlaying) Choreographer.getInstance().postFrameCallback(this)
+            else { frameLoopRunning = false; lastFrameNs = 0L }
         }
-        handler.post(tick)
+    }
+    private fun ensureFrameLoop() {
+        if (frameLoopRunning) return
+        val playerPlaying = player?.let { try { it.isPlaying } catch (e: Exception) { false } } ?: false
+        if (!previewPlaying && !playerPlaying) return
+        frameLoopRunning = true; lastFrameNs = 0L
+        Choreographer.getInstance().postFrameCallback(frameCallback)
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -275,9 +352,9 @@ class MainActivity : Activity() {
         RippleDrawable(ColorStateList.valueOf(alpha(accent, 60)), rounded(color, radius), rounded(Color.WHITE, radius))
 
     private fun card(): LinearLayout = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(16), dp(18), dp(16))
-        background = glass(cardC, uiRadius, if (dark) 232 else 246)
-        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) }
+        orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(20), dp(20), dp(20))
+        background = glass(cardC, uiRadius, if (dark) 238 else 248)
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(16) }
     }
     private fun tv(s: String, size: Float = 15f, bold: Boolean = false, a: Int = 255) = TextView(this).apply {
         text = s; textSize = size * uiFontScale; setTextColor(alpha(textC, a))
@@ -300,7 +377,7 @@ class MainActivity : Activity() {
         }
     }
     private fun btn(s: String, primary: Boolean = false, onClick: () -> Unit) = Button(this).apply {
-        text = s; isAllCaps = false; textSize = 15.5f; minHeight = dp(50)
+        text = s; isAllCaps = false; textSize = 15.5f; minHeight = dp(52)
         background = if (primary) GlassDrawable(buttonC, dp(25).toFloat(),
             Color.TRANSPARENT, Color.TRANSPARENT) else inset(25)
         setTextColor(if (primary) (if (dark) Color.BLACK else Color.WHITE) else textC)
@@ -363,7 +440,7 @@ class MainActivity : Activity() {
             tile.addView(iconTv); tile.addView(labelTv)
             fun paint() {
                 tile.background = if (on) glass(if (dark) Color.WHITE else Color.rgb(28, 28, 30), 18)
-                    else glass(if (dark) Color.rgb(44, 44, 44) else Color.rgb(238, 238, 240), 18, if (dark) 205 else 235)
+                    else glass(if (dark) Color.rgb(38, 38, 38) else Color.rgb(240, 240, 242), 18, if (dark) 200 else 235)
                 val fg = if (on) (if (dark) Color.BLACK else Color.WHITE) else alpha(textC, 165)
                 iconTv.setTextColor(fg); labelTv.setTextColor(fg)
             }
@@ -383,68 +460,271 @@ class MainActivity : Activity() {
             })
         }
     }
-    /** Categorized template picker (flat tiles, HTML-row size). Default stays 经典大封面. */
-    private fun templatePicker(parent: LinearLayout) {
-        val cats = listOf(
-            "经典" to listOf(Triple("▧", "大封面", 0), Triple("◉", "黑胶", 1), Triple("◎", "居中", 2)),
-            "Folia" to listOf(
-                Triple("浮", "浮名", 3), Triple("流", "流光", 4), Triple("泡", "群唱", 5),
-                Triple("散", "心象", 6), Triple("阶", "云阶", 7), Triple("齿", "时计", 8),
-                Triple("彩", "凝彩", 9), Triple("籁", "商籁", 10), Triple("火", "花火", 11)),
-            "Apple Music" to listOf(Triple("", "模糊封面", 12)),
-            "动态排版" to listOf(Triple("巨", "巨字", 13), Triple("⌨", "打字机", 14), Triple("霓", "霓虹", 15)),
-            "黑胶频谱" to listOf(Triple("≋", "频谱黑胶", 16))
-        )
-        for ((cat, items) in cats) {
-            parent.addView(fieldLabel(cat))
-            elementTiles(parent, items.map { (icon, label, id) ->
-                Triple(icon, label, (style.template == id) to { _: Boolean ->
-                    style = style.copy(template = id); saveSettings()
-                    content.post { buildUi() }
-                })
-            })
+    /** Template / font selection: ONE entry row on the page (current value + chevron);
+     *  tapping opens a second-level categorized picker sheet. Nothing is flat-tiled
+     *  on the page, and selecting never rebuilds the page — the pinned preview keeps
+     *  its bitmap and crossfades in place, so switching no longer flashes. */
+    private val templateCats = listOf(
+        "经典" to listOf(Triple("▧", "大封面", 0), Triple("◉", "黑胶", 1), Triple("◎", "居中", 2)),
+        "Folia" to listOf(
+            Triple("浮", "浮名", 3), Triple("流", "流光", 4), Triple("泡", "群唱", 5),
+            Triple("散", "心象", 6), Triple("阶", "云阶", 7), Triple("齿", "时计", 8),
+            Triple("彩", "凝彩", 9), Triple("籁", "商籁", 10), Triple("火", "花火", 11)),
+        "Apple Music" to listOf(Triple("▧", "模糊封面", 12)),
+        "动态排版" to listOf(Triple("巨", "巨字", 13), Triple("⌨", "打字机", 14), Triple("霓", "霓虹", 15)),
+        "黑胶频谱" to listOf(Triple("≋", "频谱黑胶", 16))
+    )
+    // Font picker categories by language; ids encode language+style
+    // (0-5 中文, 10-15 English, 20-23 日本語, 30-33 한국어), system families only.
+    private data class FontOpt(val family: String, val label: String, val id: Int, val sample: String)
+    private val fontCats = listOf(
+        "中文" to listOf(
+            FontOpt("sans-serif", "黑体", 0, "歌词 Aa"), FontOpt("serif", "宋体", 1, "歌词 Aa"),
+            FontOpt("monospace", "等宽", 2, "歌词 Aa"), FontOpt("sans-serif-rounded", "圆体", 3, "歌词 Aa"),
+            FontOpt("cursive", "手写", 4, "歌词 Aa"), FontOpt("sans-serif-condensed", "窄体", 5, "歌词 Aa")),
+        "English" to listOf(
+            FontOpt("sans-serif", "Sans", 10, "Lyrics Aa"), FontOpt("serif", "Serif", 11, "Lyrics Aa"),
+            FontOpt("monospace", "Mono", 12, "Lyrics Aa"), FontOpt("sans-serif-rounded", "Rounded", 13, "Lyrics Aa"),
+            FontOpt("cursive", "Cursive", 14, "Lyrics Aa"), FontOpt("sans-serif-condensed", "Condensed", 15, "Lyrics Aa")),
+        "日本語" to listOf(
+            FontOpt("sans-serif", "ゴシック", 20, "歌詞あア"), FontOpt("serif", "明朝", 21, "歌詞あア"),
+            FontOpt("sans-serif-rounded", "丸ゴシック", 22, "歌詞あア"), FontOpt("monospace", "等幅", 23, "歌詞あア")),
+        "한국어" to listOf(
+            FontOpt("sans-serif", "고딕", 30, "가사 Aa"), FontOpt("serif", "명조", 31, "가사 Aa"),
+            FontOpt("sans-serif-rounded", "둥근고딕", 32, "가사 Aa"), FontOpt("monospace", "고정폭", 33, "가사 Aa"))
+    )
+    private fun templateName() =
+        templateCats.flatMap { it.second }.firstOrNull { it.third == style.template }?.second ?: "大封面"
+    private fun fontName() =
+        fontCats.flatMap { it.second }.firstOrNull { it.id == style.fontFamily }?.label ?: "黑体"
+
+    /** Single entry row: icon + label + current value + chevron. */
+    private fun pickerEntry(parent: LinearLayout, icon: String, label: String, value: String,
+                            onOpen: (TextView) -> Unit) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(58); setPadding(dp(2), dp(6), dp(2), dp(6))
+            contentDescription = "$label，当前$value"
+        }
+        row.addView(tv(icon, 15f, true).apply {
+            gravity = Gravity.CENTER; background = inset(19)
+            layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { rightMargin = dp(14) }
+        })
+        row.addView(tv(label, 15f).apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f) })
+        val valueTv = tv(value, 14f, a = 140).apply {
+            maxLines = 1; layoutParams = LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(6) }
+        }
+        row.addView(valueTv)
+        row.addView(tv("›", 22f, a = 120))
+        row.setOnClickListener { haptic(); onOpen(valueTv) }
+        pressAnim(row); parent.addView(row)
+        parent.addView(hairline().apply {
+            (layoutParams as LinearLayout.LayoutParams).apply { topMargin = 0; bottomMargin = 0; leftMargin = dp(54) }
+        })
+    }
+    private fun templateEntry(parent: LinearLayout) =
+        pickerEntry(parent, "▦", "视频模板", templateName()) { showTemplatePicker(it) }
+    private fun fontEntry(parent: LinearLayout) =
+        pickerEntry(parent, "Aa", "歌词字体", fontName()) { showFontPicker(it) }
+
+    /** Second-level picker sheet (bottom, floating rounded card). The pinned
+     *  preview stays visible above it, so picks preview live. */
+    private fun showPickerSheet(title: String, build: (LinearLayout) -> Unit) {
+        lateinit var dialog: Dialog
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(22), dp(12), dp(22), dp(20))
+            background = glass(cardC, uiRadius, if (dark) 238 else 245)
+        }
+        sheet.addView(View(this).apply {
+            background = rounded(alpha(textC, if (dark) 70 else 55), 3)
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(5)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(12)
+            }
+        })
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+        }
+        head.addView(tv(title, 19f, true).apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f) })
+        head.addView(tv("完成", 14.5f, true).apply {
+            gravity = Gravity.CENTER; background = inset(18)
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+            setOnClickListener { haptic(); dialog.dismiss() }
+        })
+        sheet.addView(head)
+        val inner = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        build(inner)
+        val scroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            layoutParams = LinearLayout.LayoutParams(-1,
+                min(dp(430), (resources.displayMetrics.heightPixels * 0.48f).toInt()))
+        }
+        scroll.addView(inner); sheet.addView(scroll)
+        dialog = Dialog(this).apply {
+            setContentView(sheet)
+            setCanceledOnTouchOutside(true)
+            window?.apply {
+                setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                setGravity(Gravity.BOTTOM)
+                setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT)
+                setDimAmount(0.32f)
+                attributes = attributes.apply { y = dp(16) }
+            }
+        }
+        sheet.layoutParams = FrameLayout.LayoutParams(-1, -2).apply {
+            leftMargin = dp(16); rightMargin = dp(16)
+        }
+        dialog.show()
+        sheet.alpha = 0f; sheet.translationY = dp(64).toFloat()
+        sheet.animate().alpha(1f).translationY(0f).setDuration(340)
+            .setInterpolator(OvershootInterpolator(0.55f)).start()
+    }
+
+    /** One selectable row inside a picker sheet; returns its repaint lambda so
+     *  selection state updates in place (no sheet/page rebuild). */
+    private fun pickerRow(parent: LinearLayout, icon: String, label: String,
+                          selected: () -> Boolean, sampleFamily: String? = null,
+                          sampleText: String = "歌词 Aa",
+                          onSelect: () -> Unit): () -> Unit {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(48); setPadding(dp(14), dp(6), dp(14), dp(6))
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) }
+            contentDescription = label
+        }
+        val iconTv = tv(icon, 16f, true).apply {
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(34), -2).apply { rightMargin = dp(10) }
+        }
+        val labelTv = tv(label, 15f, true).apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f) }
+        row.addView(iconTv); row.addView(labelTv)
+        val sampleTv = sampleFamily?.let { fam ->
+            tv(sampleText, 15f, true).apply {
+                typeface = Typeface.create(fam, Typeface.BOLD)
+                layoutParams = LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(10) }
+            }.also { row.addView(it) }
+        }
+        val checkTv = tv("✓", 16f, true).apply {
+            gravity = Gravity.CENTER; layoutParams = LinearLayout.LayoutParams(dp(24), -2)
+        }
+        row.addView(checkTv)
+        fun paint() {
+            val on = selected()
+            row.background = if (on) glass(if (dark) Color.WHITE else Color.rgb(28, 28, 30), 18)
+                else glass(if (dark) Color.rgb(38, 38, 38) else Color.rgb(240, 240, 242), 18, if (dark) 200 else 235)
+            val fg = if (on) (if (dark) Color.BLACK else Color.WHITE) else alpha(textC, 190)
+            iconTv.setTextColor(fg); labelTv.setTextColor(fg); sampleTv?.setTextColor(fg)
+            checkTv.setTextColor(fg); checkTv.visibility = if (on) View.VISIBLE else View.INVISIBLE
+        }
+        paint(); pressAnim(row)
+        row.setOnClickListener { onSelect() }
+        parent.addView(row)
+        return ::paint
+    }
+
+    private fun showTemplatePicker(entryValue: TextView) {
+        showPickerSheet("视频模板") { box ->
+            val paints = mutableListOf<() -> Unit>()
+            for ((cat, items) in templateCats) {
+                box.addView(fieldLabel(cat))
+                for ((icon, label, id) in items) {
+                    paints += pickerRow(box, icon, label, { style.template == id }) {
+                        if (style.template == id) return@pickerRow
+                        Haptics.selection(this@MainActivity)
+                        style = style.copy(template = id); saveSettings()
+                        entryValue.text = templateName()
+                        if (id == 26) ensureAiEditImages()
+                        paints.forEach { it() }
+                        transitionPreview()
+                    }
+                }
+            }
         }
     }
-    /** Lyric font picker with live preview glyphs (system families only). */
-    private fun fontPicker(parent: LinearLayout) {
-        val fonts = listOf(
-            Triple("sans-serif", "黑体", 0), Triple("serif", "宋体", 1),
-            Triple("monospace", "等宽", 2), Triple("sans-serif-rounded", "圆体", 3),
-            Triple("cursive", "手写", 4), Triple("sans-serif-condensed", "窄体", 5))
-        var row: LinearLayout? = null
-        fonts.forEachIndexed { i, (family, label, id) ->
-            if (i % 3 == 0) {
-                row = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
-                }
-                parent.addView(row)
+    private var aiEditLoadingKey = ""
+    /** AI剪辑 template: generate/cache section images once per song. */
+    private fun ensureAiEditImages() {
+        if (song.title.isEmpty() || style.aiImages.isNotEmpty()) return
+        val key = song.title + "|" + song.artist
+        if (aiEditLoadingKey == key) return
+        aiEditLoadingKey = key
+        status("AI 剪辑：分析歌词生成段落图片…")
+        thread {
+            val imgs = try {
+                pollinationsAiEditImages(song, cacheDir) { msg -> runOnUiThread { status(msg) } }
+            } catch (e: Exception) { emptyList() }
+            runOnUiThread {
+                aiEditLoadingKey = ""
+                if (imgs.isNotEmpty()) {
+                    style = style.copy(aiImages = imgs)
+                    status("AI 剪辑图片就绪（${imgs.size} 段，已缓存）")
+                    transitionPreview()
+                } else status("AI 图片生成失败，先用专辑融化背景")
             }
-            val on = style.fontFamily == id
-            val tile = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-                minimumHeight = dp(64); setPadding(dp(4), dp(10), dp(4), dp(10))
-                background = if (on) glass(if (dark) Color.WHITE else Color.rgb(28, 28, 30), 18)
-                    else glass(if (dark) Color.rgb(44, 44, 44) else Color.rgb(238, 238, 240), 18, if (dark) 205 else 235)
-                layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { if (i % 3 != 2) rightMargin = dp(8) }
-            }
-            val fg = if (on) (if (dark) Color.BLACK else Color.WHITE) else alpha(textC, 165)
-            tile.addView(tv("歌词 Aa", 17f, true).apply {
-                gravity = Gravity.CENTER; setTextColor(fg)
-                typeface = Typeface.create(family, Typeface.BOLD)
-            })
-            tile.addView(tv(label, 13f, true).apply {
-                gravity = Gravity.CENTER; setTextColor(fg)
-                layoutParams = LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(5) }
-            })
-            pressAnim(tile)
-            tile.setOnClickListener {
-                Haptics.selection(this)
-                style = style.copy(fontFamily = id, serif = id == 1)
-                saveSettings(); updatePreview(); content.post { buildUi() }
-            }
-            row!!.addView(tile)
         }
+    }
+    private fun showFontPicker(entryValue: TextView) {
+        showPickerSheet("歌词字体") { box ->
+            val paints = mutableListOf<() -> Unit>()
+            for ((cat, items) in fontCats) {
+                box.addView(fieldLabel(cat))
+                for (opt in items) {
+                    paints += pickerRow(box, "Aa", opt.label, { style.fontFamily == opt.id },
+                        sampleFamily = opt.family, sampleText = opt.sample) {
+                        if (style.fontFamily == opt.id) return@pickerRow
+                        Haptics.selection(this@MainActivity)
+                        style = style.copy(fontFamily = opt.id,
+                            serif = fontStyleIndex(opt.id) == 1); saveSettings()
+                        entryValue.text = fontName()
+                        paints.forEach { it() }
+                        transitionPreview()
+                    }
+                }
+            }
+        }
+    }
+
+    private var previewOverlay: ImageView? = null
+    /** Template/font switch: keep the same preview view + bitmap, redraw the new
+     *  frame into it, and crossfade the old frame out on top (nonlinear
+     *  decelerate). No page rebuild, no empty ImageView, no flash. */
+    private fun transitionPreview() {
+        val pv = preview ?: return
+        val parent = pv.parent as? FrameLayout
+        if (parent == null) { // non-sticky preview: in-place redraw + spring settle
+            updatePreview()
+            pv.scaleX = 0.997f; pv.scaleY = 0.997f
+            pv.animate().scaleX(1f).scaleY(1f).setDuration(300)
+                .setInterpolator(OvershootInterpolator(0.9f)).start()
+            return
+        }
+        previewOverlay?.let {
+            it.animate().cancel(); (it.parent as? ViewGroup)?.removeView(it)
+        }
+        previewOverlay = null
+        val old = previewBmp?.takeIf { !it.isRecycled }?.copy(Bitmap.Config.ARGB_8888, false)
+        updatePreview() // same bitmap, new template drawn into it
+        if (old == null) return
+        val lp = pv.layoutParams as? FrameLayout.LayoutParams // position from pv.left/top below
+        val overlay = ImageView(this).apply {
+            scaleType = pv.scaleType; setImageBitmap(old)
+            outlineProvider = pv.outlineProvider; clipToOutline = true
+            isClickable = false; isFocusable = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        previewOverlay = overlay
+        parent.addView(overlay, parent.indexOfChild(pv) + 1,
+            FrameLayout.LayoutParams(pv.layoutParams.width, pv.layoutParams.height).apply {
+                gravity = Gravity.TOP or Gravity.LEFT
+                leftMargin = pv.left; topMargin = pv.top
+            })
+        overlay.animate().alpha(0f).setDuration(300)
+            .setInterpolator(DecelerateInterpolator(1.8f))
+            .withEndAction {
+                (overlay.parent as? ViewGroup)?.removeView(overlay)
+                if (previewOverlay === overlay) previewOverlay = null
+                old.recycle()
+            }.start()
     }
     // iOS segmented control (sliding thumb)
     private fun segmented(parent: LinearLayout, labels: List<String>, selected: Int, onPick: (Int) -> Unit) {
@@ -638,10 +918,12 @@ class MainActivity : Activity() {
         parent.addView(c)
     }
     private fun status(s: String) { runOnUiThread { if (::statusTv.isInitialized) statusTv.text = s } }
+    private val spectrumBuf = FloatArray(64)
     private fun spectrumAt(t: Double): FloatArray? {
         val env = envelope ?: return null
         val c = (t * 100).toInt()
-        return FloatArray(64) { i -> (env.getOrElse(c - 32 + i) { 0f }) * 2.2f }
+        for (i in 0 until 64) spectrumBuf[i] = (env.getOrElse(c - 32 + i) { 0f }) * 2.2f
+        return spectrumBuf
     }
     /** Preview bitmap at full device pixels for the actual view box — never a low-res upscale.
      *  Same size always: pinned to the top while scrolling, it does not shrink. */
@@ -656,18 +938,22 @@ class MainActivity : Activity() {
     /** Aspect/layout change: resize pinned preview in place (spring settle), no page rebuild. */
     private fun resizePreview() {
         val pv = preview ?: return
+        val wrap = previewWrap ?: return
         val (fw, fh) = frameSize()
-        if (pv.layoutParams.width == fw && pv.layoutParams.height == fh) return
+        if (wrap.layoutParams.width == fw && wrap.layoutParams.height == fh) return
         previewBmp = null
-        pv.layoutParams = if (previewSticky) FrameLayout.LayoutParams(fw, fh).apply {
+        pv.layoutParams = FrameLayout.LayoutParams(fw, fh)
+        wrap.layoutParams = if (previewSticky) FrameLayout.LayoutParams(fw, fh).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL; topMargin = dp(12)
         } else LinearLayout.LayoutParams(fw, fh).apply {
             gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(16)
         }
-        if (previewSticky && ::content.isInitialized)
-            content.setPadding(dp(20), fh + dp(28), dp(20), content.paddingBottom)
-        pv.scaleX = 0.97f; pv.scaleY = 0.97f
-        pv.animate().scaleX(1f).scaleY(1f).setDuration(340)
+        if (previewSticky && ::content.isInitialized) {
+            currentStickyTopPad = fh + dp(28)
+            content.setPadding(dp(20), currentStickyTopPad, dp(20), content.paddingBottom)
+        }
+        wrap.scaleX = 0.97f; wrap.scaleY = 0.97f
+        wrap.animate().scaleX(1f).scaleY(1f).setDuration(340)
             .setInterpolator(OvershootInterpolator(0.9f)).start()
     }
     private fun togglePlay() {
@@ -683,9 +969,12 @@ class MainActivity : Activity() {
             previewPlaying = !previewPlaying
             previewLastMs = SystemClock.elapsedRealtime()
         }
-        refreshPlayUi()
+        refreshPlayUi(); ensureFrameLoop()
     }
     private var previewBmp: Bitmap? = null
+    private val previewCanvas = Canvas().apply {
+        drawFilter = PaintFlagsDrawFilter(0, Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    }
     private fun updatePreview() {
         val pv = preview ?: return
         if (pv.parent == null) return
@@ -694,8 +983,7 @@ class MainActivity : Activity() {
         if (bmp == null || bmp.width != w || bmp.height != h) {
             bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888); previewBmp = bmp
         }
-        val cv = Canvas(bmp)
-        cv.drawFilter = PaintFlagsDrawFilter(0, Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        val cv = previewCanvas.apply { setBitmap(bmp) }
         drawFrame(cv, w, h, song, playTime + offset, style, spectrumAt(playTime))
         if (pv.drawable == null) pv.setImageBitmap(bmp) else pv.invalidate()
     }
@@ -920,30 +1208,29 @@ class MainActivity : Activity() {
             isVerticalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
         }
-        content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(16), dp(16), dp(100)) }
+        content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(20), dp(20), dp(104)) }
         scroll.addView(content); main.addView(scroll); root.addView(main)
 
         // iOS large title per tab
         val titles = listOf("生成", "歌单", "封面", "我的设置")
-        content.addView(tv("hANDs#dB", 12.5f, true, 150).apply {
+        content.addView(tv("hANDs#dB", 11.5f, true, 120).apply {
             letterSpacing = 0.08f
             layoutParams = LinearLayout.LayoutParams(-2, -2)
         })
-        content.addView(tv(titles[tab], 33f, true).apply {
+        content.addView(tv(titles[tab], 34f, true).apply {
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) }
         })
-        statusTv = tv(statusText(), 13.5f, a = 145).apply {
+        statusTv = tv(statusText(), 13f, a = 130).apply {
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) }
         }
         content.addView(statusTv)
-        content.addView(Space(this).apply { layoutParams = LinearLayout.LayoutParams(-1, dp(18)) })
+        content.addView(Space(this).apply { layoutParams = LinearLayout.LayoutParams(-1, dp(24)) })
 
         var stickyTopPad = dp(18)
         if (tab == 0) { // video preview only on generate tab; cover tab has none
-            // Pinned preview: only the video itself, same size, fixed to the top
-            // while controls scroll underneath. Not draggable, does not shrink.
-            // No waveform / play row / background chrome around it; those
-            // controls live in the scrolling content below.
+            // Pinned preview: video at original size fixed to the top while
+            // controls scroll underneath. Progress bar is an embedded overlay
+            // inside the video: tap video shows it, idle auto-hides, drag seeks.
             val (fw, fh) = frameSize()
             preview = ImageView(this).apply {
                 scaleType = ImageView.ScaleType.FIT_CENTER
@@ -953,29 +1240,61 @@ class MainActivity : Activity() {
                         o.setRoundRect(0, 0, v.width, v.height, dp(28).toFloat())
                 }
                 clipToOutline = true; elevation = 0f
-                contentDescription = "视频预览，点按播放或暂停"
-                setOnClickListener { Haptics.click(this@MainActivity); togglePlay() }
+                setLayerType(View.LAYER_TYPE_HARDWARE, null)
+                contentDescription = "视频预览，点按播放或暂停并显示进度"
+                setOnClickListener { Haptics.click(this@MainActivity); togglePlay(); showPreviewProgress() }
             }
+            previewProgress = PreviewProgressView(this).apply {
+                visibility = View.INVISIBLE; alpha = 0f
+                onSeek = { frac ->
+                    val dur = previewDuration()
+                    if (dur > 0) {
+                        playTime = frac * dur
+                        player?.seekTo((playTime * 1000).toInt())
+                        previewLastMs = SystemClock.elapsedRealtime()
+                        updatePreview()
+                    }
+                }
+                onScrub = { scrubbing ->
+                    progressScrubbing = scrubbing
+                    if (scrubbing) handler.removeCallbacks(hideProgressRunnable)
+                    else showPreviewProgress()
+                }
+            }
+            val wrap = FrameLayout(this).apply {
+                outlineProvider = object : ViewOutlineProvider() {
+                    override fun getOutline(v: View, o: Outline) =
+                        o.setRoundRect(0, 0, v.width, v.height, dp(28).toFloat())
+                }
+                clipToOutline = true; elevation = 0f
+            }
+            previewWrap = wrap
+            wrap.addView(preview, FrameLayout.LayoutParams(fw, fh))
+            wrap.addView(previewProgress, FrameLayout.LayoutParams(-1, dp(28)).apply {
+                gravity = Gravity.BOTTOM; leftMargin = dp(8); rightMargin = dp(8); bottomMargin = dp(6)
+            })
             if (previewSticky) {
-                root.addView(preview, FrameLayout.LayoutParams(fw, fh).apply {
+                root.addView(wrap, FrameLayout.LayoutParams(fw, fh).apply {
                     gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
                     topMargin = dp(12)
                 })
-                // Content starts below the pinned video and scrolls underneath it.
                 stickyTopPad = fh + dp(28)
             } else {
-                preview!!.layoutParams = LinearLayout.LayoutParams(fw, fh).apply {
+                wrap.layoutParams = LinearLayout.LayoutParams(fw, fh).apply {
                     gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(16)
                 }
-                content.addView(preview)
+                content.addView(wrap)
                 stickyTopPad = dp(18)
             }
-            content.setPadding(dp(16), stickyTopPad, dp(16), dp(100))
-
-            // No preview control card: pinned video only, tap video to play/pause.
+            content.setPadding(dp(20), stickyTopPad, dp(20), dp(104))
             playBtn = null; timeTv = null; previewWave = null
-        } else { preview = null; playBtn = null; timeTv = null; previewWave = null }
+            if (song.title.isNotEmpty()) wrap.post { showPreviewProgress() }
+        } else {
+            preview = null; previewWrap = null; previewProgress = null
+            playBtn = null; timeTv = null; previewWave = null
+        }
 
+        currentStickyTopPad = stickyTopPad
         when (tab) { 0 -> tabGenerate(); 1 -> tabPlaylist(); 2 -> tabCover(); else -> tabSettings() }
 
         // No sticky action: export lives in-flow at the end of the generate flow (section 4).
@@ -989,15 +1308,15 @@ class MainActivity : Activity() {
                     o.setRoundRect(0, 0, v.width, v.height, dp(33).toFloat())
             }
             clipToOutline = true; elevation = 0f
-            background = glass(if (dark) Color.rgb(30, 30, 30) else Color.WHITE, 33, if (dark) 208 else 232)
+            background = glass(if (dark) Color.rgb(24, 24, 24) else Color.WHITE, 33, if (dark) 222 else 238)
         }
-        // Frosted nav: translucent material over scrolling content.
+        // Nav material: subtle Gaussian blur (API 31+) over a flat solid backdrop.
         if (Build.VERSION.SDK_INT >= 31) {
             val blurLayer = ImageView(this).apply {
                 scaleType = ImageView.ScaleType.CENTER_CROP
                 setImageBitmap(bgView.snapshot(240, 80))
                 setRenderEffect(android.graphics.RenderEffect.createBlurEffect(28f, 28f, android.graphics.Shader.TileMode.CLAMP))
-                alpha = 0.85f
+                alpha = 0.45f
             }
             navWrap.addView(blurLayer, FrameLayout.LayoutParams(-1, -1))
         }
@@ -1005,18 +1324,33 @@ class MainActivity : Activity() {
             if (tab != i) { tab = i; if (i != 3) settingsPage = null; buildUi(animate = true, preserveScroll = false) }
         }
         navWrap.addView(nav, FrameLayout.LayoutParams(-1, -1))
+        navWrapRef = navWrap
+        if (keyboardOpen) navWrap.visibility = View.GONE
         root.addView(navWrap)
-        // Keyboard: window resizes (adjustResize) so content scrolls above the IME,
-        // and the bottom nav hides instead of being pushed up on top of the keyboard.
+        // Keyboard: adjustResize lets content scroll above the IME, but the
+        // bottom-anchored nav must never ride that resize up. It is already
+        // GONE from input-focus time; insets + root-height shrink only confirm
+        // open/close. Close is ignored briefly after a focus-hide so an early
+        // "IME not visible yet" inset cannot resurrect the nav mid-animation.
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         root.setOnApplyWindowInsetsListener { _, insets ->
             val imeBottom = if (Build.VERSION.SDK_INT >= 30)
                 insets.getInsets(WindowInsets.Type.ime()).bottom
             else @Suppress("DEPRECATION") insets.systemWindowInsetBottom
-            val keyboardOpen = imeBottom > dp(120)
-            navWrap.visibility = if (keyboardOpen) View.GONE else View.VISIBLE
-            content.setPadding(dp(16), stickyTopPad, dp(16), if (keyboardOpen) dp(24) else dp(100))
+            val imeVisible = if (Build.VERSION.SDK_INT >= 30)
+                insets.isVisible(WindowInsets.Type.ime()) && imeBottom > dp(80)
+            else imeBottom > dp(120)
+            if (imeVisible) setKeyboardOpen(true)
+            else if (SystemClock.elapsedRealtime() - focusHideAtMs > 700) setKeyboardOpen(false)
             insets
+        }
+        root.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            if (v.width != rootFullW) { rootFullW = v.width; rootFullH = v.height }
+            else if (v.height > rootFullH) rootFullH = v.height
+            val shrink = rootFullH - v.height
+            if (shrink > dp(120)) setKeyboardOpen(true)
+            else if (shrink < dp(24) &&
+                SystemClock.elapsedRealtime() - focusHideAtMs > 700) setKeyboardOpen(false)
         }
         setContentView(root)
         if (animate) {
@@ -1029,7 +1363,7 @@ class MainActivity : Activity() {
                     .setInterpolator(OvershootInterpolator(0.7f)).start()
             }
         }
-        updatePreview(); refreshPlayUi()
+        updatePreview(); refreshPlayUi(); ensureFrameLoop()
         if (savedScroll > 0) scroll.post { scroll.scrollTo(0, savedScroll) }
     }
     private fun statusText(): String = when {
@@ -1049,13 +1383,14 @@ class MainActivity : Activity() {
                     try {
                         val s = fetchSong(linkText)
                         runOnUiThread {
-                            song = s
+                            song = s; style = style.copy(aiImages = emptyList())
                             playTime = max(0.0, (s.cues.firstOrNull()?.t ?: 0.0) - 2.0)
                             previewPlaying = previewAutoplay; previewLastMs = SystemClock.elapsedRealtime()
                             collapsed.add("s1")
                             transSource = transCoverage(s)
                             status("已生成：${s.title} - ${s.artist}，歌词 ${s.cues.size} 行 · $transSource")
                             buildUi()
+                            if (style.template == 26) ensureAiEditImages()
                         }
                     } catch (e: Exception) { Haptics.error(this@MainActivity); status("生成失败：${e.message}") }
                 }
@@ -1188,8 +1523,7 @@ class MainActivity : Activity() {
             }
             c.addView(fieldLabel("版式"))
             segmented(c, listOf("大封面", "黑胶", "居中字幕"), style.layout) { style = style.copy(layout = it) }
-            c.addView(fieldLabel("视频模板"))
-            templatePicker(c)
+            templateEntry(c)
             c.addView(fieldLabel("画幅"))
             segmented(c, listOf("16:9", "9:16 竖屏", "1:1"), style.aspect) {
                 style = style.copy(aspect = it, vertical = it == 1)
@@ -1199,8 +1533,8 @@ class MainActivity : Activity() {
                 res = listOf(720,1080,1440,2160)[it]
             }
             segmented(c, listOf("30fps", "60fps"), if (fps == 60) 1 else 0) { fps = if (it == 1) 60 else 30 }
-            c.addView(fieldLabel("字体 / 对齐"))
-            fontPicker(c)
+            fontEntry(c)
+            c.addView(fieldLabel("对齐 / 翻译"))
             segmented(c, listOf("左对齐", "居中", "右对齐"), style.align) { style = style.copy(align = it) }
             segmented(c, listOf("原文为主", "译文为主"), if (style.transFirst) 1 else 0) { style = style.copy(transFirst = it == 1) }
             slider(c, "背景模糊", style.blur, 0f, 120f, { "%.0f".format(it) }) { style = style.copy(blur = it) }
@@ -1438,20 +1772,33 @@ class MainActivity : Activity() {
             .setNegativeButton("取消", null).show()
     }
 
+    /** Template fallback, same concise format as the AI copy:
+     *  one title line, two short paragraphs, one tags line. No labels. */
     private fun defaultTitles(): String {
-        val cue = song.cues.maxByOrNull { it.en.length }?.en ?: song.title
+        val cue = song.cues.filter { it.en.isNotBlank() }.maxByOrNull { it.en.length }
+        val cueText = cue?.zh?.takeIf { it.isNotBlank() } ?: cue?.en ?: ""
         val hooks = listOf(
-            "「$cue」| ${song.artist}《${song.title}》",
-            "把日子调成静音，只留一首歌的时间 |《${song.title}》",
-            "深夜单曲循环 | ${song.artist}《${song.title}》",
-            "开口就上头 |《${song.title}》",
-            "这首歌值得听完 | ${song.artist}《${song.title}》")
-        val rotated = hooks.drop(coverBatch % hooks.size) + hooks.take(coverBatch % hooks.size)
-        return (rotated + listOf("",
-            "简介：${song.artist}《${song.title}》，把日子调成静音，只留一首歌的时间。",
-            "标签：#宝藏歌曲 #小众音乐 #深夜歌单")).joinToString("\n\n")
+            if (cueText.length in 4..28) cueText else "把日子调成静音，只留一首歌的时间",
+            "把日子调成静音，只留一首歌的时间",
+            "深夜单曲循环，越听越上头",
+            "开口就上头，听完这一首")
+        val hook = hooks[coverBatch % hooks.size]
+        val albumText = if (song.album.isNotBlank()) "，收在专辑《${song.album}》里" else ""
+        val artistTag = song.artist.replace(Regex("""[^\p{L}\p{N}]"""), "")
+        val para2 = if (cueText.isNotBlank())
+            "歌词里那句「$cueText」最抓人。剩下的不用多说，交给旋律自己讲完。"
+        else "把日子调成静音，只留一首歌的时间。听完这一遍，再决定要不要单曲循环。"
+        return listOf(
+            "「$hook」| ${song.artist}《${song.title}》",
+            "",
+            "《${song.title}》是 ${song.artist} 的一首歌$albumText。不用想太多，戴上耳机，完整听一遍。",
+            "",
+            para2,
+            "",
+            listOf("#$artistTag", "#宝藏歌曲", "#小众音乐", "#深夜歌单", "#单曲循环")
+                .filter { it.length > 1 }.joinToString(" ")
+        ).joinToString("\n")
     }
-
 
     private fun tabPlaylist() {
         // Spotify official OAuth (PKCE, user's own Client ID, no secret)
@@ -1571,12 +1918,13 @@ class MainActivity : Activity() {
                         try {
                             val s = fetchSong("${tr.title} ${tr.artist}".trim())
                             runOnUiThread {
-                                song = s; tab = 0
+                                song = s; style = style.copy(aiImages = emptyList()); tab = 0
                                 playTime = max(0.0, (s.cues.firstOrNull()?.t ?: 0.0) - 2.0)
                                 previewPlaying = previewAutoplay; previewLastMs = SystemClock.elapsedRealtime()
                                 collapsed.add("s1"); transSource = transCoverage(s)
                                 status("已生成：${s.title} - ${s.artist}，歌词 ${s.cues.size} 行")
                                 buildUi(animate = true, preserveScroll = false)
+                                if (style.template == 26) ensureAiEditImages()
                             }
                         } catch (e: Exception) {
                             runOnUiThread { Haptics.error(this@MainActivity); status("生成失败：${e.message}") }
@@ -1748,15 +2096,11 @@ class MainActivity : Activity() {
         if (page == null) {
             val g1 = card(); content.addView(g1)
             settingsRow(g1, "◐", "外观", listOf("跟随系统", "深色", "浅色")[appearanceMode.coerceIn(0,2)], "appearance")
-            settingsRow(g1, "▦", "画面元素", listOfNotNull(
-                if (style.showTrans) "翻译" else null, if (style.showSpectrum) "频谱" else null).joinToString(" · "), "picture")
-            settingsRow(g1, "♪", "歌词", if (style.serif) "宋体" else "黑体", "lyric")
             settingsRow(g1, "⤓", "导出规格", "${listOf("720p","1080p","2K","4K")[listOf(720,1080,1440,2160).indexOf(res).coerceAtLeast(0)]} ${fps}fps", "export", last = true)
             val g2 = card(); content.addView(g2)
-            settingsRow(g2, "✎", "水印 / 钩子", style.watermark, "watermark")
             settingsRow(g2, "◉", "震动与预览", if (hapticsOn) "震动开" else "震动关", "haptics")
             settingsRow(g2, "▤", "草稿", if (song.title.isEmpty()) "无" else song.title, "draft")
-            settingsRow(g2, "ⓘ", "关于", "0.0.6", "about", last = true)
+            settingsRow(g2, "ⓘ", "关于", "0.0.7", "about", last = true)
             return
         }
         when (page) {
@@ -1771,40 +2115,6 @@ class MainActivity : Activity() {
                 c.addView(tv("深色为纯黑底。界面只有黑、白、灰和一个强调色。", 12.5f, a = 145))
                 slider(c, "圆角", uiRadius.toFloat(), 12f, 36f, { "%.0f".format(it) }) { uiRadius = it.toInt() }
                 slider(c, "界面字号", uiFontScale, 0.85f, 1.2f, { "%.0f%%".format(it * 100) }) { uiFontScale = it }
-            }
-            "picture" -> {
-                subHeader("画面元素")
-                val c = card(); content.addView(c)
-                c.addView(fieldLabel("版式"))
-                segmented(c, listOf("大封面", "黑胶", "居中字幕"), style.layout) { style = style.copy(layout = it) }
-                c.addView(fieldLabel("视频模板"))
-                templatePicker(c)
-                c.addView(fieldLabel("画面元素"))
-                elementTiles(c, listOf(
-                    Triple("译", "翻译", style.showTrans to { v: Boolean -> style = style.copy(showTrans = v) }),
-                    Triple("字", "逐字", style.karaoke to { v: Boolean -> style = style.copy(karaoke = v) }),
-                    Triple("≋", "频谱", style.showSpectrum to { v: Boolean -> style = style.copy(showSpectrum = v) }),
-                    Triple("◉", "唱臂", style.showTonearm to { v: Boolean -> style = style.copy(showTonearm = v) }),
-                    Triple("◍", "液化", style.liquefy to { v: Boolean -> style = style.copy(liquefy = v) }),
-                    Triple("✦", "胶片", style.grain to { v: Boolean -> style = style.copy(grain = v) })
-                ))
-                slider(c, "背景模糊", style.blur, 0f, 120f, { "%.0f".format(it) }) { style = style.copy(blur = it) }
-                slider(c, "背景压暗", style.darken, 0f, 0.9f, { "%.0f%%".format(it * 100) }) { style = style.copy(darken = it) }
-                c.addView(btn("恢复画面默认") {
-                    style = style.copy(showTrans = true, showSpectrum = true, showTonearm = false,
-                        liquefy = false, grain = false, blur = 55f, darken = 0.45f, layout = 0, template = 0, fontFamily = 0, serif = false); buildUi()
-                })
-            }
-            "lyric" -> {
-                subHeader("歌词")
-                val c = card(); content.addView(c)
-                c.addView(fieldLabel("字体"))
-                fontPicker(c)
-                c.addView(fieldLabel("对齐"))
-                segmented(c, listOf("左对齐", "居中", "右对齐"), style.align) { style = style.copy(align = it) }
-                c.addView(fieldLabel("翻译模式"))
-                segmented(c, listOf("原文为主", "译文为主"), if (style.transFirst) 1 else 0) { style = style.copy(transFirst = it == 1) }
-                slider(c, "歌词字号", style.fontScale, 0.7f, 1.5f, { "%.0f%%".format(it * 100) }) { style = style.copy(fontScale = it) }
             }
             "export" -> {
                 subHeader("导出规格")
@@ -1821,18 +2131,6 @@ class MainActivity : Activity() {
                 segmented(c, listOf("30fps", "60fps"), if (fps == 60) 1 else 0) { fps = if (it == 1) 60 else 30 }
                 switchRow(c, "音量标准化", normalize) { normalize = it }
                 switchRow(c, "片头片尾淡入淡出", fade) { fade = it }
-            }
-            "watermark" -> {
-                subHeader("水印 / 钩子")
-                val c = card(); content.addView(c)
-                val wmEt = input("水印", style.watermark)
-                val hookEt = input("钩子文案", style.hook)
-                c.addView(fieldLabel("水印")); c.addView(wmEt)
-                c.addView(fieldLabel("钩子文案")); c.addView(hookEt)
-                c.addView(btn("应用", true) {
-                    style = style.copy(watermark = wmEt.text.toString(), hook = hookEt.text.toString()); buildUi()
-                })
-                c.addView(btn("恢复默认水印") { style = style.copy(watermark = "@hANDs_dB", hook = ""); buildUi() })
             }
             "haptics" -> {
                 subHeader("震动与预览")
@@ -1866,7 +2164,7 @@ class MainActivity : Activity() {
                 subHeader("关于")
                 val c = card(); content.addView(c)
                 c.addView(tv("hANDs#dB", 20f, true))
-                c.addView(tv("版本 0.0.6\nKotlin 原生，Whisper tiny 内置离线对齐。\n音频本地上传，不提供在线下载。\n默认纯黑底 · 2K 60fps · 大封面 · 翻译+频谱 · 水印 @hANDs_dB", 13.5f, a = 170))
+                c.addView(tv("版本 0.0.7\nKotlin 原生，Whisper tiny 内置离线对齐。\n音频本地上传，不提供在线下载。\n默认纯黑底 · 2K 60fps · 大封面 · 翻译+频谱 · 水印 @hANDs_dB", 13.5f, a = 170))
             }
         }
     }

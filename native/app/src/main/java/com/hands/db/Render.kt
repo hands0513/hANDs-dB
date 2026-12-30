@@ -19,6 +19,7 @@ data class Style(
     var serif: Boolean = false, var align: Int = 0,
     var transFirst: Boolean = false, var aspect: Int = 0,
     var coverLayout: Int = 0, var aiBg: Bitmap? = null, var karaoke: Boolean = true,
+    var aiImages: List<Bitmap> = emptyList(), // AI剪辑 section images (cached)
     var template: Int = 0, // see drawTemplate list; 0 = classic large cover (default)
     var fontFamily: Int = 0 // 0 sans 1 serif 2 mono 3 rounded 4 handwriting 5 condensed
 )
@@ -166,8 +167,14 @@ private fun noise(): Bitmap {
 
 private val typefaceCache = HashMap<Int, Typeface>()
 var currentFontFamily = 0 // set by drawFrame/drawCover; render is single-threaded per frame
+/** Font ids: 0-5 中文, 10-15 English, 20-23 日本語, 30-33 한국어.
+ *  Style index: 0 sans 1 serif 2 mono 3 rounded 4 handwriting 5 condensed. */
+fun fontStyleIndex(id: Int): Int = when (id) {
+    in 20..23, in 30..33 -> listOf(0, 1, 3, 2)[id % 10]
+    else -> id % 10
+}
 private fun typeface(serif: Boolean, weight: Int): Typeface {
-    val fam = if (serif && currentFontFamily == 0) 1 else currentFontFamily
+    val fam = if (serif) 1 else fontStyleIndex(currentFontFamily)
     val key = fam * 10000 + weight
     typefaceCache[key]?.let { return it }
     val family = when (fam) {
@@ -180,6 +187,19 @@ private fun typeface(serif: Boolean, weight: Int): Typeface {
 }
 private fun Paint.setFont(serif: Boolean, weight: Int, size: Float) {
     typeface = typeface(serif, weight); textSize = size
+    // Many OEM builds fall back to ONE CJK font for every family name, so
+    // Chinese/Japanese/Korean lyrics looked identical when switching.
+    // Synthetic per-style shaping keeps every choice visibly distinct in
+    // preview and export, on top of the real family for Latin glyphs.
+    val fam = if (serif) 1 else fontStyleIndex(currentFontFamily)
+    when (fam) {
+        1 -> { textScaleX = 1.02f; textSkewX = 0f; letterSpacing = 0.02f; isFakeBoldText = false }
+        2 -> { textScaleX = 1f; textSkewX = 0f; letterSpacing = 0.08f; isFakeBoldText = false }
+        3 -> { textScaleX = 1.05f; textSkewX = 0f; letterSpacing = 0.01f; isFakeBoldText = weight < 700 }
+        4 -> { textScaleX = 0.97f; textSkewX = -0.18f; letterSpacing = 0.03f; isFakeBoldText = false }
+        5 -> { textScaleX = 0.82f; textSkewX = 0f; letterSpacing = -0.01f; isFakeBoldText = false }
+        else -> { textScaleX = 1f; textSkewX = 0f; letterSpacing = 0f; isFakeBoldText = false }
+    }
 }
 private fun Paint.fitFont(serif: Boolean, weight: Int, size: Float, text: String, maxW: Float, minSize: Float): Float {
     var s = size; setFont(serif, weight, s)
@@ -274,7 +294,7 @@ private fun lyricLayouts(p: Paint, song: Song, maxW: Float, u: Float, baseSize: 
     val first = song.cues.firstOrNull(); val last = song.cues.lastOrNull()
     val key = "${System.identityHashCode(song.cues)},${song.cues.size},${first?.t},${last?.t}," +
         "${first?.en?.hashCode()},${last?.en?.hashCode()},$maxW,$u,$baseSize,$center," +
-        "${st.serif},${st.showTrans},${st.transFirst},${st.fontScale}"
+        "${st.serif},${st.fontFamily},${st.showTrans},${st.transFirst},${st.fontScale}"
     lyricLayoutCache?.let { if (key == lyricLayoutKey) return it }
     val layouts = song.cues.map { layoutCue(p, it, maxW, u, baseSize, st) }
     val gap = (if (center) 34f else 30f) * u * st.fontScale
@@ -303,22 +323,62 @@ private fun cueProgress(song: Song, idx: Int, t: Double): Double {
     val nextT = if (idx + 1 < song.cues.size) song.cues[idx + 1].t else dur
     return ((t - cue.t) / max(0.4, nextT - cue.t)).coerceIn(0.0, 1.0)
 }
+
+/* Nonlinear motion helpers: every template transition eases, nothing pops. */
+private fun easeOutCubic(x: Double): Double { val t = x.coerceIn(0.0, 1.0); return 1 - (1 - t) * (1 - t) * (1 - t) }
+private fun easeInOut(x: Double): Double { val t = x.coerceIn(0.0, 1.0); return t * t * (3 - 2 * t) }
+/** 0..1 entry progress for the current cue (0.35s ease-out rise/fade). */
+private fun cueEnter(song: Song, idx: Int, time: Double): Double =
+    if (idx < 0) 1.0 else easeOutCubic((time - song.cues[idx].t) / 0.35)
+private fun drawFullImage(cv: Canvas, bmp: Bitmap, w: Int, h: Int, zoom: Float, panX: Float, alpha: Int = 255) {
+    val s = max(w.toFloat() / bmp.width, h.toFloat() / bmp.height) * zoom
+    val dw = bmp.width * s; val dh = bmp.height * s
+    val p = Paint(Paint.FILTER_BITMAP_FLAG).apply { this.alpha = alpha }
+    cv.drawBitmap(bmp, null, RectF((w - dw) / 2 + panX, (h - dh) / 2, (w + dw) / 2 + panX, (h + dh) / 2), p)
+}
+/** Centered lyric with entry rise/fade; color-parameterized for light templates. */
+private fun centeredLyric(cv: Canvas, song: Song, time: Double, st: Style, cx: Float, cy: Float,
+                          maxW: Float, u: Float, base: Float, color: Int, subColor: Int) {
+    val p = Paint(Paint.ANTI_ALIAS_FLAG); p.textAlign = Paint.Align.CENTER
+    val idx = cueAt(song, time)
+    val text = if (idx >= 0) song.cues[idx].en else song.title
+    val zh = if (idx >= 0 && st.showTrans) song.cues[idx].zh else ""
+    val enter = cueEnter(song, idx, time)
+    val size = p.fitFont(st.serif, 900, base * u * st.fontScale, text, maxW, 24f * u)
+    val lines = wrapLines(p, text, maxW); val lh = size * 1.24f
+    val rise = ((1 - enter) * 18f * u).toFloat()
+    p.color = Color.argb((Color.alpha(color) * enter).roundToInt(),
+        Color.red(color), Color.green(color), Color.blue(color))
+    lines.forEachIndexed { i, line ->
+        cv.drawTextMid(line, cx, cy + rise + (i - (lines.size - 1) / 2f) * lh, p)
+    }
+    if (zh.isNotEmpty() && zh != text) {
+        p.setFont(st.serif, 500, max(19f * u, size * 0.34f))
+        p.color = Color.argb((Color.alpha(subColor) * enter).roundToInt(),
+            Color.red(subColor), Color.green(subColor), Color.blue(subColor))
+        cv.drawTextMid(zh, cx, cy + rise + lines.size * lh / 2 + 32f * u, p)
+    }
+}
 private fun drawTemplateChrome(cv: Canvas, w: Int, h: Int, song: Song, time: Double, st: Style, accent: Int, u: Float) {
+    currentFontFamily = st.fontFamily
     val p = Paint(Paint.ANTI_ALIAS_FLAG); val portrait = h > w; val pad = 52f * u
+    val light = st.template in listOf(17, 19, 22) // brat / notes / crayon: dark chrome
     if (st.watermark.isNotBlank()) {
         p.setFont(st.serif, 500, 22f * u); p.textAlign = Paint.Align.RIGHT
-        p.color = Color.argb(158, 255, 255, 255)
+        p.color = if (light) Color.argb(150, 0, 0, 0) else Color.argb(158, 255, 255, 255)
         if (portrait) cv.drawTextMid(st.watermark, w * 0.80f, h * 0.755f, p)
         else cv.drawTextMid(st.watermark, w - pad, pad + 16f * u, p)
     }
     val dur = if (song.duration > 0) song.duration else (song.cues.lastOrNull()?.t ?: 0.0) + 4
     val prog = if (dur > 0) min(1.0, time / dur) else 0.0
-    p.color = Color.argb(46, 255, 255, 255); cv.drawRect(0f, h - 4f * u, w.toFloat(), h.toFloat(), p)
+    p.color = if (light) Color.argb(40, 0, 0, 0) else Color.argb(46, 255, 255, 255)
+    cv.drawRect(0f, h - 4f * u, w.toFloat(), h.toFloat(), p)
     p.color = rgba(accent, 0.95); cv.drawRect(0f, h - 4f * u, (w * prog).toFloat(), h.toFloat(), p)
-    p.setFont(st.serif, 500, 21f * u); p.color = Color.argb(184, 255, 255, 255)
+    p.setFont(st.serif, 500, 21f * u)
+    p.color = if (light) Color.argb(160, 0, 0, 0) else Color.argb(184, 255, 255, 255)
     if (portrait) { p.textAlign = Paint.Align.LEFT; cv.drawTextMid("${fmtTime(time)} / ${fmtTime(dur)}", pad, h * 0.755f, p) }
     else { p.textAlign = Paint.Align.RIGHT; cv.drawTextMid("${fmtTime(time)} / ${fmtTime(dur)}", w - pad, h - 30f * u, p) }
-    if (st.showSpectrum && st.template !in listOf(4, 16))
+    if (st.showSpectrum && st.template !in listOf(4, 16, 17, 19, 22, 23, 24, 25, 26))
         drawBottomSpectrum(cv, w, h, time, u, pad, accent, null)
 }
 private fun bigLyric(cv: Canvas, song: Song, time: Double, st: Style, accent: Int,
@@ -331,11 +391,12 @@ private fun bigLyric(cv: Canvas, song: Song, time: Double, st: Style, accent: In
     val lines = wrapLines(p, text, maxW)
     val lh = size * 1.24f
     val prog = cueProgress(song, idx, time)
+    val enter = cueEnter(song, idx, time)
     lines.forEachIndexed { i, line ->
-        val y = cy + (i - (lines.size - 1) / 2f) * lh
+        val y = cy + ((1 - enter) * 16f * u).toFloat() + (i - (lines.size - 1) / 2f) * lh
         if (glow) p.setShadowLayer(34f * u, 0f, 0f, rgba(accent, 0.85))
         else p.setShadowLayer(16f * u, 0f, 3f * u, Color.argb(170, 0, 0, 0))
-        p.color = Color.argb(120, 255, 255, 255)
+        p.color = Color.argb((120 * enter).roundToInt(), 255, 255, 255)
         cv.drawTextMid(line, cx, y, p)
         // karaoke light fill across lines
         val lineStart = i.toDouble() / lines.size; val lineEnd = (i + 1).toDouble() / lines.size
@@ -588,6 +649,7 @@ private fun drawTemplate(cv: Canvas, w: Int, h: Int, song: Song, time: Double, s
             titleBlock(cv, song, st, cx, h * 0.16f, w * 0.8f, u)
         }
         14 -> { // 打字机: typewriter reveal, mono
+            currentFontFamily = 2
             val monoSt = st.copy(fontFamily = 2)
             titleBlock(cv, song, monoSt, cx, h * 0.16f, w * 0.8f, u)
             val cue = if (idx >= 0) song.cues[idx] else null
@@ -608,7 +670,7 @@ private fun drawTemplate(cv: Canvas, w: Int, h: Int, song: Song, time: Double, s
             }
         }
         15 -> { // 霓虹: neon sign
-            val flicker = if ((time * 13).toInt() % 47 == 0) 0.55f else 1f
+            val flicker = 0.92f + 0.08f * sin(time * 2.1).toFloat() // gentle breathing, no strobe flicker
             p.style = Paint.Style.STROKE; p.strokeWidth = 3f * u
             p.color = rgba(accent, 0.75 * flicker)
             val bw = w * (if (portrait) 0.86f else 0.74f); val bh = h * 0.52f
@@ -617,6 +679,243 @@ private fun drawTemplate(cv: Canvas, w: Int, h: Int, song: Song, time: Double, s
             p.clearShadowLayer(); p.style = Paint.Style.FILL
             titleBlock(cv, song, st, cx, h * 0.16f, w * 0.8f, u)
             bigLyric(cv, song, time, st, accent, cx, h * 0.26f + bh / 2, bw - 80f * u, u, 62f, glow = true)
+        }
+
+        17 -> { // Brat: flat green, black lowercase, hard text swap per lyric
+            cv.drawColor(Color.rgb(138, 206, 0))
+            val text = (if (idx >= 0) song.cues[idx].en else song.title).lowercase()
+            val enter = cueEnter(song, idx, time)
+            p.textAlign = Paint.Align.CENTER
+            val size = p.fitFont(false, 500, 64f * u * st.fontScale, text, w * 0.78f, 26f * u)
+            val lines = wrapLines(p, text, w * 0.78f); val lh = size * 1.18f
+            // slight low-res softness like the reference: faint offset ghost
+            lines.forEachIndexed { i, line ->
+                val y = h * 0.50f + (i - (lines.size - 1) / 2f) * lh
+                p.color = Color.argb((70 * enter).roundToInt(), 0, 0, 0)
+                cv.drawTextMid(line, cx + 1.5f * u, y + 1.5f * u, p)
+                p.color = Color.argb((235 * enter).roundToInt(), 0, 0, 0)
+                cv.drawTextMid(line, cx, y, p)
+            }
+            p.setFont(false, 500, 22f * u); p.color = Color.argb(170, 0, 0, 0)
+            cv.drawTextMid(song.title.lowercase(), cx, h * 0.90f, p)
+        }
+        18 -> { // Wall of text: lyric wall, current line lit, smooth scroll
+            cv.drawColor(Color.rgb(10, 10, 12))
+            if (song.cues.isNotEmpty()) {
+                val rows = 9; val rowH = h * 0.088f
+                val scrollFrac = easeInOut(cueProgress(song, idx, time)) * 0.0 // rows step on cue, entry eases below
+                val enter = cueEnter(song, idx, time)
+                for (r in 0 until rows) {
+                    val k = idx - 4 + r
+                    val cue = song.cues[((k % song.cues.size) + song.cues.size) % song.cues.size]
+                    val cur = k == idx
+                    val y = h * 0.16f + r * rowH + ((1 - enter) * rowH * 0.35f).toFloat()
+                    p.setFont(st.serif, if (cur) 900 else 500, (if (cur) 40f else 30f) * u * st.fontScale)
+                    p.textAlign = Paint.Align.LEFT
+                    p.color = if (cur) mixWhite(accent, 0.25)
+                        else Color.argb(max(36, 150 - abs(r - 4) * 28), 255, 255, 255)
+                    // repeat short lines to fill the wall width
+                    var line = cue.en
+                    while (p.measureText(line) < w * 0.92f && line.length < 90) line += "  ·  " + cue.en
+                    cv.drawTextMid(line, pad, y, p)
+                }
+            }
+            titleBlock(cv, song, st, cx, h * 0.08f, w * 0.8f, u)
+        }
+        19 -> { // Notes app: cream paper, typed lines, yellow highlight
+            cv.drawColor(Color.rgb(250, 248, 243))
+            p.color = Color.rgb(255, 204, 0)
+            cv.drawRoundRect(RectF(pad, h * 0.07f, pad + 54f * u, h * 0.07f + 8f * u), 4f * u, 4f * u, p)
+            p.setFont(false, 900, 40f * u); p.textAlign = Paint.Align.LEFT; p.color = Color.rgb(28, 28, 30)
+            cv.drawTextMid(song.title.ifEmpty { "歌词" }, pad, h * 0.15f, p)
+            p.setFont(false, 500, 22f * u); p.color = Color.argb(140, 0, 0, 0)
+            cv.drawTextMid(song.artist, pad, h * 0.15f + 40f * u, p)
+            val enter = cueEnter(song, idx, time)
+            for (r in 0 until 6) {
+                val k = idx - 2 + r
+                if (k !in song.cues.indices) continue
+                val cur = k == idx
+                val y = h * 0.34f + r * h * 0.095f + if (cur) ((1 - enter) * 10f * u).toFloat() else 0f
+                p.setFont(false, if (cur) 700 else 500, (if (cur) 34f else 28f) * u * st.fontScale)
+                if (cur) {
+                    val tw = min(p.measureText(song.cues[k].en), w - pad * 2)
+                    p.color = Color.argb(110, 255, 214, 64)
+                    cv.drawRoundRect(RectF(pad - 8f * u, y - 24f * u, pad + tw + 8f * u, y + 24f * u), 8f * u, 8f * u, p)
+                }
+                p.color = if (cur) Color.rgb(20, 20, 22) else Color.argb(165, 0, 0, 0)
+                cv.drawTextMid(song.cues[k].en, pad, y, p)
+            }
+        }
+        20 -> { // Code rain: falling glyph columns, lyric glow center
+            cv.drawColor(Color.argb(235, 2, 10, 6))
+            val glyphs = "アイウエオカキクケコサシスセソ0123456789XYZ"
+            val colW = 34f * u; val cols = (w / colW).toInt().coerceAtLeast(8)
+            p.setFont(false, 500, 24f * u); p.textAlign = Paint.Align.CENTER
+            for (c in 0 until cols) {
+                val speed = 60f + (c * 37 % 70)
+                val head = ((time * speed + c * 173) % (h + 320f * u)).toFloat() - 160f * u
+                for (j in 0 until 9) {
+                    val y = head - j * 30f * u
+                    if (y < -30f * u || y > h + 30f * u) continue
+                    val ch = glyphs[((c * 13 + j * 7 + (time * 3).toInt()) % glyphs.length + glyphs.length) % glyphs.length]
+                    p.color = if (j == 0) Color.argb(220, 190, 255, 205)
+                        else Color.argb(max(18, 150 - j * 16), 40, 220, 110)
+                    cv.drawTextMid(ch.toString(), c * colW + colW / 2, y, p)
+                }
+            }
+            titleBlock(cv, song, st, cx, h * 0.16f, w * 0.8f, u)
+            centeredLyric(cv, song, time, st, cx, h * 0.54f, w * 0.84f, u, 58f,
+                Color.rgb(225, 255, 235), Color.argb(205, 170, 255, 200))
+        }
+        21 -> { // Chalkboard: dark board, chalk text, scribble underline
+            cv.drawColor(Color.rgb(24, 38, 34))
+            val rnd = java.util.Random(7)
+            p.color = Color.argb(14, 255, 255, 255)
+            repeat(90) { cv.drawCircle(rnd.nextFloat() * w, rnd.nextFloat() * h, (1 + rnd.nextFloat() * 2.4f) * u, p) }
+            titleBlock(cv, song, st, cx, h * 0.16f, w * 0.8f, u)
+            cv.save(); cv.rotate(-0.6f, cx, h * 0.52f)
+            centeredLyric(cv, song, time, st, cx, h * 0.52f, w * 0.84f, u, 60f,
+                Color.argb(242, 245, 248, 244), Color.argb(205, 220, 232, 222))
+            cv.restore()
+            val enter = cueEnter(song, idx, time)
+            p.style = Paint.Style.STROKE; p.strokeCap = Paint.Cap.ROUND
+            p.color = Color.argb((200 * enter).roundToInt(), 255, 235, 160); p.strokeWidth = 4f * u
+            val uw = w * 0.34f * enter.toFloat()
+            val path = Path()
+            path.moveTo(cx - uw / 2, h * 0.66f)
+            path.quadTo(cx, h * 0.66f + 10f * u, cx + uw / 2, h * 0.66f - 4f * u)
+            cv.drawPath(path, p); p.style = Paint.Style.FILL
+        }
+        22 -> { // Crayon: cream paper, waxy color words, wobbly strokes
+            cv.drawColor(Color.rgb(252, 246, 232))
+            val crayons = listOf(Color.rgb(230, 70, 80), Color.rgb(245, 140, 40),
+                Color.rgb(40, 150, 220), Color.rgb(60, 180, 110), Color.rgb(150, 90, 210))
+            p.style = Paint.Style.STROKE; p.strokeCap = Paint.Cap.ROUND
+            for (i in 0 until 5) {
+                p.color = Color.argb(90, Color.red(crayons[i]), Color.green(crayons[i]), Color.blue(crayons[i]))
+                p.strokeWidth = 7f * u
+                val y = h * (0.10f + i * 0.045f)
+                val path = Path(); path.moveTo(pad, y)
+                path.quadTo(w * 0.5f, y + (if (i % 2 == 0) 12f else -12f) * u, w - pad, y)
+                cv.drawPath(path, p)
+            }
+            p.style = Paint.Style.FILL
+            val text = if (idx >= 0) song.cues[idx].en else song.title
+            val enter = cueEnter(song, idx, time)
+            p.textAlign = Paint.Align.CENTER
+            val size = p.fitFont(st.serif, 900, 58f * u * st.fontScale, text, w * 0.84f, 26f * u)
+            val lines = wrapLines(p, text, w * 0.84f); val lh = size * 1.26f
+            lines.forEachIndexed { li, line ->
+                val y = h * 0.54f + ((1 - enter) * 14f * u).toFloat() + (li - (lines.size - 1) / 2f) * lh
+                val words = line.split(" ")
+                val totalW = p.measureText(line); var x = cx - totalW / 2
+                p.textAlign = Paint.Align.LEFT
+                words.forEachIndexed { wi, word ->
+                    val c = crayons[(wi + li * 2) % crayons.size]
+                    p.color = Color.argb((240 * enter).roundToInt(), Color.red(c), Color.green(c), Color.blue(c))
+                    cv.drawTextMid(word, x, y + sin(wi * 1.7) .toFloat() * 2.5f * u, p)
+                    x += p.measureText(word) + p.measureText(" ")
+                }
+                p.textAlign = Paint.Align.CENTER
+            }
+            p.setFont(st.serif, 700, 26f * u); p.color = Color.argb(190, 90, 70, 50)
+            cv.drawTextMid("${song.title} · ${song.artist}", cx, h * 0.88f, p)
+        }
+        23 -> { // Spectrum ring: cover disc + ring bars, lyric below
+            val vr = min(w, h) * (if (portrait) 0.27f else 0.30f)
+            val vy = h * (if (portrait) 0.30f else 0.44f)
+            drawRingSpectrum(cv, cx, vy, vr * 1.04f, time, u, accent, spectrum)
+            cv.save()
+            val clip = Path(); clip.addCircle(cx, vy, vr, Path.Direction.CW); cv.clipPath(clip)
+            if (song.cover != null) {
+                val zoom = 1.03f + 0.02f * sin(time * 0.5).toFloat()
+                cv.drawBitmap(song.cover!!, null,
+                    RectF(cx - vr * zoom, vy - vr * zoom, cx + vr * zoom, vy + vr * zoom),
+                    Paint(Paint.FILTER_BITMAP_FLAG))
+            } else { p.color = rgba(accent, 0.8); cv.drawCircle(cx, vy, vr, p) }
+            cv.restore()
+            p.style = Paint.Style.STROKE; p.color = Color.argb(90, 255, 255, 255); p.strokeWidth = 2f * u
+            cv.drawCircle(cx, vy, vr, p); p.style = Paint.Style.FILL
+            titleBlock(cv, song, st, cx, vy + vr + 84f * u, w * 0.8f, u)
+            centeredLyric(cv, song, time, st, cx, h * (if (portrait) 0.80f else 0.86f),
+                w * 0.84f, u, 40f, Color.WHITE, Color.argb(205, 255, 255, 255))
+        }
+        24 -> { // Player card: now-playing card, cover + progress + lyric
+            val cardW = min(w * 0.86f, 880f * u); val cardH = min(h * 0.72f, 560f * u)
+            val x0 = cx - cardW / 2; val y0 = h / 2f - cardH / 2
+            val bob = (sin(time * 0.9) * 4f * u).toFloat()
+            p.setShadowLayer(60f * u, 0f, 28f * u, Color.argb(150, 0, 0, 0))
+            p.color = Color.argb(238, 28, 28, 32)
+            cv.drawRoundRect(RectF(x0, y0 + bob, x0 + cardW, y0 + cardH + bob), 36f * u, 36f * u, p)
+            p.clearShadowLayer()
+            val cov = cardH * 0.52f
+            drawCoverCard(cv, x0 + cardW * 0.30f, y0 + bob + cardH * 0.40f, cov, u, song, accent, accent2)
+            titleBlock(cv, song, st, x0 + cardW * 0.62f, y0 + bob + cardH * 0.30f, cardW * 0.42f, u)
+            val dur = if (song.duration > 0) song.duration else (song.cues.lastOrNull()?.t ?: 0.0) + 4
+            val prog = if (dur > 0) (time / dur).coerceIn(0.0, 1.0) else 0.0
+            val bx0 = x0 + 48f * u; val bx1 = x0 + cardW - 48f * u; val by = y0 + bob + cardH * 0.74f
+            p.color = Color.argb(52, 255, 255, 255)
+            cv.drawRoundRect(RectF(bx0, by, bx1, by + 7f * u), 4f * u, 4f * u, p)
+            p.color = rgba(accent, 0.95)
+            cv.drawRoundRect(RectF(bx0, by, bx0 + ((bx1 - bx0) * prog).toFloat(), by + 7f * u), 4f * u, 4f * u, p)
+            p.color = Color.WHITE
+            cv.drawCircle(bx0 + ((bx1 - bx0) * prog).toFloat(), by + 3.5f * u, 11f * u, p)
+            centeredLyric(cv, song, time, st, cx, y0 + bob + cardH * 0.88f, cardW * 0.86f, u, 34f,
+                Color.WHITE, Color.argb(200, 255, 255, 255))
+        }
+        25 -> { // Spotify Canvas loop: full-bleed cover, 8s ping-pong zoom/pan
+            val cover = song.cover
+            if (cover != null) {
+                val cycle = (time % 16.0) / 8.0
+                val ping = if (cycle < 1) easeInOut(cycle) else easeInOut(2 - cycle)
+                drawFullImage(cv, cover, w, h, (1.08 + 0.10 * ping).toFloat(),
+                    ((ping - 0.5) * 36f * u).toFloat())
+                p.shader = LinearGradient(0f, h * 0.55f, 0f, h.toFloat(),
+                    intArrayOf(Color.TRANSPARENT, Color.argb(190, 0, 0, 0)),
+                    floatArrayOf(0f, 1f), Shader.TileMode.CLAMP)
+                cv.drawRect(0f, h * 0.55f, w.toFloat(), h.toFloat(), p); p.shader = null
+            }
+            titleBlock(cv, song, st, cx, h * 0.14f, w * 0.8f, u)
+            centeredLyric(cv, song, time, st, cx, h * 0.84f, w * 0.84f, u, 44f,
+                Color.WHITE, Color.argb(210, 255, 255, 255))
+        }
+        26 -> { // AI剪辑: section images, lyric-boundary cuts, cover-melt fallback
+            val imgs = st.aiImages
+            if (imgs.isEmpty()) {
+                titleBlock(cv, song, st, cx, h * 0.16f, w * 0.8f, u)
+                bigLyric(cv, song, time, st, accent, cx, h * 0.56f, w * 0.84f, u, 56f, glow = true)
+                p.setFont(st.serif, 500, 22f * u); p.textAlign = Paint.Align.CENTER
+                p.color = Color.argb(170, 255, 255, 255)
+                cv.drawTextMid("AI 段落图片生成中…", cx, h * 0.88f, p)
+            } else {
+                val dur = if (song.duration > 0) song.duration else (song.cues.lastOrNull()?.t ?: 0.0) + 4
+                // Section boundaries snapped to nearest cue starts (lyric cuts)
+                val bounds = (1 until imgs.size).map { s ->
+                    val target = dur * s / imgs.size
+                    song.cues.minByOrNull { abs(it.t - target) }?.t ?: target
+                }
+                var sec = bounds.count { time >= it }
+                sec = sec.coerceIn(0, imgs.size - 1)
+                val secStart = if (sec == 0) 0.0 else bounds[sec - 1]
+                val secEnd = if (sec < bounds.size) bounds[sec] else dur
+                val local = ((time - secStart) / max(0.5, secEnd - secStart)).coerceIn(0.0, 1.0)
+                val ken = easeInOut(local)
+                drawFullImage(cv, imgs[sec], w, h, (1.06 + 0.09 * ken).toFloat(),
+                    ((ken - 0.5) * 30f * u).toFloat())
+                // crossfade into next section over the last 0.55s (beat/lyric cut, eased)
+                val remain = secEnd - time
+                if (sec < imgs.size - 1 && remain < 0.55) {
+                    val a = easeInOut(1 - remain / 0.55)
+                    drawFullImage(cv, imgs[sec + 1], w, h, 1.06f, 0f, (255 * a).roundToInt())
+                }
+                p.shader = LinearGradient(0f, h * 0.52f, 0f, h.toFloat(),
+                    intArrayOf(Color.TRANSPARENT, Color.argb(205, 0, 0, 0)),
+                    floatArrayOf(0f, 1f), Shader.TileMode.CLAMP)
+                cv.drawRect(0f, h * 0.52f, w.toFloat(), h.toFloat(), p); p.shader = null
+                titleBlock(cv, song, st, cx, h * 0.13f, w * 0.8f, u)
+                centeredLyric(cv, song, time, st, cx, h * 0.82f, w * 0.86f, u, 50f,
+                    Color.WHITE, Color.argb(215, 255, 255, 255))
+            }
         }
         else -> bigLyric(cv, song, time, st, accent, cx, h * 0.52f, w * 0.84f, u, 64f)
     }
@@ -1071,6 +1370,7 @@ private fun rankedCoverLyric(song: Song, offset: Int): Cue? {
 }
 
 fun drawCover(song: Song, w: Int, h: Int, st: Style): Bitmap {
+    currentFontFamily = st.fontFamily
     val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
     val g = Canvas(bmp)
     val (accent, accent2) = accents(song.cover)
