@@ -458,24 +458,51 @@ fun fetchPlaylist(inputRaw: String): Pair<String, List<PlaylistTrack>> {
 /** Local audio probe/decode via ffmpeg (desktop only). Returns wav file for
  *  playback + envelope; original file is kept untouched for export. */
 object Ffmpeg {
+    /** Bundled-first lookup: portable package ships ffmpeg/ next to the exe,
+     *  so no system ffmpeg/PATH is needed. Falls back to PATH. */
+    fun bin(name: String): String {
+        val exe = if (System.getProperty("os.name").lowercase().contains("win")) "$name.exe" else name
+        val roots = mutableListOf<File>()
+        System.getenv("HANDSDB_FFMPEG_DIR")?.let { roots += File(it) }
+        try {
+            val loc = File(Ffmpeg::class.java.protectionDomain.codeSource.location.toURI())
+            roots += if (loc.isDirectory) loc else loc.parentFile
+        } catch (e: Exception) {}
+        roots += File(System.getProperty("user.dir"))
+        for (r in roots) for (sub in listOf("", "ffmpeg", "bin")) {
+            val f = if (sub.isEmpty()) File(r, exe) else File(File(r, sub), exe)
+            if (f.isFile) return f.absolutePath
+        }
+        return name
+    }
     fun available(): Boolean = try {
-        ProcessBuilder("ffmpeg", "-version").redirectErrorStream(true).start()
+        ProcessBuilder(bin("ffmpeg"), "-version").redirectErrorStream(true).start()
             .also { it.inputStream.readBytes(); it.waitFor() }.exitValue() == 0
     } catch (e: Exception) { false }
 
     fun durationSec(file: File): Double {
-        return try {
-            val p = ProcessBuilder("ffprobe", "-v", "error", "-show_entries", "format=duration",
+        // ffprobe if present, else parse `ffmpeg -i` stderr (portable bundle
+        // ships only ffmpeg.exe to halve size).
+        try {
+            val p = ProcessBuilder(bin("ffprobe"), "-v", "error", "-show_entries", "format=duration",
                 "-of", "csv=p=0", file.absolutePath).redirectErrorStream(true).start()
             val out = p.inputStream.bufferedReader().readText().trim(); p.waitFor()
-            out.toDoubleOrNull() ?: 0.0
+            out.toDoubleOrNull()?.let { if (it > 0) return it }
+        } catch (e: Exception) {}
+        return try {
+            val p = ProcessBuilder(bin("ffmpeg"), "-i", file.absolutePath)
+                .redirectErrorStream(true).start()
+            val out = p.inputStream.bufferedReader().readText(); p.waitFor()
+            val m = Regex("Duration: (\\d+):(\\d+):([\\d.]+)").find(out)
+            if (m == null) 0.0 else m.groupValues[1].toDouble() * 3600 +
+                m.groupValues[2].toDouble() * 60 + m.groupValues[3].toDouble()
         } catch (e: Exception) { 0.0 }
     }
 
     /** Decode to 16-bit PCM wav (44.1k stereo) for javax.sound playback. */
     fun decodeToWav(src: File, dst: File): Boolean {
         return try {
-            val p = ProcessBuilder("ffmpeg", "-y", "-v", "error", "-i", src.absolutePath,
+            val p = ProcessBuilder(bin("ffmpeg"), "-y", "-v", "error", "-i", src.absolutePath,
                 "-vn", "-ac", "2", "-ar", "44100", "-c:a", "pcm_s16le", dst.absolutePath)
                 .redirectErrorStream(true).start()
             p.inputStream.readBytes(); p.waitFor() == 0 && dst.exists()
@@ -488,7 +515,7 @@ object Ffmpeg {
         return try {
             val dur = durationSec(video)
             val at = if (dur > 2) dur / 2 else 0.5
-            val p = ProcessBuilder("ffmpeg", "-y", "-v", "error", "-ss", at.toString(),
+            val p = ProcessBuilder(bin("ffmpeg"), "-y", "-v", "error", "-ss", at.toString(),
                 "-i", video.absolutePath, "-frames:v", "1", "-vf", "scale=1280:-2",
                 out.absolutePath).redirectErrorStream(true).start()
             p.inputStream.readBytes()
