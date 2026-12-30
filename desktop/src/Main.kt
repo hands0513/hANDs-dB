@@ -296,7 +296,7 @@ class App {
                         }
                     } catch (e: Exception) { clip = null }
                     status("音频已载入：${file.name} · ${"%.0f".format(duration())}s")
-                } else status("音频解码失败（需要 ffmpeg 在 PATH 里）：${file.name}")
+                } else status("音频解码失败（ffmpeg 没找到（便携包已内置，检查 ffmpeg 文件夹））：${file.name}")
                 preview.repaint()
             }
         }
@@ -456,7 +456,7 @@ class App {
         if (song.title.isEmpty()) { status("先生成一首歌"); return }
         val audio = audioFile
         if (audio == null) { status("先打开本地音频（Ctrl+O 或拖进来），链接只生成画面和歌词"); return }
-        if (!Ffmpeg.available()) { status("没找到 ffmpeg，导出需要它在 PATH 里"); return }
+        if (!Ffmpeg.available()) { status("没找到 ffmpeg（便携包已内置，检查 ffmpeg 文件夹）"); return }
         val chooser = JFileChooser().apply {
             selectedFile = File("${song.artist} - ${song.title}.mp4")
             dialogTitle = "导出视频"
@@ -471,7 +471,7 @@ class App {
         status("导出中 ${w}×$h ${fps}fps · ${"%.1f".format(mbps)} Mbps…")
         thread {
             try {
-                val cmd = listOf("ffmpeg", "-y", "-v", "error",
+                val cmd = listOf(Ffmpeg.bin("ffmpeg"), "-y", "-v", "error",
                     "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", "${w}x$h", "-r", fps.toString(),
                     "-i", "-",
                     "-i", audio.absolutePath,
@@ -1045,7 +1045,7 @@ fun main(args: Array<String>) {
                         JOptionPane.showMessageDialog(frame,
                             "hANDs#dB 桌面版 0.1.0\n粘贴歌曲链接，一键生成歌词视频。\n" +
                             "AI MV 用真实图片/视频混剪，绝不生成图片。\n" +
-                            "导出需要 ffmpeg 在 PATH 里。",
+                            "导出ffmpeg 没找到（便携包已内置，检查 ffmpeg 文件夹）。",
                             "关于", JOptionPane.PLAIN_MESSAGE)
                     }
                 })
