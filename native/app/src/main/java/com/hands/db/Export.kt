@@ -1,7 +1,17 @@
 package com.hands.db
 
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.media.*
+import android.opengl.EGL14
+import android.opengl.EGLConfig
+import android.opengl.EGLContext
+import android.opengl.EGLDisplay
+import android.opengl.EGLExt
+import android.opengl.EGLSurface
+import android.opengl.GLES20
+import android.opengl.GLUtils
+import android.view.Surface
 import java.io.File
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
@@ -15,6 +25,124 @@ import kotlin.math.*
 // Bitrate formula and AAC quality are unchanged-or-higher: video bitrate
 // identical to before, audio keeps source sample rate/channels (no
 // downsample) at 256-320 kbps AAC-LC (float PCM in when source was float).
+
+/** Normalizes encoder timestamps to a 0-based, strictly increasing timeline.
+ *  Surface-input video timestamps are monotonic-clock based (device uptime),
+ *  which previously produced files whose duration read as e.g. 14:46:30 and
+ *  whose audio (0-based) appeared missing. First sample becomes t=0. */
+class PtsNormalizer(private val stepUs: Long) {
+    private var base = -1L
+    private var last = -1L
+    fun normalize(ptsUs: Long): Long {
+        if (base < 0) base = ptsUs
+        var v = ptsUs - base
+        if (v < 0) v = 0
+        if (last >= 0 && v <= last) v = last + stepUs
+        last = v
+        return v
+    }
+}
+
+/** Renders bitmap frames into the encoder input Surface via GLES with an
+ *  explicit presentation time per frame. Surface.lockCanvas() is not a
+ *  supported way to feed MediaCodec and yields black frames on some devices. */
+private class GlFrameRenderer(surface: Surface, private val width: Int, private val height: Int) {
+    private var display: EGLDisplay = EGL14.EGL_NO_DISPLAY
+    private var context: EGLContext = EGL14.EGL_NO_CONTEXT
+    private var eglSurface: EGLSurface = EGL14.EGL_NO_SURFACE
+    private var program = 0
+    private var texture = 0
+    private var texReady = false
+    private val posBuf = java.nio.ByteBuffer.allocateDirect(8 * 4)
+        .order(java.nio.ByteOrder.nativeOrder()).asFloatBuffer()
+        .put(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f)).apply { position(0) }
+    private val texBuf = java.nio.ByteBuffer.allocateDirect(8 * 4)
+        .order(java.nio.ByteOrder.nativeOrder()).asFloatBuffer()
+        .put(floatArrayOf(0f, 1f, 1f, 1f, 0f, 0f, 1f, 0f)).apply { position(0) }
+
+    init {
+        display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+        check(display != EGL14.EGL_NO_DISPLAY) { "no EGL display" }
+        val ver = IntArray(2)
+        check(EGL14.eglInitialize(display, ver, 0, ver, 1)) { "eglInitialize failed" }
+        val attribs = intArrayOf(
+            EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8,
+            EGL14.EGL_ALPHA_SIZE, 8, EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
+            0x3142, 1, // EGL_RECORDABLE_ANDROID
+            EGL14.EGL_NONE)
+        val configs = arrayOfNulls<EGLConfig>(1); val num = IntArray(1)
+        check(EGL14.eglChooseConfig(display, attribs, 0, configs, 0, 1, num, 0) && num[0] > 0) {
+            "no recordable EGL config" }
+        val config = configs[0]!!
+        context = EGL14.eglCreateContext(display, config, EGL14.EGL_NO_CONTEXT,
+            intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE), 0)
+        check(context != EGL14.EGL_NO_CONTEXT) { "eglCreateContext failed" }
+        eglSurface = EGL14.eglCreateWindowSurface(display, config, surface,
+            intArrayOf(EGL14.EGL_NONE), 0)
+        check(eglSurface != EGL14.EGL_NO_SURFACE) { "eglCreateWindowSurface failed" }
+        makeCurrent()
+        val vs = compile(GLES20.GL_VERTEX_SHADER,
+            "attribute vec4 aPos; attribute vec2 aTex; varying vec2 vTex;" +
+            "void main(){ gl_Position=aPos; vTex=aTex; }")
+        val fs = compile(GLES20.GL_FRAGMENT_SHADER,
+            "precision mediump float; varying vec2 vTex; uniform sampler2D uTex;" +
+            "void main(){ gl_FragColor=texture2D(uTex,vTex); }")
+        program = GLES20.glCreateProgram()
+        GLES20.glAttachShader(program, vs); GLES20.glAttachShader(program, fs)
+        GLES20.glLinkProgram(program)
+        val linked = IntArray(1)
+        GLES20.glGetProgramiv(program, GLES20.GL_LINK_STATUS, linked, 0)
+        check(linked[0] != 0) { "GL program link failed" }
+        val tex = IntArray(1); GLES20.glGenTextures(1, tex, 0); texture = tex[0]
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+    }
+    private fun compile(type: Int, src: String): Int {
+        val sh = GLES20.glCreateShader(type)
+        GLES20.glShaderSource(sh, src); GLES20.glCompileShader(sh)
+        val ok = IntArray(1); GLES20.glGetShaderiv(sh, GLES20.GL_COMPILE_STATUS, ok, 0)
+        check(ok[0] != 0) { "GL shader compile failed: " + GLES20.glGetShaderInfoLog(sh) }
+        return sh
+    }
+    private fun makeCurrent() {
+        check(EGL14.eglMakeCurrent(display, eglSurface, eglSurface, context)) { "eglMakeCurrent failed" }
+    }
+    fun draw(bitmap: Bitmap, ptsNs: Long) {
+        makeCurrent()
+        GLES20.glViewport(0, 0, width, height)
+        GLES20.glUseProgram(program)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture)
+        if (!texReady) { GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0); texReady = true }
+        else GLUtils.texSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, bitmap)
+        val aPos = GLES20.glGetAttribLocation(program, "aPos")
+        val aTex = GLES20.glGetAttribLocation(program, "aTex")
+        GLES20.glEnableVertexAttribArray(aPos)
+        GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, 0, posBuf)
+        GLES20.glEnableVertexAttribArray(aTex)
+        GLES20.glVertexAttribPointer(aTex, 2, GLES20.GL_FLOAT, false, 0, texBuf)
+        GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "uTex"), 0)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        GLES20.glDisableVertexAttribArray(aPos); GLES20.glDisableVertexAttribArray(aTex)
+        EGLExt.eglPresentationTimeANDROID(display, eglSurface, ptsNs)
+        check(EGL14.eglSwapBuffers(display, eglSurface)) { "eglSwapBuffers failed" }
+    }
+    fun release() {
+        try {
+            if (display != EGL14.EGL_NO_DISPLAY) {
+                EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+                if (eglSurface != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(display, eglSurface)
+                if (context != EGL14.EGL_NO_CONTEXT) EGL14.eglDestroyContext(display, context)
+                EGL14.eglTerminate(display)
+            }
+        } catch (_: Exception) { }
+        display = EGL14.EGL_NO_DISPLAY; context = EGL14.EGL_NO_CONTEXT; eglSurface = EGL14.EGL_NO_SURFACE
+    }
+}
+
 fun exportMp4(out: File, song: Song, st: Style, pcm: Pcm?, width: Int, height: Int, fps: Int,
               normalize: Boolean, fadeIn: Double = 1.0, fadeOut: Double = 1.5,
               spectrumAt: (Double) -> FloatArray?, cancelled: () -> Boolean = { false }, progress: (Float) -> Unit): String {
@@ -92,9 +220,18 @@ fun exportMp4(out: File, song: Song, st: Style, pcm: Pcm?, width: Int, height: I
     // Samples that arrive before both tracks are known are buffered, not dropped.
     val pendingV = ArrayDeque<Pair<ByteBuffer, MediaCodec.BufferInfo>>()
     val pendingA = ArrayDeque<Pair<ByteBuffer, MediaCodec.BufferInfo>>()
+    val vPts = PtsNormalizer(1_000_000L / fps)
+    val aPts = PtsNormalizer(if (pcm != null) 1024L * 1_000_000L / pcm.sampleRate else 20_000L)
+    fun muxWrite(video: Boolean, buf: ByteBuffer, info: MediaCodec.BufferInfo) {
+        val norm = MediaCodec.BufferInfo().apply {
+            set(info.offset, info.size,
+                (if (video) vPts else aPts).normalize(info.presentationTimeUs), info.flags)
+        }
+        muxer.writeSampleData(if (video) vTrack else aTrack, buf, norm)
+    }
     fun flushPending() {
-        while (pendingV.isNotEmpty()) { val (b, i) = pendingV.removeFirst(); muxer.writeSampleData(vTrack, b, i) }
-        while (pendingA.isNotEmpty()) { val (b, i) = pendingA.removeFirst(); muxer.writeSampleData(aTrack, b, i) }
+        while (pendingV.isNotEmpty()) { val (b, i) = pendingV.removeFirst(); muxWrite(true, b, i) }
+        while (pendingA.isNotEmpty()) { val (b, i) = pendingA.removeFirst(); muxWrite(false, b, i) }
     }
     fun tryStartMuxer() {
         if (!muxStarted && vTrack >= 0 && (pcm == null || aTrack >= 0)) {
@@ -103,8 +240,9 @@ fun exportMp4(out: File, song: Song, st: Style, pcm: Pcm?, width: Int, height: I
     }
     fun writeSample(video: Boolean, buf: ByteBuffer, info: MediaCodec.BufferInfo) {
         if (info.size <= 0) return
+        if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) return // csd lives in track format
         synchronized(muxLock) {
-            if (muxStarted) muxer.writeSampleData(if (video) vTrack else aTrack, buf, info)
+            if (muxStarted) muxWrite(video, buf, info)
             else {
                 val copy = ByteBuffer.allocateDirect(info.size)
                 val dup = buf.duplicate(); dup.position(info.offset); dup.limit(info.offset + info.size)
@@ -228,22 +366,30 @@ fun exportMp4(out: File, song: Song, st: Style, pcm: Pcm?, width: Int, height: I
         }
     } else null
 
+    var gl: GlFrameRenderer? = null
     try {
         warm.join(3000)
+        gl = try { GlFrameRenderer(surface, width, height) } catch (e: Exception) { null }
+        val frameBmp = if (gl != null) Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888) else null
+        val frameCanvas = frameBmp?.let { Canvas(it) }
         var frame = 0
         while (frame <= totalFrames) {
             if (cancelled()) throw java.util.concurrent.CancellationException("cancelled")
             failureRef.get()?.let { throw it }
             val t = frame.toDouble() / fps
-            val canvas: Canvas = surface.lockCanvas(null)
-            try {
-                val fade = when {
-                    fadeIn > 0 && t < fadeIn -> (t / fadeIn).toFloat()
-                    fadeOut > 0 && t > duration - fadeOut -> max(0.0, (duration - t) / fadeOut).toFloat()
-                    else -> 1f
-                }
-                drawFrame(canvas, width, height, song, t, st, spectrumAt(t), fade)
-            } finally { surface.unlockCanvasAndPost(canvas) }
+            val fade = when {
+                fadeIn > 0 && t < fadeIn -> (t / fadeIn).toFloat()
+                fadeOut > 0 && t > duration - fadeOut -> max(0.0, (duration - t) / fadeOut).toFloat()
+                else -> 1f
+            }
+            if (gl != null && frameBmp != null && frameCanvas != null) {
+                drawFrame(frameCanvas, width, height, song, t, st, spectrumAt(t), fade)
+                gl.draw(frameBmp, frame * 1_000_000_000L / fps)
+            } else {
+                val canvas: Canvas = surface.lockCanvas(null)
+                try { drawFrame(canvas, width, height, song, t, st, spectrumAt(t), fade) }
+                finally { surface.unlockCanvasAndPost(canvas) }
+            }
             frame++
             if (frame % fps == 0) progress(frame.toFloat() / totalFrames)
         }
@@ -254,6 +400,7 @@ fun exportMp4(out: File, song: Song, st: Style, pcm: Pcm?, width: Int, height: I
         failureRef.get()?.let { throw it }
         progress(1f)
     } finally {
+        try { gl?.release() } catch (_: Exception) { }
         try { vCodec.stop() } catch (_: Exception) { }
         try { vCodec.release() } catch (_: Exception) { }
         try { surface.release() } catch (_: Exception) { }
