@@ -39,26 +39,47 @@ fun loadBitmap(url: String): Bitmap? = try {
     })
 } catch (e: Exception) { null }
 
-/** Upgrade cover URLs to ~800px so the foreground cover is never a low-res upscale. */
-fun hiResCoverUrl(url: String): String {
-    var u = url
+/** Cover URL candidates, highest resolution first. Foreground cover is drawn
+ *  sharp (no gloss/blur overlay), so fetch the largest source available:
+ *  NetEase up to 2000px, QQ up to 1200px, Apple up to 3000px, Spotify 640px
+ *  (its max), YouTube maxres. Falls back down the list on 404/small images. */
+fun hiResCoverUrls(url: String): List<String> {
+    val out = mutableListOf<String>()
     when {
-        u.contains("music.126.net") -> u = u.substringBefore("?") + "?param=800y800"
-        u.contains("y.qq.com") || u.contains("gtimg.cn") || u.contains("qqmusic") ->
-            u = u.replace(Regex("R\\d+x\\d+"), "R800x800")
-        u.contains("i.scdn.co") -> u = u.replace("ab67616d00004851", "ab67616d0000b273")
-            .replace("ab67616d00001e02", "ab67616d0000b273")
-        u.contains("mzstatic.com") -> u = u.replace(Regex("\\d+x\\d+bb"), "800x800bb")
-        u.contains("ytimg.com") -> u = u.replace("hqdefault", "maxresdefault")
-            .replace("mqdefault", "maxresdefault").replace("sddefault", "maxresdefault")
+        url.contains("music.126.net") -> {
+            val base = url.substringBefore("?")
+            out += "$base?param=2000y2000"; out += "$base?param=1200y1200"; out += "$base?param=800y800"
+        }
+        url.contains("y.qq.com") || url.contains("gtimg.cn") || url.contains("qqmusic") -> {
+            out += url.replace(Regex("R\\d+x\\d+"), "R1200x1200")
+            out += url.replace(Regex("R\\d+x\\d+"), "R800x800")
+        }
+        url.contains("i.scdn.co") -> {
+            out += url.replace("ab67616d00004851", "ab67616d0000b273")
+                .replace("ab67616d00001e02", "ab67616d0000b273")
+                .replace("ab67616d0000e02e", "ab67616d0000b273")
+        }
+        url.contains("mzstatic.com") -> {
+            out += url.replace(Regex("\\d+x\\d+bb"), "3000x3000bb")
+            out += url.replace(Regex("\\d+x\\d+bb"), "1200x1200bb")
+            out += url.replace(Regex("\\d+x\\d+bb"), "800x800bb")
+        }
+        url.contains("ytimg.com") -> {
+            out += url.replace("hqdefault", "maxresdefault")
+                .replace("mqdefault", "maxresdefault").replace("sddefault", "maxresdefault")
+        }
     }
-    return u
+    out += url
+    return out.distinct()
 }
 fun loadCover(url: String): Bitmap? {
-    val hi = hiResCoverUrl(url)
-    val bmp = loadBitmap(hi)
-    // Fall back to the original URL if the hi-res variant 404s (e.g. no maxres thumb).
-    return if (bmp != null && bmp.width >= 200) bmp else (loadBitmap(url) ?: bmp)
+    var best: Bitmap? = null
+    for (u in hiResCoverUrls(url)) {
+        val bmp = loadBitmap(u) ?: continue
+        if (best == null || bmp.width > best.width) best = bmp
+        if (bmp.width >= 1000) break // sharp enough for 2K large-cover layout
+    }
+    return best
 }
 
 private val han = Regex("[\\u4e00-\\u9fff]")
@@ -156,7 +177,7 @@ fun fetchSong(inputRaw: String): Song {
                     .optJSONArray("results")?.optJSONObject(0)
                 if (r != null) {
                     song.title = r.optString("trackName"); song.artist = r.optString("artistName")
-                    song.coverUrl = r.optString("artworkUrl100").replace("100x100", "800x800")
+                    song.coverUrl = r.optString("artworkUrl100").replace("100x100", "3000x3000")
                     song.duration = r.optLong("trackTimeMillis") / 1000.0
                 }
             }
@@ -226,7 +247,7 @@ fun fillItunes(song: Song, term: String) {
             .optJSONArray("results")?.optJSONObject(0) ?: return
         if (song.title.isEmpty()) song.title = r.optString("trackName")
         if (song.artist.isEmpty()) song.artist = r.optString("artistName")
-        if (song.coverUrl.isEmpty()) song.coverUrl = r.optString("artworkUrl100").replace("100x100", "800x800")
+        if (song.coverUrl.isEmpty()) song.coverUrl = r.optString("artworkUrl100").replace("100x100", "3000x3000")
         if (song.duration == 0.0) song.duration = r.optLong("trackTimeMillis") / 1000.0
     } catch (e: Exception) { }
 }

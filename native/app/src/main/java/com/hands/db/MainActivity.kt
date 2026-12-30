@@ -179,10 +179,46 @@ class MainActivity : Activity() {
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14); bottomMargin = dp(2) }
     }
 
+    private fun resLabel() = listOf("720p","1080p","2K","4K")[listOf(720,1080,1440,2160).indexOf(res).coerceAtLeast(0)]
+    private fun videoBitrateLabel() = listOf("流畅","主流","高码率","极致")[videoBitrateTier.coerceIn(0,3)]
+    private fun estVideoMbps(): Double {
+        val (w,h) = when (style.aspect) { 1 -> (res*9/16) to (res*16/9); 2 -> (res*2/3) to (res*2/3); else -> (res*16/9) to res }
+        val mainstream = (w.toDouble()*h*fps*0.12).coerceIn(2_800_000.0, 60_000_000.0)
+        return mainstream * listOf(0.6,1.0,1.6,2.5)[videoBitrateTier.coerceIn(0,3)] / 1_000_000.0
+    }
+    /** Link input with an in-field clear (✕) button, shown only when non-empty. */
+    private fun clearableInput(hintText: String, initial: String, onClear: () -> Unit): Pair<FrameLayout, EditText> {
+        val et = input(hintText, initial).apply {
+            layoutParams = FrameLayout.LayoutParams(-1, -2)
+            setPadding(dp(16), dp(12), dp(52), dp(12))
+        }
+        val clear = tv("✕", 15f, true, 170).apply {
+            gravity = Gravity.CENTER; background = inset(18)
+            layoutParams = FrameLayout.LayoutParams(dp(36), dp(36), Gravity.END or Gravity.CENTER_VERTICAL)
+                .apply { rightMargin = dp(6) }
+            visibility = if (initial.isEmpty()) View.GONE else View.VISIBLE
+            setOnClickListener { Haptics.tick(this@MainActivity, 0.5f); et.setText(""); onClear(); et.requestFocus() }
+        }
+        et.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(c: CharSequence?, a: Int, b: Int, d: Int) {}
+            override fun onTextChanged(c: CharSequence?, a: Int, b: Int, d: Int) {
+                clear.visibility = if (c.isNullOrEmpty()) View.GONE else View.VISIBLE
+            }
+            override fun afterTextChanged(e: android.text.Editable?) {}
+        })
+        val wrap = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
+            addView(et); addView(clear)
+        }
+        return wrap to et
+    }
     private var song = Song()
     private var pcm: Pcm? = null
     private var style = Style()
     private var res = 1440; private var fps = 60
+    private var videoBitrateTier = 1 // 0 流畅 1 主流(默认) 2 高码率 3 极致
+    private var audioBitrateKbps = 320 // mainstream AAC tiers 192/256/320, default 320
+    private var accordionExclusive = true // settings toggle, persisted; default on, only 歌曲 open
     private var normalize = true; private var fade = true
     private var fadeInSec = 1f; private var fadeOutSec = 1.5f
     private var expLenSec = 0; private var expStartSec = 0f
@@ -220,7 +256,7 @@ class MainActivity : Activity() {
     private var wave: WaveView? = null
     private var tab = 0
     private var envelope: FloatArray? = null
-    private var collapsed = mutableSetOf("s2") // progressive disclosure: alignment opens after audio upload
+    private var collapsed = mutableSetOf("s2", "s3", "s4") // accordion: one major section open at a time
     private var tapMode = false; private var tapIdx = 0
     private var coverTitles = ""; private var coverBatch = 0
     private var playlistName = ""; private var playlistTracks: List<PlaylistTrack> = emptyList(); private var playlistLink = ""
@@ -841,6 +877,25 @@ class MainActivity : Activity() {
         sheet.animate().alpha(1f).translationY(0f).setDuration(340)
             .setInterpolator(OvershootInterpolator(0.55f)).start()
     }
+    private val sectionViews = mutableMapOf<String, Pair<LinearLayout, TextView>>()
+    private fun closeSectionAnimated(key: String) {
+        val (box, chev) = sectionViews[key] ?: return
+        if (box.visibility != View.VISIBLE) return
+        chev.animate().rotation(0f).setDuration(300).setInterpolator(OvershootInterpolator(1.1f)).start()
+        val startH = box.height
+        val anim = android.animation.ValueAnimator.ofInt(startH, 0)
+        anim.duration = 300; anim.interpolator = DecelerateInterpolator(1.6f)
+        anim.addUpdateListener {
+            box.layoutParams = LinearLayout.LayoutParams(-1, it.animatedValue as Int)
+            box.alpha = 1f - it.animatedFraction
+        }
+        anim.addListener(object : android.animation.AnimatorListenerAdapter() {
+            override fun onAnimationEnd(a: android.animation.Animator) {
+                box.visibility = View.GONE; box.alpha = 1f
+                box.layoutParams = LinearLayout.LayoutParams(-1, -2)
+            }
+        }); anim.start()
+    }
     private fun section(parent: LinearLayout, key: String, title: String, summary: String, body: (LinearLayout) -> Unit) {
         val c = card()
         val head = LinearLayout(this).apply {
@@ -872,11 +927,18 @@ class MainActivity : Activity() {
         val bodyBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         bodyBox.addView(hairline()); body(bodyBox)
         if (key in collapsed) bodyBox.visibility = View.GONE
+        sectionViews[key] = bodyBox to chevron
         c.addView(bodyBox)
         head.setOnClickListener {
             Haptics.selection(this)
             val opening = key in collapsed
-            if (opening) collapsed.remove(key) else collapsed.add(key)
+            if (opening) {
+                collapsed.remove(key)
+                // Accordion (settings toggle): opening one major section closes the others.
+                if (accordionExclusive) for (other in listOf("s1", "s2", "s3", "s4")) if (other != key && other !in collapsed) {
+                    collapsed.add(other); closeSectionAnimated(other)
+                }
+            } else collapsed.add(key)
             chevron.animate().rotation(if (opening) 90f else 0f).setDuration(300)
                 .setInterpolator(OvershootInterpolator(1.1f)).start()
             // Measure natural height, then spring height+alpha in place:
@@ -993,7 +1055,7 @@ class MainActivity : Activity() {
             .putString("pal", pal.name)
             .putInt("customBg", customBg ?: Int.MIN_VALUE).putInt("customCard", customCard ?: Int.MIN_VALUE)
             .putInt("customAccent", customAccent ?: Int.MIN_VALUE).putInt("customButton", customButton ?: Int.MIN_VALUE)
-            .putInt("res", res).putInt("fps", fps).putBoolean("normalize", normalize).putBoolean("fade", fade)
+            .putInt("res", res).putInt("fps", fps).putInt("videoBitrateTier", videoBitrateTier).putInt("audioBitrateKbps", audioBitrateKbps).putBoolean("accordionExclusive", accordionExclusive).putBoolean("normalize", normalize).putBoolean("fade", fade)
             .putInt("uiRadius", uiRadius).putBoolean("uiV6", true).putFloat("uiFontScale", uiFontScale)
             .putBoolean("hapticsOn", hapticsOn).putFloat("hapticIntensity", hapticIntensity)
             .putString("spotifyClientId", spotifyClientId).putInt("appearanceMode", appearanceMode).putBoolean("karaoke", style.karaoke)
@@ -1015,6 +1077,8 @@ class MainActivity : Activity() {
             customBg = col("customBg"); customCard = col("customCard")
             customAccent = col("customAccent"); customButton = col("customButton")
             res = sp.getInt("res", res); fps = sp.getInt("fps", fps)
+            videoBitrateTier = sp.getInt("videoBitrateTier", 1).coerceIn(0,3); audioBitrateKbps = sp.getInt("audioBitrateKbps", 320)
+            accordionExclusive = sp.getBoolean("accordionExclusive", true)
             normalize = sp.getBoolean("normalize", normalize); fade = sp.getBoolean("fade", fade)
             uiRadius = sp.getInt("uiRadius", uiRadius); if (!sp.getBoolean("uiV6", false)) { if (uiRadius >= 30) uiRadius = 20 }; uiFontScale = sp.getFloat("uiFontScale", uiFontScale)
             appearanceMode = sp.getInt("appearanceMode", 1); spotifyClientId = sp.getString("spotifyClientId", "") ?: ""
@@ -1375,8 +1439,8 @@ class MainActivity : Activity() {
 
     private fun tabGenerate() {
         section(content, "s1", "1 · 歌曲", if (song.title.isEmpty()) "未生成" else song.title) { c ->
-            val linkEt = input("", linkText)
-            c.addView(linkEt)
+            val (linkWrap, linkEt) = clearableInput("", linkText) { linkText = "" }
+            c.addView(linkWrap)
             c.addView(btn("♪  生成", true) {
                 linkText = linkEt.text.toString(); status("生成中…")
                 thread {
@@ -1386,7 +1450,7 @@ class MainActivity : Activity() {
                             song = s; style = style.copy(aiImages = emptyList())
                             playTime = max(0.0, (s.cues.firstOrNull()?.t ?: 0.0) - 2.0)
                             previewPlaying = previewAutoplay; previewLastMs = SystemClock.elapsedRealtime()
-                            collapsed.add("s1")
+                            collapsed.addAll(listOf("s2","s3","s4")); collapsed.remove("s1") // after generate, 歌曲 stays open
                             transSource = transCoverage(s)
                             status("已生成：${s.title} - ${s.artist}，歌词 ${s.cues.size} 行 · $transSource")
                             buildUi()
@@ -1514,7 +1578,7 @@ class MainActivity : Activity() {
             c.addView(imp)
         }
 
-        section(content, "s3", "3 · 版式与规格", "${listOf("720p","1080p","2K","4K")[listOf(720,1080,1440,2160).indexOf(res).coerceAtLeast(0)]} ${fps}fps") { c ->
+        section(content, "s3", "3 · 版式", "") { c ->
             c.addView(fieldLabel("一键预设"))
             segmented(c, listOf("横屏 B站 · 2K60", "竖屏抖音 · 9:16"), if (style.aspect == 1) 1 else 0) {
                 if (it == 1) { style = style.copy(aspect = 1, vertical = true, layout = 0); res = 1080; fps = 60 }
@@ -1528,11 +1592,6 @@ class MainActivity : Activity() {
             segmented(c, listOf("16:9", "9:16 竖屏", "1:1"), style.aspect) {
                 style = style.copy(aspect = it, vertical = it == 1)
             }
-            c.addView(fieldLabel("分辨率 / 帧率"))
-            segmented(c, listOf("720p", "1080p", "2K", "4K"), listOf(720,1080,1440,2160).indexOf(res).coerceAtLeast(0)) {
-                res = listOf(720,1080,1440,2160)[it]
-            }
-            segmented(c, listOf("30fps", "60fps"), if (fps == 60) 1 else 0) { fps = if (it == 1) 60 else 30 }
             fontEntry(c)
             c.addView(fieldLabel("对齐 / 翻译"))
             segmented(c, listOf("左对齐", "居中", "右对齐"), style.align) { style = style.copy(align = it) }
@@ -1567,11 +1626,27 @@ class MainActivity : Activity() {
             c.addView(prog)
         }
 
-        section(content, "s4", "4 · 导出", "${listOf("720p","1080p","2K","4K")[listOf(720,1080,1440,2160).indexOf(res).coerceAtLeast(0)]} ${fps}fps") { c ->
+        section(content, "s4", "4 · 导出", "${resLabel()} ${fps}fps · ${videoBitrateLabel()}码率") { c ->
             c.addView(tv(
                 if (song.title.isEmpty()) "先在第 1 步生成歌曲，再回来导出。"
                 else if (pcm == null) "还没有音频：可以先导出无声视频，或回第 1 步上传音频再导出带声音的。"
                 else "音频已就绪，导出带声音的完整视频。", 13.5f, a = 170))
+            c.addView(fieldLabel("画质 / 帧率"))
+            segmented(c, listOf("720p", "1080p", "2K", "4K"), listOf(720,1080,1440,2160).indexOf(res).coerceAtLeast(0)) {
+                res = listOf(720,1080,1440,2160)[it]; content.post { buildUi() }
+            }
+            segmented(c, listOf("30fps", "60fps"), if (fps == 60) 1 else 0) {
+                fps = if (it == 1) 60 else 30; content.post { buildUi() }
+            }
+            c.addView(fieldLabel("视频码率"))
+            segmented(c, listOf("流畅", "主流", "高码率", "极致"), videoBitrateTier) {
+                videoBitrateTier = it; content.post { buildUi() }
+            }
+            c.addView(tv("当前约 ${"%.1f".format(estVideoMbps())} Mbps · 约 ${"%.0f".format(estVideoMbps()*60/8 + audioBitrateKbps*60/8000.0)} MB/分钟。主流为平台推荐档，默认。", 12f, a = 145))
+            c.addView(fieldLabel("音频码率"))
+            segmented(c, listOf("192k", "256k", "320k"), listOf(192,256,320).indexOf(audioBitrateKbps).coerceAtLeast(0)) {
+                audioBitrateKbps = listOf(192,256,320)[it]; content.post { buildUi() }
+            }
             c.addView(fieldLabel("生成时长"))
             segmented(c, listOf("全曲", "15 秒", "30 秒", "60 秒"),
                 listOf(0, 15, 30, 60).indexOf(expLenSec).coerceAtLeast(0)) {
@@ -1579,7 +1654,7 @@ class MainActivity : Activity() {
             }
             slider(c, "从第几秒开始", expStartSec, 0f, 180f, { "%.0f 秒".format(it) }) { expStartSec = it }
             c.addView(btn("⤓  生成视频并保存", true) { exportVideo() })
-            c.addView(tv("保存到系统「下载」。规格在第 3 步调整。", 12f, a = 145))
+            c.addView(tv("保存到系统「下载」。", 12f, a = 145))
             c.addView(fieldLabel("其他导出"))
             val other = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             other.addView(smallBtn("封面 PNG") {
@@ -1702,6 +1777,7 @@ class MainActivity : Activity() {
                             words = c.words.map { it.copy(start = it.start + offset - start, end = it.end + offset - start) })
                     }.toMutableList())
                 exportMp4(tmp, shifted, style, segPcm, w / 2 * 2, h / 2 * 2, fps, normalize,
+                    videoBitrateTier, audioBitrateKbps,
                     if (fade) fadeInSec.toDouble() else 0.0, if (fade) fadeOutSec.toDouble() else 0.0,
                     { t -> spectrumAt(t + start) },
                     { cancelled.get() }) { prog ->
@@ -1841,7 +1917,7 @@ class MainActivity : Activity() {
         val c = card(); content.addView(c)
         c.addView(tv("导入公开歌单", 17f, true))
         c.addView(tv("网易云 / QQ / Spotify 公开链接，不用登录。点一首直接生成。", 13f, a = 150))
-        val et = input("歌单链接", playlistLink); c.addView(et)
+        val (etWrap, et) = clearableInput("歌单链接", playlistLink) { playlistLink = "" }; c.addView(etWrap)
         c.addView(btn("导入歌单", true) {
             playlistLink = et.text.toString().trim(); status("导入歌单中…")
             thread {
@@ -1921,7 +1997,7 @@ class MainActivity : Activity() {
                                 song = s; style = style.copy(aiImages = emptyList()); tab = 0
                                 playTime = max(0.0, (s.cues.firstOrNull()?.t ?: 0.0) - 2.0)
                                 previewPlaying = previewAutoplay; previewLastMs = SystemClock.elapsedRealtime()
-                                collapsed.add("s1"); transSource = transCoverage(s)
+                                collapsed.addAll(listOf("s2","s3","s4")); collapsed.remove("s1") // after generate, 歌曲 stays open; transSource = transCoverage(s)
                                 status("已生成：${s.title} - ${s.artist}，歌词 ${s.cues.size} 行")
                                 buildUi(animate = true, preserveScroll = false)
                                 if (style.template == 26) ensureAiEditImages()
@@ -2096,11 +2172,11 @@ class MainActivity : Activity() {
         if (page == null) {
             val g1 = card(); content.addView(g1)
             settingsRow(g1, "◐", "外观", listOf("跟随系统", "深色", "浅色")[appearanceMode.coerceIn(0,2)], "appearance")
-            settingsRow(g1, "⤓", "导出规格", "${listOf("720p","1080p","2K","4K")[listOf(720,1080,1440,2160).indexOf(res).coerceAtLeast(0)]} ${fps}fps", "export", last = true)
+            settingsRow(g1, "⤓", "导出规格", "${resLabel()} ${fps}fps · ${videoBitrateLabel()}", "export", last = true)
             val g2 = card(); content.addView(g2)
             settingsRow(g2, "◉", "震动与预览", if (hapticsOn) "震动开" else "震动关", "haptics")
             settingsRow(g2, "▤", "草稿", if (song.title.isEmpty()) "无" else song.title, "draft")
-            settingsRow(g2, "ⓘ", "关于", "0.0.7", "about", last = true)
+            settingsRow(g2, "ⓘ", "关于", "0.0.9", "about", last = true)
             return
         }
         when (page) {
@@ -2129,6 +2205,12 @@ class MainActivity : Activity() {
                 }
                 c.addView(fieldLabel("帧率"))
                 segmented(c, listOf("30fps", "60fps"), if (fps == 60) 1 else 0) { fps = if (it == 1) 60 else 30 }
+                c.addView(fieldLabel("视频码率"))
+                segmented(c, listOf("流畅", "主流", "高码率", "极致"), videoBitrateTier) { videoBitrateTier = it }
+                c.addView(fieldLabel("音频码率"))
+                segmented(c, listOf("192k", "256k", "320k"), listOf(192,256,320).indexOf(audioBitrateKbps).coerceAtLeast(0)) {
+                    audioBitrateKbps = listOf(192,256,320)[it]
+                }
                 switchRow(c, "音量标准化", normalize) { normalize = it }
                 switchRow(c, "片头片尾淡入淡出", fade) { fade = it }
             }
@@ -2143,6 +2225,7 @@ class MainActivity : Activity() {
                 c.addView(hairline())
                 switchRow(c, "生成后自动预览", previewAutoplay) { previewAutoplay = it }
                 switchRow(c, "预览置顶", previewSticky) { previewSticky = it }
+                switchRow(c, "折叠互斥（开一栏关其他）", accordionExclusive) { accordionExclusive = it; saveSettings() }
             }
             "draft" -> {
                 subHeader("草稿")
@@ -2154,7 +2237,7 @@ class MainActivity : Activity() {
                     startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).apply { type = "*/*" }, 4)
                 })
                 c.addView(btn("清除草稿 / 恢复默认") {
-                    song = Song(); style = Style(); res = 1440; fps = 60; offset = 0f
+                    song = Song(); style = Style(); res = 1440; fps = 60; videoBitrateTier = 1; audioBitrateKbps = 320; offset = 0f
                     coverTitles = ""; transSource = "—"; buildUi()
                     status("已恢复默认：2K60 大封面 翻译+频谱 水印 @hANDs_dB")
                 })
@@ -2164,7 +2247,7 @@ class MainActivity : Activity() {
                 subHeader("关于")
                 val c = card(); content.addView(c)
                 c.addView(tv("hANDs#dB", 20f, true))
-                c.addView(tv("版本 0.0.7\nKotlin 原生，Whisper tiny 内置离线对齐。\n音频本地上传，不提供在线下载。\n默认纯黑底 · 2K 60fps · 大封面 · 翻译+频谱 · 水印 @hANDs_dB", 13.5f, a = 170))
+                c.addView(tv("版本 0.0.9\nKotlin 原生，Whisper tiny 内置离线对齐。\n音频本地上传，不提供在线下载。\n默认纯黑底 · 2K 60fps · 大封面 · 翻译+频谱 · 水印 @hANDs_dB", 13.5f, a = 170))
             }
         }
     }
@@ -2197,7 +2280,7 @@ class MainActivity : Activity() {
                                 seekTo((playTime.coerceIn(0.0, p.duration) * 1000).toInt())
                                 if (wasPlaying) start()
                             }
-                            previewPlaying = false; collapsed.remove("s2")
+                            previewPlaying = false; collapsed.addAll(listOf("s1","s3","s4")); collapsed.remove("s2")
                             status("音频已载入 ${"%.0f".format(p.duration)}s，预览带声音，可在第 2 步对齐")
                             buildUi()
                         } else status("音频解码失败")

@@ -144,14 +144,19 @@ private class GlFrameRenderer(surface: Surface, private val width: Int, private 
 }
 
 fun exportMp4(out: File, song: Song, st: Style, pcm: Pcm?, width: Int, height: Int, fps: Int,
-              normalize: Boolean, fadeIn: Double = 1.0, fadeOut: Double = 1.5,
+              normalize: Boolean, videoBitrateTier: Int = 1, audioBitrateKbps: Int = 320,
+              fadeIn: Double = 1.0, fadeOut: Double = 1.5,
               spectrumAt: (Double) -> FloatArray?, cancelled: () -> Boolean = { false }, progress: (Float) -> Unit): String {
     val duration = pcm?.duration ?: if (song.duration > 0) song.duration else (song.cues.lastOrNull()?.t ?: 60.0) + 4
-    val videoBitrate = (width * height * fps * 0.12).toInt().coerceIn(2_800_000, 60_000_000)
+    // Mainstream tier = platform-recommended ballpark (e.g. 2K60 ~26 Mbps,
+    // 1080p60 ~15 Mbps); tiers scale it: 流畅 0.6 / 主流 1.0 / 高码率 1.6 / 极致 2.5.
+    val mainstreamBitrate = (width * height * fps * 0.12).toInt().coerceIn(2_800_000, 60_000_000)
+    val videoBitrate = (mainstreamBitrate * listOf(0.6, 1.0, 1.6, 2.5)[videoBitrateTier.coerceIn(0, 3)])
+        .toInt().coerceIn(1_500_000, 100_000_000)
 
-    fun videoFormat(fast: Boolean) = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
+    fun videoFormat(fast: Boolean, bitrate: Int = videoBitrate) = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
         setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-        setInteger(MediaFormat.KEY_BIT_RATE, videoBitrate)
+        setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
         setInteger(MediaFormat.KEY_FRAME_RATE, fps)
         setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
         setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
@@ -167,14 +172,21 @@ fun exportMp4(out: File, song: Song, st: Style, pcm: Pcm?, width: Int, height: I
             })
         }
     }
-    val vCodec: MediaCodec = try {
-        val c = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-        try { c.configure(videoFormat(true), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE); c }
-        catch (e: Exception) { try { c.release() } catch (_: Exception) { }; throw e }
-    } catch (e: Exception) {
-        MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC).apply {
-            configure(videoFormat(false), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+    val vCodec: MediaCodec = run {
+        var lastErr: Exception? = null; var codec: MediaCodec? = null
+        // If the chosen tier exceeds the hardware encoder, step down to
+        // mainstream, then below, instead of failing the export.
+        for (br in listOf(videoBitrate, mainstreamBitrate, (mainstreamBitrate * 0.6).toInt()).distinct()) {
+            for (fast in listOf(true, false)) {
+                try {
+                    val c = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+                    try { c.configure(videoFormat(fast, br), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE); codec = c; break }
+                    catch (e: Exception) { try { c.release() } catch (_: Exception) { }; throw e }
+                } catch (e: Exception) { lastErr = e }
+            }
+            if (codec != null) break
         }
+        codec ?: throw lastErr ?: IllegalStateException("H.264 encoder unavailable")
     }
     val surface = vCodec.createInputSurface()
     vCodec.start()
@@ -183,10 +195,12 @@ fun exportMp4(out: File, song: Song, st: Style, pcm: Pcm?, width: Int, height: I
     // Only if the hardware encoder refuses the source rate do we step down.
     var aCodec: MediaCodec? = null
     if (pcm != null) {
+        val selected = audioBitrateKbps.coerceIn(128, 320) * 1000
         val targetBitrate = when {
-            pcm.sourceBitrate > 320_000 -> 320_000
-            pcm.sourceBitrate in 256_001..320_000 -> pcm.sourceBitrate
-            else -> if (pcm.channels >= 2) 320_000 else 192_000
+            // Default/mainstream 320k: never below source quality (cap 320k AAC-LC).
+            selected >= 320_000 && pcm.sourceBitrate in 256_001..320_000 -> pcm.sourceBitrate
+            selected >= 320_000 && pcm.channels < 2 -> 192_000
+            else -> selected
         }
         fun audioFormat(sr: Int, bitrate: Int) =
             MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sr, pcm.channels).apply {
@@ -196,13 +210,9 @@ fun exportMp4(out: File, song: Song, st: Style, pcm: Pcm?, width: Int, height: I
                 if (pcm.floatData != null)
                     setInteger(MediaFormat.KEY_PCM_ENCODING, android.media.AudioFormat.ENCODING_PCM_FLOAT)
             }
-        val attempts = listOf(
-            pcm.sampleRate to targetBitrate,
-            pcm.sampleRate to 256_000,
-            pcm.sampleRate to 192_000,
-            min(pcm.sampleRate, 48000) to 256_000,
-            min(pcm.sampleRate, 48000) to 192_000
-        ).distinct()
+        val attempts = (listOf(targetBitrate, 256_000, 192_000, 128_000)
+            .filter { it <= targetBitrate }.distinct()
+            .flatMap { br -> listOf(pcm.sampleRate to br, min(pcm.sampleRate, 48000) to br) }).distinct()
         var lastErr: Exception? = null
         for ((sr, br) in attempts) {
             try {

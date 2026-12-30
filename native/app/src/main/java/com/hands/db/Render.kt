@@ -1214,10 +1214,7 @@ private fun drawCoverCardRaw(cv: Canvas, cx: Float, cy: Float, size: Float, u: F
         p.shader = LinearGradient(x, y, x + size, y + size, rgba(accent, 0.75), rgba(accent2, 0.75), Shader.TileMode.CLAMP)
         cv.drawRect(x, y, x + size, y + size, p); p.shader = null
     }
-    p.shader = LinearGradient(x, y, x + size, y + size,
-        intArrayOf(Color.argb(36, 255, 255, 255), Color.TRANSPARENT),
-        floatArrayOf(0f, 0.4f), Shader.TileMode.CLAMP)
-    cv.drawRect(x, y, x + size, y + size, p); p.shader = null
+    // No white gloss over foreground cover (0.0.9): washed out, read as blur. Only background is blurred.
     cv.restore()
     p.style = Paint.Style.STROKE; p.strokeWidth = 1.4f * u; p.color = Color.argb(56, 255, 255, 255)
     cv.drawRoundRect(RectF(x, y, x + size, y + size), r, r, p)
@@ -1505,10 +1502,7 @@ fun drawCover(song: Song, w: Int, h: Int, st: Style): Bitmap {
             p.color = Color.argb(235, 255, 255, 255)
             g.drawTextMid("♪", 0f, 10f, p)
         }
-        p.shader = LinearGradient(-size / 2, -size / 2, size / 2, size / 2,
-            intArrayOf(Color.argb(41, 255, 255, 255), Color.TRANSPARENT),
-            floatArrayOf(0f, 0.45f), Shader.TileMode.CLAMP)
-        g.drawRect(-size / 2, -size / 2, size / 2, size / 2, p); p.shader = null
+        // No gloss over cover card (0.0.9).
         g.restore()
         p.style = Paint.Style.STROKE; p.strokeWidth = 2f; p.color = Color.argb(71, 255, 255, 255)
         g.drawRoundRect(RectF(-size / 2, -size / 2, size / 2, size / 2), 26f, 26f, p)
