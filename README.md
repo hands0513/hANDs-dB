@@ -146,7 +146,7 @@ Kotlin/JVM + Swing，零第三方依赖，和 Android 共用同一套链接解�
 - **PC 操作习惯**：菜单栏（文件/视图/设置/帮助）；快捷键 Ctrl+O 打开音频、Ctrl+E 导出、Ctrl+L 聚焦链接框（回车生成）、空格播放/暂停、←/→ 快退快进 5 秒、F1 快捷键帮助；音频/歌词（.lrc/.srt/.txt）/封面图直接拖进预览；预览点击播放、滚轮 seek、右键菜单；左右分栏可拖动，底部状态栏。
 - 搜索「歌名 歌手」时弹出全部候选（滚动列表，封面缩略图 + 歌名 + 歌手1,歌手2_《专辑》），双击或点按钮生成。
 - 导出走 ffmpeg：逐帧渲染 rawvideo 管道 + 原音频封装 H.264/AAC，码率档位与 Android 一致（主流默认），画质/帧率/码率切换时预计大小原地滚动动画更新，不刷新整页。
-- Windows 版提供 `hANDs-dB-desktop-v0.1.0.exe`（Launch4j 打包，jar 嵌入 exe，双击启动，单实例，带图标与版本信息）。**仍需要本机 JDK/JRE 17+**（exe 不含 JRE，没装会提示下载 Adoptium）和 **ffmpeg**（导出与非 WAV 音频解码）在 PATH 里。exe 未做代码签名，SmartScreen 可能拦截，选「更多信息 → 仍要运行」。也保留 jar + `hANDs-dB-desktop-v0.1.0.bat` 通用启动方式。
+- Windows 版提供 `hANDs-dB-desktop-v0.1.0.exe`（Launch4j 打包，jar 嵌入 exe，双击启动，单实例，带图标与版本信息）。**便携包免安装**：`hANDs-dB-desktop-v0.1.0-portable.zip`（约 85 MB）内置 Eclipse Temurin JRE 17 + ffmpeg（essentials），解压双击 exe，不用装 Java、不用装 ffmpeg；exe、jre/、ffmpeg/ 别拆开。程序优先用同目录 ffmpeg，找不到才用 PATH。exe 未做代码签名，SmartScreen 可能拦截，选「更多信息 → 仍要运行」。也保留 jar + `hANDs-dB-desktop-v0.1.0.bat` 通用启动方式。
 - 桌面版暂无 Whisper 对齐和 Spotify OAuth 登录；模板是子集（经典大封面/黑胶/居中/Apple Music/AI MV）。自定义 AI 接口同 Android，只做文本；桌面 Key 默认不落盘，勾选「记住」才明文存本机配置文件。
 - 构建：`bash desktop/build.sh`（需要 JDK 17 + kotlinc），产物 `hANDs-dB-desktop-v0.1.0.jar`；Windows exe 用 Launch4j 配置 `desktop/launch4j.xml` 嵌入 jar 生成（Linux 上可跨平台打 PE）。
 
@@ -198,7 +198,7 @@ native/
 ### 0.1.0
 
 - **导出规格切换不再全屏刷新**：画质、帧率、视频码率、音频码率的分段控件之前点一下就重建整页（滑块动画被销毁、页面闪一下）；现在全部原地更新，预计 Mbps 与 MB/分钟数字非线性滚动，栏头摘要同步脉冲更新。所有开关/选择默认非线性原地动画。
-- **桌面版首发**（每版与 Android 同步）：Kotlin/JVM + Swing，菜单/快捷键/拖放/滚轮/右键等 PC 操作习惯，见上文「桌面版」。提供 Windows exe（Launch4j 嵌入 jar）+ jar/bat，需要 JDK/JRE 17+ 与 ffmpeg，exe 未签名。
+- **桌面版首发**（每版与 Android 同步）：Kotlin/JVM + Swing，菜单/快捷键/拖放/滚轮/右键等 PC 操作习惯，见上文「桌面版」。提供 Windows 便携包（exe 内置 JRE 17 + ffmpeg，免装 Java/ffmpeg，约 85 MB）+ jar/bat，exe 未签名。
 - **模板选择补全**：模板分类之前只列到 16 号，17–26 号（Brat、文字墙、备忘录、代码雨、粉笔、蜡笔、频谱环、播放器卡、Canvas 等）看不见；现在 0–25 号全部按分类列出，二级滚动面板选择。横屏/竖屏预设去掉平台字样，封面栏保存按钮同样只写横屏/竖屏尺寸。
 - **AI MV 独立分栏**：从模板里拆出来，底部导航变为生成 / 歌单 / 封面 / AI MV / 我的设置。操作逻辑与生成页一致，只做实景混剪：AI 只写搜索关键词，素材为 Wikimedia Commons / Openverse 真实图片/视频帧（CC0/公有领域/CC BY，署名缓存可复制），绝不生成图片。素材风格预设（夜景霓虹/海边日落/雨天街道/山野公路/复古胶片/黑白极简/森林晨雾/城市天台）+ 自定义风格输入，同时影响选图与色调。新增 AI 指令窗口，只认 MV 制作指令。
 - **自定义 AI 接口**：设置新增「AI 接口」，可填 OpenAI 兼容 Base URL / 模型 / Key（AndroidKeyStore AES-GCM 加密存本机），只用于歌词分析与文案；留空用免费接口。可测试连接、清除 Key。
