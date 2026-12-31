@@ -173,11 +173,7 @@ class MainActivity : Activity() {
             background = if (has) GlassDrawable(
                 if (dark) Color.rgb(52, 52, 52) else Color.rgb(228, 228, 232),
                 dp(14).toFloat(), Color.TRANSPARENT, Color.TRANSPARENT) else inset(14)
-            if (has) {
-                Haptics.tick(this@MainActivity, 0.3f)
-                focusHideAtMs = SystemClock.elapsedRealtime()
-                setKeyboardOpen(true)
-            }
+            if (has) Haptics.tick(this@MainActivity, 0.3f)
         }
     }
     private fun fieldLabel(t: String) = tv(t.uppercase(), 11f, true, 125).apply {
@@ -188,7 +184,7 @@ class MainActivity : Activity() {
     private fun resLabel() = listOf("720p","1080p","2K","4K")[listOf(720,1080,1440,2160).indexOf(res).coerceAtLeast(0)]
     private fun videoBitrateLabel() = listOf("流畅","主流","高码率","极致")[videoBitrateTier.coerceIn(0,3)]
     private fun estVideoMbps(): Double {
-        val (w,h) = when (style.aspect) { 1 -> res to (res*16/9); 2 -> (res*2/3) to (res*2/3); else -> (res*16/9) to res }
+        val (w,h) = when (style.aspect) { 1, 3 -> res to (res*16/9); 2 -> (res*2/3) to (res*2/3); else -> (res*16/9) to res }
         val mainstream = (w.toDouble()*h*fps*0.12).coerceIn(2_800_000.0, 60_000_000.0)
         return mainstream * listOf(0.6,1.0,1.6,2.5)[videoBitrateTier.coerceIn(0,3)] / 1_000_000.0
     }
@@ -366,7 +362,7 @@ class MainActivity : Activity() {
     private var commBody: LinearLayout? = null
     private val commExpanded = mutableSetOf<String>()
     private var envelope: FloatArray? = null
-    private var collapsed = mutableSetOf<String>() // all generate sections open by default
+    private var collapsed = mutableSetOf("s1", "s2", "s3", "s4") // first page: all four sections closed by default
     private var tapMode = false; private var tapIdx = 0
     private var coverTitles = ""; private var coverBatch = 0
     private var playlistName = ""; private var playlistTracks: List<PlaylistTrack> = emptyList(); private var playlistLink = ""
@@ -389,30 +385,9 @@ class MainActivity : Activity() {
     private var hapticIntensity = 1f
     private var previewAutoplay = true
     private var previewSticky = true
-    // Keyboard / bottom nav: nav hides the moment an input gains focus (before
-    // the IME resize can push it up) and only returns once the window height /
-    // IME inset proves the keyboard is really gone.
+    // Bottom nav: never auto-hides and never moves with the IME.
     private var navWrapRef: FrameLayout? = null
-    private var keyboardOpen = false
-    private var focusHideAtMs = 0L
-    private var rootFullW = 0; private var rootFullH = 0
     private var currentStickyTopPad = 0
-    private fun setKeyboardOpen(open: Boolean) {
-        keyboardOpen = open
-        if (::content.isInitialized)
-            content.setPadding(dp(20), currentStickyTopPad, dp(20), if (open) dp(24) else dp(100))
-        val nav = navWrapRef ?: return
-        nav.animate().cancel()
-        if (open) {
-            // Instant GONE: any fade/slide would still ride the IME resize upward.
-            nav.visibility = View.GONE; nav.alpha = 1f; nav.translationY = 0f
-        } else if (nav.visibility != View.VISIBLE) {
-            nav.visibility = View.VISIBLE
-            nav.alpha = 0f; nav.translationY = dp(14).toFloat()
-            nav.animate().alpha(1f).translationY(0f).setDuration(320)
-                .setInterpolator(OvershootInterpolator(0.8f)).start()
-        }
-    }
     private fun previewDuration(): Double = when {
         pcm != null -> pcm!!.duration
         song.duration > 0 -> song.duration
@@ -962,13 +937,13 @@ class MainActivity : Activity() {
         val key = song.title + "|" + song.artist + "|" + style.footageStyle
         if (footageLoadingKey == key) return
         footageLoadingKey = key
-        status(if (style.footageSingle) "AI MV 单图模式：找一张实景图铺满全曲…" else "AI MV：逐句按歌词情绪找实景图…")
+        if (tab == 2) status(if (style.footageSingle) "AI MV 单图模式：找一张实景图铺满全曲…" else "AI MV：逐句按歌词情绪找实景图…")
         val songSnap = song; val styleHint = style.footageStyle
         var lastPartialAt = 0L
         thread {
             val footage = try {
                 realFootageImages(songSnap, cacheDir, aiConfig(), styleHint,
-                    onProgress = { msg -> runOnUiThread { status(msg) } },
+                    onProgress = { msg -> runOnUiThread { if (tab == 2) status(msg) } },
                     onPartial = { partial ->
                         val now = System.currentTimeMillis()
                         if (now - lastPartialAt > 900) {
@@ -990,9 +965,9 @@ class MainActivity : Activity() {
                     style = style.copy(footageImages = footage,
                         footageCredits = footage.map { it?.credit ?: "" })
                     val lines = footage.count { it != null }
-                    status("逐句实景就绪（$lines/${songSnap.cues.size} 句，已缓存；来源见「素材来源」）")
+                    if (tab == 2) status("逐句实景就绪（$lines/${songSnap.cues.size} 句，已缓存；来源见「素材来源」）")
                     transitionPreview()
-                } else status("实景素材没找到，先用专辑融化背景")
+                } else if (tab == 2) status("实景素材没找到，先用专辑融化背景")
             }
         }
     }
@@ -1006,7 +981,7 @@ class MainActivity : Activity() {
     }
     private fun showFootageCredits() {
         val credits = style.footageCredits.filter { it.isNotBlank() }.distinct()
-        val text = if (credits.isEmpty()) "还没有实景素材。切到 AI MV 页后会逐句按歌词找实景图。"
+        val text = if (credits.isEmpty()) "还没有实景素材。点「找实景素材」后逐句按歌词找实景图。"
             else credits.mapIndexed { i, c -> "${i + 1}. $c" }.joinToString("\n\n") +
                 "\n\n素材为真实图片/视频帧，来自 Wikimedia Commons / Openverse 的 CC0、Public domain 或 CC BY 授权；发布时请保留署名。"
         AlertDialog.Builder(this).setTitle("素材来源").setMessage(text)
@@ -1023,9 +998,8 @@ class MainActivity : Activity() {
         style = style.copy(footageStyle = newStyle,
             footageImages = emptyList(), footageCredits = emptyList())
         saveSettings()
-        status(if (newStyle.isEmpty()) "素材风格：按歌词自动" else "素材风格：$newStyle")
+        status((if (newStyle.isEmpty()) "素材风格：按歌词自动" else "素材风格：$newStyle") + "，点「找实景素材」开始")
         transitionPreview()
-        if (song.title.isNotEmpty()) ensureRealFootage()
     }
 
     /** AI command window: MV production commands ONLY. Local rules first;
@@ -1100,7 +1074,7 @@ class MainActivity : Activity() {
                 style = style.copy(karaoke = !cmd.contains("关")); done("逐字${if (style.karaoke) "开" else "关"}")
             }
             cmd.contains("竖屏") -> {
-                style = style.copy(aspect = 1, vertical = true); res = 1080; fps = 60; done("抖音竖屏 1080×1920")
+                style = style.copy(aspect = 1, vertical = true); res = 1080; fps = 60; done("竖屏 1080×1920")
             }
             cmd.contains("横屏") -> {
                 style = style.copy(aspect = 0, vertical = false); res = 1440; fps = 60; done("横屏 2K60")
@@ -1487,7 +1461,7 @@ class MainActivity : Activity() {
     private fun frameSize(): Pair<Int, Int> {
         val availW = (resources.displayMetrics.widthPixels - dp(40)).coerceAtLeast(320)
         val maxH = dp(320)
-        val (rw, rh) = when (style.aspect) { 1 -> 9 to 16; 2 -> 1 to 1; else -> 16 to 9 }
+        val (rw, rh) = when (style.aspect) { 1, 3 -> 9 to 16; 2 -> 1 to 1; else -> 16 to 9 }
         var w = availW; var h = w * rh / rw
         if (h > maxH) { h = maxH; w = h * rw / rh }
         return w to h
@@ -1615,7 +1589,7 @@ class MainActivity : Activity() {
                 darken = sp.getFloat("darken", 0.45f), fontScale = sp.getFloat("fontScale", 1f),
                 layout = sp.getInt("layout", 0), serif = sp.getBoolean("serif", false),
                 align = sp.getInt("align", 0), transFirst = sp.getBoolean("transFirst", false),
-                aspect = sp.getInt("aspect", 0), vertical = sp.getInt("aspect", 0) == 1,
+                aspect = sp.getInt("aspect", 0), vertical = sp.getInt("aspect", 0) == 1 || sp.getInt("aspect", 0) == 3,
                 // 26 (AI MV) is a bottom tab, not a template: migrate old saves.
                 template = sp.getInt("template", 0).takeIf { it in 0..25 || it in 27..32 } ?: 0,
                 spectrumStyle = sp.getInt("spectrumStyle", 0).coerceIn(0, 7),
@@ -1931,38 +1905,13 @@ class MainActivity : Activity() {
                 prevTab = tab
                 tab = i; if (i != 5) settingsPage = null
                 buildUi(animate = true, preserveScroll = false)
-                if (i == 2) ensureRealFootage()
             }
         }
         navWrap.addView(nav, FrameLayout.LayoutParams(-1, -1))
         navWrapRef = navWrap
-        if (keyboardOpen) navWrap.visibility = View.GONE
         root.addView(navWrap)
-        // Keyboard: adjustResize lets content scroll above the IME, but the
-        // bottom-anchored nav must never ride that resize up. It is already
-        // GONE from input-focus time; insets + root-height shrink only confirm
-        // open/close. Close is ignored briefly after a focus-hide so an early
-        // "IME not visible yet" inset cannot resurrect the nav mid-animation.
-        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-        root.setOnApplyWindowInsetsListener { _, insets ->
-            val imeBottom = if (Build.VERSION.SDK_INT >= 30)
-                insets.getInsets(WindowInsets.Type.ime()).bottom
-            else @Suppress("DEPRECATION") insets.systemWindowInsetBottom
-            val imeVisible = if (Build.VERSION.SDK_INT >= 30)
-                insets.isVisible(WindowInsets.Type.ime()) && imeBottom > dp(80)
-            else imeBottom > dp(120)
-            if (imeVisible) setKeyboardOpen(true)
-            else if (SystemClock.elapsedRealtime() - focusHideAtMs > 700) setKeyboardOpen(false)
-            insets
-        }
-        root.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
-            if (v.width != rootFullW) { rootFullW = v.width; rootFullH = v.height }
-            else if (v.height > rootFullH) rootFullH = v.height
-            val shrink = rootFullH - v.height
-            if (shrink > dp(120)) setKeyboardOpen(true)
-            else if (shrink < dp(24) &&
-                SystemClock.elapsedRealtime() - focusHideAtMs > 700) setKeyboardOpen(false)
-        }
+        // adjustNothing: IME overlays without resizing/moving the bottom nav.
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
         setContentView(root)
         if (animate) {
             // Direction-aware lightweight entrance: slide from the side the
@@ -2026,12 +1975,10 @@ class MainActivity : Activity() {
                 resetTrim()
                 playTime = max(0.0, (s.cues.firstOrNull()?.t ?: 0.0) - 2.0)
                 previewPlaying = previewAutoplay; previewLastMs = SystemClock.elapsedRealtime()
-                collapsed.remove("s1") // keep every section open, never hide features
-                transSource = transCoverage(s)
+                                transSource = transCoverage(s)
                 status("已生成：${s.title} - ${s.artist}，歌词 ${s.cues.size} 行 · $transSource" +
                     if (s.sameNameCandidates.size > 1) " · 同名歌手 ${s.sameNameCandidates.size} 位，点入口可换" else "")
                 buildUi()
-                if (aiMv) ensureRealFootage()
             }
             c.addView(btn("♪  生成", true) {
                 linkText = linkEt.text.toString().trim()
@@ -2290,8 +2237,10 @@ class MainActivity : Activity() {
 
         section(content, "s3", "3 · 版式", "") { c ->
             c.addView(fieldLabel("一键预设"))
-            segmented(c, listOf("横屏 · 2K60", "竖屏 · 抖音"), if (style.aspect == 1) 1 else 0) {
-                if (it == 1) { style = style.copy(aspect = 1, vertical = true, layout = 0); res = 1080; fps = 60 }
+            segmented(c, listOf("横屏 · 2K60", "竖屏 · 9:16", "安全 · 不挡字"),
+                when (style.aspect) { 3 -> 2; 1 -> 1; else -> 0 }) {
+                if (it == 2) { style = style.copy(aspect = 3, vertical = true, layout = 0); res = 1080; fps = 60 }
+                else if (it == 1) { style = style.copy(aspect = 1, vertical = true, layout = 0); res = 1080; fps = 60 }
                 else { style = style.copy(aspect = 0, vertical = false, layout = 0); res = 1440; fps = 60 }
                 content.post { buildUi() }
             }
@@ -2304,8 +2253,7 @@ class MainActivity : Activity() {
                     if (single != style.footageSingle) {
                         style = style.copy(footageSingle = single)
                         saveSettings(); transitionPreview()
-                        status(if (single) "单图模式：一张实景图铺满全曲" else "逐句混剪：一句一张实景图")
-                        if (song.title.isNotEmpty()) ensureRealFootage()
+                        status(if (single) "单图模式：点「找实景素材」开始" else "逐句混剪：点「找实景素材」开始")
                     }
                 }
                 c.addView(tv(if (style.footageSingle)
@@ -2362,15 +2310,15 @@ class MainActivity : Activity() {
                 templateEntry(c)
             }
             c.addView(fieldLabel("画幅"))
-            segmented(c, listOf("16:9", "抖音 9:16", "1:1"), style.aspect) {
-                style = style.copy(aspect = it, vertical = it == 1)
+            segmented(c, listOf("16:9", "9:16", "1:1", "安全 9:16"), style.aspect) {
+                style = style.copy(aspect = it, vertical = it == 1 || it == 3)
             }
             fontEntry(c)
             spectrumEntry(c)
             c.addView(fieldLabel("对齐 / 翻译"))
             segmented(c, listOf("左对齐", "居中", "右对齐"), style.align) { style = style.copy(align = it) }
             segmented(c, listOf("原文为主", "译文为主"), if (style.transFirst) 1 else 0) { style = style.copy(transFirst = it == 1) }
-            slider(c, "背景模糊", style.blur, 0f, 120f, { "%.0f".format(it) }) { style = style.copy(blur = it) }
+            slider(c, "背景模糊", style.blur, 0f, 120f, { "%.0f".format(it) }) { style = style.copy(blur = it.roundToInt().toFloat()) }
             slider(c, "背景压暗", style.darken, 0f, 0.9f, { "%.0f%%".format(it * 100) }) { style = style.copy(darken = it) }
             slider(c, "歌词字号", style.fontScale, 0.7f, 1.5f, { "%.0f%%".format(it * 100) }) { style = style.copy(fontScale = it) }
             c.addView(fieldLabel("画面元素"))
@@ -2596,7 +2544,7 @@ class MainActivity : Activity() {
         thread {
             try {
                 val (w, h) = when (style.aspect) {
-                    1 -> res to (res * 16 / 9)
+                    1, 3 -> res to (res * 16 / 9)
                     2 -> (res * 2 / 3) to (res * 2 / 3)
                     else -> (res * 16 / 9) to res
                 }
@@ -2834,7 +2782,7 @@ class MainActivity : Activity() {
                                 song = s; style = style.copy(footageImages = emptyList(), footageCredits = emptyList()); resetTrim(); tab = 0
                                 playTime = max(0.0, (s.cues.firstOrNull()?.t ?: 0.0) - 2.0)
                                 previewPlaying = previewAutoplay; previewLastMs = SystemClock.elapsedRealtime()
-                                collapsed.remove("s1") // keep every section open, never hide features // after generate, 歌曲 stays open; transSource = transCoverage(s)
+                                transSource = transCoverage(s)
                                 status("已生成：${s.title} - ${s.artist}，歌词 ${s.cues.size} 行")
                                 buildUi(animate = true, preserveScroll = false)
                             }
@@ -3026,7 +2974,7 @@ class MainActivity : Activity() {
         templateCats.flatMap { it.second }.firstOrNull { it.third == id }?.second ?: "大封面"
     private fun commSpectrumName(id: Int) =
         spectrumOpts.firstOrNull { it.third == id }?.second ?: "经典柱"
-    private fun commAspectName(a: Int) = listOf("16:9", "9:16", "1:1")[a.coerceIn(0, 2)]
+    private fun commAspectName(a: Int) = listOf("16:9", "9:16", "1:1", "安全 9:16")[a.coerceIn(0, 3)]
 
     private fun commConfigLine(post: CommunityPost): String =
         if (post.layoutJson.isNotEmpty()) "自定义布局 · ${commAspectName(post.aspect)} · 可在编辑器打开"
@@ -3605,7 +3553,7 @@ class MainActivity : Activity() {
                     style = style.copy(
                         template = post.template, spectrumStyle = post.spectrumStyle,
                         fontFamily = post.fontFamily, aspect = post.aspect,
-                        vertical = post.aspect == 1, showTrans = post.showTrans,
+                        vertical = post.aspect == 1 || post.aspect == 3, showTrans = post.showTrans,
                         showSpectrum = post.showSpectrum, showIntroDots = post.showIntroDots)
                     saveSettings(); Haptics.success(this)
                     applyBtn.text = "已应用 ✓"
@@ -4222,7 +4170,7 @@ class MainActivity : Activity() {
         }
         fun canvasHeight(aspect: Int): Int {
             val w = resources.displayMetrics.widthPixels - dp(40)
-            return when (aspect) { 1 -> min(w * 16 / 9, dp(520)); 2 -> w; else -> w * 9 / 16 }
+            return when (aspect) { 1, 3 -> min(w * 16 / 9, dp(520)); 2 -> w; else -> w * 9 / 16 }
         }
         canvas.layoutParams = LinearLayout.LayoutParams(-1, canvasHeight(draft.aspect))
             .apply { topMargin = dp(12) }
@@ -4567,8 +4515,8 @@ class MainActivity : Activity() {
                 subHeader("导出规格")
                 val c = card(); content.addView(c)
                 c.addView(fieldLabel("画幅"))
-                segmented(c, listOf("16:9", "抖音 9:16", "1:1"), style.aspect) {
-                    style = style.copy(aspect = it, vertical = it == 1)
+                segmented(c, listOf("16:9", "9:16", "1:1", "安全 9:16"), style.aspect) {
+                    style = style.copy(aspect = it, vertical = it == 1 || it == 3)
                 }
                 c.addView(fieldLabel("分辨率"))
                 segmented(c, listOf("720p", "1080p", "2K", "4K"), listOf(720,1080,1440,2160).indexOf(res).coerceAtLeast(0)) {
@@ -4820,7 +4768,7 @@ class MainActivity : Activity() {
                                 seekTo((playTime.coerceIn(0.0, p.duration) * 1000).toInt())
                                 if (wasPlaying) start()
                             }
-                            previewPlaying = false; collapsed.remove("s2")
+                            previewPlaying = false
                             status("音频已载入 ${audioName} ${"%.0f".format(p.duration)}s，预览带声音，可在第 2 步对齐")
                             buildUi()
                         } else status("音频解码失败")

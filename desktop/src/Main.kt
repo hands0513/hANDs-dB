@@ -1032,7 +1032,7 @@ class PreviewPanel(private val app: App) : JPanel() {
         transferHandler = app.fileDropHandler()
     }
     private fun frameRect(): Rectangle {
-        val (rw, rh) = when (app.style.aspect) { 1 -> 9 to 16; 2 -> 1 to 1; else -> 16 to 9 }
+        val (rw, rh) = when (app.style.aspect) { 1, 3 -> 9 to 16; 2 -> 1 to 1; else -> 16 to 9 }
         val availW = width - 48; val availH = height - 40
         var w = availW; var h = w * rh / rw
         if (h > availH) { h = availH; w = h * rw / rh }
@@ -1273,7 +1273,7 @@ class App {
     var previewAutoplay = true
     var linkText = ""
     var transSource = "—"
-    var collapsed = mutableSetOf<String>() // all generate sections open by default
+    var collapsed = mutableSetOf("s1", "s2", "s3", "s4") // first page: all four closed by default
     var tapMode = false; var tapIdx = 0
     var alignTier = 1 // AI align model: 0 快速 tiny, 1 准确 base (default), 2 最准 small
     @Volatile var aiAligning = false
@@ -1414,7 +1414,7 @@ class App {
             style = style.copy(
                 template = i("template", 0).takeIf { it in 0..25 || it in 27..33 } ?: 0,
                 layout = i("layout", 0), aspect = i("aspect", 0),
-                vertical = i("aspect", 0) == 1,
+                vertical = i("aspect", 0) == 1 || i("aspect", 0) == 3,
                 align = i("align", 0), transFirst = b("transFirst", false),
                 blur = f("blur", 55f), darken = f("darken", 0.45f),
                 fontScale = f("fontScale", 1f),
@@ -1560,8 +1560,6 @@ class App {
                             microsecondPosition = (previewClock.coerceIn(0.0, previewDuration()) * 1e6).toLong()
                         }
                     } catch (e: Exception) { clip = null }
-                    // Android parity: audio load opens 对齐, closes the rest.
-                    collapsed.remove("s2")
                     status("音频已载入 $audioName ${"%.0f".format(previewDuration())}s，预览带声音，可在第 2 步对齐")
                     rebuildControl()
                 } else status("音频解码失败（ffmpeg 没找到，便携包已内置，检查 ffmpeg 文件夹）")
@@ -1603,13 +1601,10 @@ class App {
         clip?.microsecondPosition = (previewClock * 1e6).toLong()
         playing = previewAutoplay && s.title.isNotEmpty()
         if (playing) clip?.start()
-        // Generate never closes 歌曲.
-        collapsed.remove("s1")
         transSource = transCoverage(s)
         status("已生成：${s.title} - ${s.artist}，歌词 ${s.cues.size} 行 · $transSource" +
             if (s.sameNameCandidates.size > 1) " · 同名歌手 ${s.sameNameCandidates.size} 位，点入口可换" else "")
         rebuildControl(); transitionPreview(); refreshPlayUi()
-        if (tab == 2) ensureRealFootage()
     }
     fun generate() {
         val input = (linkFieldRef?.text ?: linkText).trim()
@@ -1879,7 +1874,7 @@ class App {
      *  (snap guides, layout-safe clamp), live preview behind, saved to
      *  props + draft and applied as template 33 自定义版式. */
     fun showCustomTemplateEditor() {
-        val portrait = style.aspect == 1
+        val portrait = style.aspect == 1 || style.aspect == 3
         val canvasW = if (portrait) 360 else 640
         val canvasH = if (portrait) 640 else 360
         data class Block(val label: String, val wFrac: Float, val hFrac: Float,
@@ -1949,7 +1944,7 @@ class App {
                     g2.drawRect((width * 0.07f).toInt(), (height * 0.09f).toInt(),
                         (width * 0.79f).toInt(), (height * 0.63f).toInt())
                     g2.font = uiFont(11f, true); g2.color = Pal.muted
-                    g2.drawString("抖音安全区", (width * 0.08f).toInt(), (height * 0.09f).toInt() - 6)
+                    g2.drawString("安全区", (width * 0.08f).toInt(), (height * 0.09f).toInt() - 6)
                 }
                 g2.stroke = BasicStroke(1f)
                 g2.color = Color(255, 255, 255, if (snapX) 140 else 36)
@@ -2038,10 +2033,10 @@ class App {
         val key = song.title + "|" + song.artist + "|" + style.footageStyle
         if (footageLoadingKey == key) return
         footageLoadingKey = key
-        status("AI MV：逐句按歌词情绪/含义找实景素材…")
+        if (tab == 2) status("AI MV：逐句按歌词情绪/含义找实景素材…")
         thread {
             val footage = try {
-                realFootagePerLine(song, cacheDir, aiConfig(), style.footageStyle) { status(it) }
+                realFootagePerLine(song, cacheDir, aiConfig(), style.footageStyle) { if (tab == 2) status(it) }
             } catch (e: Exception) { emptyList() }
             SwingUtilities.invokeLater {
                 footageLoadingKey = ""
@@ -2050,11 +2045,11 @@ class App {
                         footageCredits = footage.map { it.credit },
                         footageFrames = footage.map { it.frames })
                     val animated = footage.count { it.frames.isNotEmpty() }
-                    status("逐句实景素材就绪（${footage.size} 句，其中 $animated 句真实视频/GIF 循环，" +
+                    if (tab == 2) status("逐句实景素材就绪（${footage.size} 句，其中 $animated 句真实视频/GIF 循环，" +
                         "已缓存；来源见「素材来源」，画面上也有署名）")
                     transitionPreview()
                     if (tab == 2) rebuildControl()
-                } else status("实景素材没找到，先用专辑融化背景")
+                } else if (tab == 2) status("实景素材没找到，先用专辑融化背景")
             }
         }
     }
@@ -2072,15 +2067,14 @@ class App {
         style = style.copy(footageStyle = newStyle,
             footageImages = emptyList(), footageCredits = emptyList(), footageFrames = emptyList())
         saveProps()
-        status(if (newStyle.isEmpty()) "素材风格：按歌词自动" else "素材风格：$newStyle")
+        status((if (newStyle.isEmpty()) "素材风格：按歌词自动" else "素材风格：$newStyle") + "，点「找实景素材」开始")
         transitionPreview()
         if (tab == 2) rebuildControl()
-        if (song.title.isNotEmpty()) ensureRealFootage()
     }
     fun showCredits() {
         val credits = style.footageCredits
         val text = if (credits.isEmpty())
-            "还没有实景素材。切到「AI MV」页后会自动按歌词找素材。"
+            "还没有实景素材。点「找实景素材」后按歌词找素材。"
         else credits.mapIndexed { i, c ->
             (if (credits.size == song.cues.size && song.cues.isNotEmpty())
                 "第 ${i + 1} 句「${song.cues[i].en.ifBlank { song.cues[i].zh }.take(24)}」\n" else "${i + 1}. ") + c
@@ -2162,7 +2156,7 @@ class App {
             }
             cmd.contains("竖屏") -> {
                 style = style.copy(aspect = 1, vertical = true); res = 1080; fps = 60
-                done("抖音竖屏 1080×1920")
+                done("竖屏 1080×1920")
             }
             cmd.contains("横屏") -> {
                 style = style.copy(aspect = 0, vertical = false); res = 1440; fps = 60
@@ -2408,13 +2402,13 @@ class App {
         listOf(720, 1080, 1440, 2160).indexOf(res).coerceAtLeast(0)]
     fun videoBitrateLabel() = listOf("流畅", "主流", "高码率", "极致")[videoBitrateTier.coerceIn(0, 3)]
     fun exportSize(): Pair<Int, Int> = when (style.aspect) {
-        1 -> res to (res * 16 / 9) // vertical: res is the short-side tier
+        1, 3 -> res to (res * 16 / 9) // vertical: res is the short-side tier
         2 -> (res * 2 / 3) to (res * 2 / 3)
         else -> (res * 16 / 9) to res
     }
     fun estVideoMbps(): Double {
         val (w, h) = when (style.aspect) {
-            1 -> res to (res * 16 / 9)
+            1, 3 -> res to (res * 16 / 9)
             2 -> (res * 2 / 3) to (res * 2 / 3)
             else -> (res * 16 / 9) to res
         }
@@ -2732,7 +2726,7 @@ class App {
         normalize = true; fade = true; fadeInSec = 1f; fadeOutSec = 1.5f
         resetTrim()
         coverTitles = ""; coverBatch = 0; transSource = "—"
-        collapsed = mutableSetOf()
+        collapsed = mutableSetOf("s1", "s2", "s3", "s4")
         previewClock = 0.0; playing = false
         saveProps()
         status("已恢复默认：2K60 大封面 翻译+频谱 水印 @hANDs_dB")
@@ -2842,7 +2836,6 @@ class App {
         nav.animatePill()
         rebuildAll(animate = true)
         status(statusText())
-        if (i == 3) ensureRealFootage()
     }
     /** Rebuild center+control for current tab with fade/slide; preview pinned. */
     fun rebuildAll(animate: Boolean = true) {
@@ -3133,9 +3126,10 @@ class App {
         // 3 · 版式
         col.add(section("s3", "▦", "3 · 版式", "") { c ->
             c.add(fieldLabel("一键预设"))
-            c.add(Segmented(listOf("横屏 · 2K60", "竖屏 · 抖音"),
-                if (style.aspect == 1) 1 else 0) { i ->
-                if (i == 1) { style = style.copy(aspect = 1, vertical = true, layout = 0); res = 1080; fps = 60 }
+            c.add(Segmented(listOf("横屏 · 2K60", "竖屏 · 9:16", "安全 · 不挡字"),
+                when (style.aspect) { 3 -> 2; 1 -> 1; else -> 0 }) { i ->
+                if (i == 2) { style = style.copy(aspect = 3, vertical = true, layout = 0); res = 1080; fps = 60 }
+                else if (i == 1) { style = style.copy(aspect = 1, vertical = true, layout = 0); res = 1080; fps = 60 }
                 else { style = style.copy(aspect = 0, vertical = false, layout = 0); res = 1440; fps = 60 }
                 saveProps(); rebuildControl(); transitionPreview(); refreshEstimate()
             })
@@ -3146,8 +3140,7 @@ class App {
                     if (single != style.footageSingle) {
                         style = style.copy(footageSingle = single); saveProps()
                         transitionPreview()
-                        status(if (single) "单图模式：一张实景图铺满全曲" else "逐句混剪：一句一张实景图")
-                        if (song.title.isNotEmpty()) ensureRealFootage()
+                        status(if (single) "单图模式：点「找实景素材」开始" else "逐句混剪：点「找实景素材」开始")
                     }
                 })
                 c.add(Box.createVerticalStrut(8))
@@ -3214,8 +3207,8 @@ class App {
                 })
             }
             c.add(fieldLabel("画幅"))
-            c.add(Segmented(listOf("16:9", "抖音 9:16", "1:1"), style.aspect) { i ->
-                style = style.copy(aspect = i, vertical = i == 1)
+            c.add(Segmented(listOf("16:9", "9:16", "1:1", "安全 9:16"), style.aspect) { i ->
+                style = style.copy(aspect = i, vertical = i == 1 || i == 3)
                 saveProps(); transitionPreview(); refreshEstimate()
             })
             c.add(PickerEntry("Aa", "歌词字体", fontName(), "中文 / English / 日本語 / 한국어") {
@@ -3234,7 +3227,7 @@ class App {
             })
             c.add(Box.createVerticalStrut(6))
             c.add(SliderRow("背景模糊", style.blur, 0f, 120f, { "%.0f".format(it) }) { v ->
-                style = style.copy(blur = v); saveProps(); updatePreview()
+                style = style.copy(blur = kotlin.math.round(v)); saveProps(); updatePreview()
             })
             c.add(SliderRow("背景压暗", style.darken, 0f, 0.9f, { "%.0f%%".format(it * 100) }) { v ->
                 style = style.copy(darken = v); saveProps(); updatePreview()
@@ -3751,8 +3744,8 @@ class App {
                 subHeader(col, "导出规格")
                 val c = CardPanel()
                 c.add(fieldLabel("画幅"))
-                c.add(Segmented(listOf("16:9", "抖音 9:16", "1:1"), style.aspect) { i ->
-                    style = style.copy(aspect = i, vertical = i == 1)
+                c.add(Segmented(listOf("16:9", "9:16", "1:1", "安全 9:16"), style.aspect) { i ->
+                    style = style.copy(aspect = i, vertical = i == 1 || i == 3)
                     saveProps(); transitionPreview(); refreshEstimate()
                 })
                 c.add(fieldLabel("分辨率"))

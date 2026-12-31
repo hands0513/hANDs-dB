@@ -18,7 +18,7 @@ data class Style(
     var vertical: Boolean = false,
     var layout: Int = 0, // 0 cover, 1 vinyl, 2 center
     var serif: Boolean = false, var align: Int = 0,
-    var transFirst: Boolean = false, var aspect: Int = 0,
+    var transFirst: Boolean = false, var aspect: Int = 0, // 0 16:9(default) 1 9:16 2 1:1 3 safe 9:16 inset
     var coverLayout: Int = 0, var aiBg: Bitmap? = null, var karaoke: Boolean = true,
     var footageImages: List<Footage?> = emptyList(), // AI MV real footage (still/GIF/video frames), one per lyric line
     var footageCredits: List<String> = emptyList(), // credit line per lyric line image
@@ -93,14 +93,15 @@ private fun accents(cover: Bitmap?): Pair<Int, Int> {
 private var bgCacheKey = ""
 private var bgCache: Bitmap? = null
 private fun buildBg(w: Int, h: Int, cover: Bitmap?, blur: Float, accent: Int, accent2: Int): Bitmap {
-    val key = "$w,$h,${cover?.let { System.identityHashCode(it) }},$blur,$accent"
+    val blurQ = blur.roundToInt().coerceIn(0, 120)
+    val key = "$w,$h,${cover?.let { System.identityHashCode(it) }},$blurQ,$accent"
     bgCache?.let { if (key == bgCacheKey) return it }
     val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
     val g = Canvas(bmp)
     if (cover != null) {
         // downscale-then-upscale = gaussian-ish blur; radius scales with blur like CSS filter
-        val div = (2 + blur / 9f).roundToInt().coerceIn(2, 16)
-        val sw = max(8, w / div); val sh = max(8, h / div)
+        val div = 2f + blurQ / 7f // continuous: every slider step changes the backdrop live
+        val sw = max(8, (w / div).roundToInt()); val sh = max(8, (h / div).roundToInt())
         val small = Bitmap.createBitmap(sw, sh, Bitmap.Config.ARGB_8888)
         val sg = Canvas(small)
         val s = max(sw.toFloat() / cover.width, sh.toFloat() / cover.height) * 1.25f
@@ -129,7 +130,7 @@ private var bgCompKey = ""
 private var bgComp: Bitmap? = null
 private fun buildBgComposite(w: Int, h: Int, st: Style, song: Song, accent: Int, accent2: Int): Bitmap {
     val src = st.aiBg ?: song.cover
-    val key = "$w,$h,${src?.let { System.identityHashCode(it) }},${st.blur},$accent,${st.darken}"
+    val key = "$w,$h,${src?.let { System.identityHashCode(it) }},${st.blur.roundToInt()},$accent,${st.darken}"
     bgComp?.let { if (key == bgCompKey) return it }
     val base = buildBg(w, h, src, st.blur, accent, accent2)
     val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -1789,6 +1790,22 @@ private fun drawDiscCover(cv: Canvas, cx: Float, vy: Float, vr: Float, time: Dou
 
 fun drawFrame(cv: Canvas, w: Int, h: Int, song: Song, time: Double, st: Style,
               spectrum: FloatArray? = null, fadeAlpha: Float = 1f) {
+    if (st.aspect == 3) {
+        // Safe preset: whole composition inset clear of right rail + bottom
+        // caption area. Default aspect is untouched; only this preset insets.
+        val (accent, accent2) = accents(song.cover)
+        cv.drawColor(Color.rgb(11, 12, 15))
+        cv.drawBitmap(buildBgComposite(w, h, st, song, accent, accent2), 0f, 0f, null)
+        val inner = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        drawFrame(Canvas(inner), w, h, song, time, st.copy(aspect = 1, vertical = true), spectrum, 1f)
+        val dst = RectF(w * 0.03f, h * 0.09f, w * 0.79f, h * 0.68f)
+        val path = Path().apply { addRoundRect(dst, w * 0.045f, w * 0.045f, Path.Direction.CW) }
+        cv.save(); cv.clipPath(path)
+        cv.drawBitmap(inner, null, dst, Paint(Paint.FILTER_BITMAP_FLAG))
+        cv.restore()
+        if (fadeAlpha < 1f) cv.drawColor(Color.argb(((1 - fadeAlpha) * 255).roundToInt(), 0, 0, 0))
+        return
+    }
     frameW = w; frameH = h
     val portrait = h > w
     val stacked = h >= w

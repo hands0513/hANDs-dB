@@ -31,7 +31,7 @@ import kotlin.math.*
 data class DStyle(
     var template: Int = 0,
     var layout: Int = 0, // classic only: 0 cover, 1 vinyl, 2 center
-    var aspect: Int = 0, // 0=16:9, 1=9:16, 2=1:1 (frame size chosen by Main)
+    var aspect: Int = 0, // 0=16:9(default) 1=9:16 2=1:1 3=safe 9:16 inset
     var vertical: Boolean = false,
     var align: Int = 0, // 0 left, 1 center, 2 right (classic landscape shift)
     var transFirst: Boolean = false,
@@ -151,15 +151,16 @@ private var bgCacheKey = ""
 private var bgCache: BufferedImage? = null
 private fun buildBg(w: Int, h: Int, cover: BufferedImage?, blur: Float,
                     accent: Color, accent2: Color): BufferedImage {
-    val key = "$w,$h,${cover?.let { System.identityHashCode(it) }},$blur,${accent.rgb}"
+    val blurQ = blur.roundToInt().coerceIn(0, 120)
+    val key = "$w,$h,${cover?.let { System.identityHashCode(it) }},$blurQ,${accent.rgb}"
     bgCache?.let { if (key == bgCacheKey) return it }
     val bmp = BufferedImage(w, h, BufferedImage.TYPE_INT_RGB)
     val g = bmp.createGraphics()
     g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
     if (cover != null) {
         // downscale-then-upscale = gaussian-ish blur; radius scales with blur like CSS filter
-        val div = (2 + blur / 9f).roundToInt().coerceIn(2, 16)
-        val sw = max(8, w / div); val sh = max(8, h / div)
+        val div = 2f + blurQ / 7f // continuous live blur
+        val sw = max(8, (w / div).roundToInt()); val sh = max(8, (h / div).roundToInt())
         val small = BufferedImage(sw, sh, BufferedImage.TYPE_INT_RGB)
         val sg = small.createGraphics()
         sg.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
@@ -198,7 +199,7 @@ private var bgComp: BufferedImage? = null
 private fun buildBgComposite(w: Int, h: Int, st: DStyle, song: Song,
                              accent: Color, accent2: Color): BufferedImage {
     val src = st.aiBg ?: song.cover
-    val key = "$w,$h,${src?.let { System.identityHashCode(it) }},${st.blur},${accent.rgb},${st.darken}"
+    val key = "$w,$h,${src?.let { System.identityHashCode(it) }},${st.blur.roundToInt()},${accent.rgb},${st.darken}"
     bgComp?.let { if (key == bgCompKey) return it }
     val base = buildBg(w, h, src, st.blur, accent, accent2)
     val bmp = BufferedImage(w, h, BufferedImage.TYPE_INT_RGB)
@@ -2748,6 +2749,23 @@ private fun drawIntroDots(g: Graphics2D, w: Int, h: Int, song: Song, lt: Double,
 
 fun drawFrame(g0: Graphics2D, w: Int, h: Int, song: Song, time: Double, offset: Double,
               st: DStyle, env: FloatArray? = null, fade: Float = 1f) {
+    if (st.aspect == 3) {
+        val (accent, accent2) = accents(song.cover)
+        g0.color = Color(11, 12, 15); g0.fillRect(0, 0, w, h)
+        g0.drawImage(buildBgComposite(w, h, st, song, accent, accent2), 0, 0, null)
+        val inner = BufferedImage(w, h, BufferedImage.TYPE_INT_RGB)
+        val ig = inner.createGraphics()
+        drawFrame(ig, w, h, song, time, offset, st.copy(aspect = 1, vertical = true), env, 1f)
+        ig.dispose()
+        val dx = (w * 0.03f).roundToInt(); val dy = (h * 0.09f).roundToInt()
+        val dw = (w * 0.76f).roundToInt(); val dh = (h * 0.59f).roundToInt()
+        val oldClip = g0.clip
+        g0.clip = java.awt.geom.RoundRectangle2D.Float(dx.toFloat(), dy.toFloat(), dw.toFloat(), dh.toFloat(), w * 0.09f, w * 0.09f)
+        g0.drawImage(inner, dx, dy, dw, dh, null)
+        g0.clip = oldClip
+        if (fade < 1f) { g0.color = argb(((1 - fade) * 255).roundToInt().coerceIn(0,255),0,0,0); g0.fillRect(0,0,w,h) }
+        return
+    }
     val g = g0
     g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
     g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)

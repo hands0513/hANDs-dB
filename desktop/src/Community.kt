@@ -588,7 +588,7 @@ private fun App.commFunCard(): JPanel {
                 val asp = rnd.nextInt(3)
                 dice = intArrayOf(t.third, spectrumStyles.indexOf(sp), ft?.id ?: 0, asp)
                 diceLabel.text = "<html>模板 ${t.second} · 频谱 ${sp.second} · 字体 ${ft?.label ?: "黑体"} · " +
-                    "${listOf("16:9", "抖音 9:16", "1:1")[asp]}</html>"
+                    "${listOf("16:9", "9:16", "1:1", "安全 9:16")[asp.coerceIn(0,3)]}</html>"
                 if (ticks >= 9) timer.stop() else timer.delay = 60 + ticks * 25
             }
             timer.start()
@@ -598,7 +598,7 @@ private fun App.commFunCard(): JPanel {
             if (d == null) status("先摇一下骰子")
             else {
                 style = style.copy(template = d[0], spectrumStyle = d[1],
-                    fontFamily = d[2], aspect = d[3], vertical = d[3] == 1)
+                    fontFamily = d[2], aspect = d[3], vertical = d[3] == 1 || d[3] == 3)
                 saveProps(); switchTab(0); transitionPreview()
                 status("已应用骰子组合，去生成页粘链接")
             }
