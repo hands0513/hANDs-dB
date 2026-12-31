@@ -27,7 +27,7 @@ data class CWork(val id: String, val title: String, val artist: String, val auth
                  val template: String, var likes: Int, var liked: Boolean,
                  var plays: Int, var weekLikes: Int)
 data class CMsg(val author: String, val text: String, val time: Long, val mine: Boolean = false,
-                val authorAvatar: String = "")
+                val authorAvatar: String = "", val id: String = "", val clientId: String = "")
 data class CThread(val id: String, val title: String, val author: String, val body: String,
                    val time: Long, var likes: Int, var liked: Boolean,
                    val replies: MutableList<CMsg> = mutableListOf())
@@ -53,6 +53,13 @@ class CommunityStore(private val file: File) {
     var loggedInUser: String = ""
     var customId: String = ""
     var avatarBase64: String = "" // tiny JPEG base64, auto-compressed to a few KB
+    var clientId: String = "" // stable per-device id stamped on sent chat
+    fun ensureClientId(): String {
+        if (clientId.isEmpty()) { clientId = java.util.UUID.randomUUID().toString(); save() }
+        return clientId
+    }
+    fun myNames(): Set<String> =
+        setOf(customId, loggedInUser, accountUser).filter { it.isNotBlank() }.toSet()
     fun hashPassword(salt: String, password: String): String {
         val md = java.security.MessageDigest.getInstance("SHA-256")
         return md.digest((salt + "|" + password).toByteArray(Charsets.UTF_8))
@@ -97,7 +104,8 @@ class CommunityStore(private val file: File) {
                 } }
                 root?.get("chat").asArr()?.forEach { it.asObj()?.let { o ->
                     chat.add(CMsg(o.optString("author"), o.optString("text"),
-                        o.optDouble("time").toLong(), o["mine"] as? Boolean ?: false))
+                        o.optDouble("time").toLong(), o["mine"] as? Boolean ?: false,
+                        o.optString("authorAvatar"), o.optString("id"), o.optString("clientId")))
                 } }
                 root?.get("threads").asArr()?.forEach { it.asObj()?.let { o ->
                     val th = CThread(o.optString("id"), o.optString("title"), o.optString("author"),
@@ -119,11 +127,26 @@ class CommunityStore(private val file: File) {
                     accountUser = o.optString("user"); accountSalt = o.optString("salt")
                     accountHash = o.optString("hash"); loggedInUser = o.optString("loggedIn")
                     customId = o.optString("customId"); avatarBase64 = o.optString("avatarBase64")
+                    clientId = o.optString("clientId")
                 }
                 // clear bundled fake data from older versions
                 posts.removeAll { it.id in FAKE_IDS }; works.removeAll { it.id in FAKE_IDS }
                 threads.removeAll { it.id in FAKE_IDS }
                 chat.removeAll { it.author in FAKE_AUTHORS && !it.mine }
+                // dedupe left/right copies of the same message + own = mine
+                val seenChat = mutableListOf<CMsg>()
+                for (m in chat) {
+                    val dup = seenChat.any { s ->
+                        (m.id.isNotEmpty() && s.id == m.id) ||
+                        (m.clientId.isNotEmpty() && s.clientId == m.clientId) ||
+                        (s.author == m.author && s.text == m.text &&
+                            kotlin.math.abs(s.time - m.time) <= 300_000)
+                    }
+                    if (!dup) seenChat.add(m.copy(mine =
+                        (m.clientId.isNotEmpty() && m.clientId == clientId) ||
+                        m.author in myNames() || m.mine && m.author in myNames()))
+                }
+                chat.clear(); chat.addAll(seenChat)
                 if (assets.isEmpty()) seedAssets()
                 return
             } catch (_: Exception) { /* empty start, no fake data */ }
@@ -170,7 +193,7 @@ class CommunityStore(private val file: File) {
         })
         sb.append("],\n\"chat\": [")
         sb.append(chat.takeLast(200).joinToString(",") {
-            "{\"author\":${q(it.author)},\"text\":${q(it.text)},\"time\":${it.time},\"mine\":${it.mine}}"
+            "{\"author\":${q(it.author)},\"text\":${q(it.text)},\"time\":${it.time},\"mine\":${it.mine},\"id\":${q(it.id)},\"clientId\":${q(it.clientId)},\"authorAvatar\":${q(it.authorAvatar)}}"
         })
         sb.append("],\n\"threads\": [")
         sb.append(threads.joinToString(",") { th ->
@@ -187,7 +210,7 @@ class CommunityStore(private val file: File) {
                 "\"liked\":${it.liked},\"collected\":${it.collected}}"
         })
         sb.append("],\n\"account\": {\"user\":${q(accountUser)},\"salt\":${q(accountSalt)}," +
-            "\"hash\":${q(accountHash)},\"loggedIn\":${q(loggedInUser)}}")
+            "\"hash\":${q(accountHash)},\"loggedIn\":${q(loggedInUser)},\"customId\":${q(customId)},\"avatarBase64\":${q(avatarBase64)},\"clientId\":${q(clientId)}}")
         sb.append("\n}")
         try { file.writeText(sb.toString()) } catch (_: Exception) {}
     }
@@ -197,14 +220,14 @@ class CommunityStore(private val file: File) {
  *  Any failure means offline local mode (clearly badged in the UI). */
 object CommunityApi {
     fun test(base: String): String {
-        if (base.isBlank()) return "社区服务器地址为空"
+        if (base.isBlank()) return "云端未连接"
         val conn = URL(base.trimEnd('/') + "/api/health")
             .openConnection() as HttpURLConnection
         conn.connectTimeout = 3000; conn.readTimeout = 3000
         conn.setRequestProperty("User-Agent", "hANDs-dB-desktop")
         val code = conn.responseCode
         if (code !in 200..299) error("服务器返回 $code")
-        return "已连接社区服务器：$base"
+        return "☁ 已连接"
     }
     /** Username+password only account against the stub API. */
     fun account(base: String, action: String, username: String, password: String): String {
@@ -262,13 +285,27 @@ object CommunityApi {
             }
         } catch (_: Exception) {}
         val msgs = arr("/api/chat/messages").map { o ->
-            CMsg(o.optString("author").ifEmpty { o.optString("username").ifEmpty { "社区用户" } },
+            val author = o.optString("author").ifEmpty { o.optString("username").ifEmpty { "社区用户" } }
+            val cid = o.optString("clientId").ifEmpty { o.optString("clientMsgId") }
+            CMsg(author,
                 o.optString("text").ifEmpty { o.optString("body") },
                 o.optDouble("createdAt").toLong().takeIf { it > 0 }
-                    ?: (o.optDouble("ts") * 1000).toLong(), false, o.optString("authorAvatar"))
+                    ?: (o.optDouble("ts") * 1000).toLong(),
+                // own = stamped clientId or my name; never trust echoed "mine"
+                (cid.isNotEmpty() && cid == store.clientId) || author in store.myNames(),
+                o.optString("authorAvatar"), o.optString("id"), cid)
         }
-        for (m in msgs) if (store.chat.none { it.author == m.author && it.text == m.text && it.time == m.time }) {
-            store.chat.add(m); added++
+        for (m in msgs) {
+            val idx = store.chat.indexOfFirst { s ->
+                (m.id.isNotEmpty() && s.id == m.id) ||
+                (m.clientId.isNotEmpty() && (s.clientId == m.clientId || s.id == m.clientId)) ||
+                (s.author == m.author && s.text == m.text &&
+                    kotlin.math.abs(s.time - m.time) <= 300_000)
+            }
+            if (idx >= 0) {
+                // replace local copy with server copy (keeps one, right side)
+                if (store.chat[idx].id != m.id) store.chat[idx] = m
+            } else { store.chat.add(m); added++ }
         }
         store.chat.sortBy { it.time }
         if (added > 0) store.save()
@@ -398,12 +435,22 @@ fun App.communityStore(): CommunityStore {
         communityStoreRef = store
         // direct-connect default backend: pull real data once, refresh in place
         thread {
-            try {
-                CommunityApi.test(communityApiBase)
-                CommunityApi.syncFeed(communityApiBase, store)
-                communityOnline = true
-            } catch (_: Exception) { communityOnline = false }
-            SwingUtilities.invokeLater { if (tab == 3) refreshCommunity() }
+            // auto-sync on open, then every 15s; no dialog, refresh in place
+            while (true) {
+                try {
+                    CommunityApi.test(communityApiBase)
+                    val added = CommunityApi.syncFeed(communityApiBase, store)
+                    val wasOnline = communityOnline
+                    communityOnline = true
+                    if (added > 0 || !wasOnline) SwingUtilities.invokeLater {
+                        val focus = java.awt.KeyboardFocusManager
+                            .getCurrentKeyboardFocusManager().focusOwner
+                        if (tab == 3 && focus !is javax.swing.text.JTextComponent)
+                            refreshCommunity()
+                    }
+                } catch (_: Exception) { communityOnline = false }
+                Thread.sleep(15_000)
+            }
         }
     }
     return store
@@ -414,14 +461,23 @@ fun App.currentUser(): String =
 
 fun App.refreshCommunity() {
     if (tab != 3) return
+    // In place: keep the scroll position, never flash back to the top.
+    val old = if (centerHost.componentCount > 0) centerHost.getComponent(0) as? JScrollPane else null
+    val y = old?.viewport?.viewPosition?.y ?: 0
+    val scroll = scrollOf(buildCommunityCenter())
+    scroll.viewport.background = Pal.bg
     centerHost.removeAll()
-    centerHost.add(buildCommunityCenter(), BorderLayout.CENTER)
+    centerHost.add(scroll, BorderLayout.CENTER)
     centerHost.revalidate(); centerHost.repaint()
+    SwingUtilities.invokeLater {
+        val maxY = max(0, scroll.viewport.view.height - scroll.viewport.height)
+        scroll.viewport.viewPosition = Point(0, y.coerceIn(0, maxY))
+    }
 }
 
 private fun App.offlineBadge(): JComponent {
     val online = communityOnline
-    val text = if (online) "● 已连接社区服务器" else "○ 服务器未连上 · 显示缓存"
+    val text = if (online) "● ☁ 已连接" else "☁ 未连接"
     return object : JComponent() {
         init { preferredSize = Dimension(300, 30); maximumSize = Dimension(Int.MAX_VALUE, 30); isOpaque = false }
         override fun paintComponent(g: Graphics) {
@@ -499,6 +555,57 @@ private fun App.workCard(work: CWork, rank: Int = -1): JPanel {
     return card
 }
 
+private val dailyChallenges = listOf(
+    "下雨天一个人听的歌", "凌晨三点的歌", "夏天骑车吹风的歌", "开口第一句就抓人的歌",
+    "老歌新听", "迪斯科复兴之夜", "失恋但要跳舞的歌", "城市夜景配乐",
+    "一首歌讲一个故事", "副歌必须大合唱", "冷门小众宝藏", "电影片尾曲气质",
+    "起床第一首提神歌", "只用黑白画面剪一首")
+
+/** 今日挑战 + 灵感骰子 (same as Android): daily theme + random combo. */
+private fun App.commFunCard(): JPanel {
+    val card = CardPanel()
+    val day = java.time.LocalDate.now().toEpochDay()
+    card.add(flatLabel("🎯 今日挑战", 16f, true)); card.gap(4)
+    card.add(wrapLabel("今天的主题：${dailyChallenges[(day % dailyChallenges.size).toInt()]}。" +
+        "做一支发到作品墙，看看谁的选曲最对味。", 13.5f, muted = false))
+    card.gap(10)
+    card.add(flatLabel("🎲 灵感骰子", 16f, true)); card.gap(4)
+    val diceLabel = wrapLabel("不知道用什么模板？摇一下，模板/频谱/字体/画幅随机组合。", 13.5f, muted = false)
+    card.add(diceLabel); card.gap(8)
+    var dice: IntArray? = null
+    val tplFlat = templateCats.flatMap { it.second }
+    val fontFlat = fontCats.firstOrNull { it.first == "中文" }?.second ?: emptyList()
+    card.add(rowOf(
+        SmallButton("🎲 摇一下") {
+            val rnd = java.util.Random()
+            var ticks = 0
+            val timer = Timer(60, null)
+            timer.addActionListener {
+                ticks++
+                val t = tplFlat[rnd.nextInt(tplFlat.size)]
+                val sp = spectrumStyles[rnd.nextInt(spectrumStyles.size)]
+                val ft = if (fontFlat.isEmpty()) null else fontFlat[rnd.nextInt(fontFlat.size)]
+                val asp = rnd.nextInt(3)
+                dice = intArrayOf(t.third, spectrumStyles.indexOf(sp), ft?.id ?: 0, asp)
+                diceLabel.text = "<html>模板 ${t.second} · 频谱 ${sp.second} · 字体 ${ft?.label ?: "黑体"} · " +
+                    "${listOf("16:9", "抖音 9:16", "1:1")[asp]}</html>"
+                if (ticks >= 9) timer.stop() else timer.delay = 60 + ticks * 25
+            }
+            timer.start()
+        },
+        SmallButton("应用去生成") {
+            val d = dice
+            if (d == null) status("先摇一下骰子")
+            else {
+                style = style.copy(template = d[0], spectrumStyle = d[1],
+                    fontFamily = d[2], aspect = d[3], vertical = d[3] == 1)
+                saveProps(); switchTab(0); transitionPreview()
+                status("已应用骰子组合，去生成页粘链接")
+            }
+        }))
+    return card
+}
+
 fun App.buildCommunityCenter(): JComponent {
     val store = communityStore()
     val col = ScrollablePanel().apply {
@@ -513,12 +620,22 @@ fun App.buildCommunityCenter(): JComponent {
     col.add(Box.createVerticalStrut(14))
     when (communitySection) {
         0 -> { // 广场
+            col.add(commFunCard()); col.add(Box.createVerticalStrut(12))
             if (store.posts.isEmpty()) col.add(wrapLabel("广场还空着，去右边发第一条动态。"))
             for (post in store.posts) { col.add(postCard(post)); col.add(Box.createVerticalStrut(12)) }
         }
-        1 -> { // 聊天室
-            col.add(wrapLabel("社区聊天室 · 服务器同步", 13f)); col.add(Box.createVerticalStrut(10))
-            for (msg in store.chat) {
+        1 -> { // 聊天室：定高聊天框，内部滚动，不无限扩张整页
+            col.add(wrapLabel("社区聊天室 · 服务器同步（只显示最近 120 条）", 13f))
+            col.add(Box.createVerticalStrut(10))
+            val chatCol = ScrollablePanel().apply {
+                layout = BoxLayout(this, BoxLayout.Y_AXIS); background = Pal.card
+                border = EmptyBorder(14, 16, 14, 16)
+            }
+            if (store.chat.isEmpty())
+                chatCol.add(wrapLabel("还没有人说话，右边输入框发第一条。"))
+            for (msg in store.chat.takeLast(120)) {
+                val mine = msg.mine || msg.author in store.myNames() ||
+                    (msg.clientId.isNotEmpty() && msg.clientId == store.clientId)
                 val card = CardPanel()
                 val head = JPanel(BorderLayout(10, 0)).apply {
                     isOpaque = false; alignmentX = Component.LEFT_ALIGNMENT
@@ -529,7 +646,28 @@ fun App.buildCommunityCenter(): JComponent {
                     flatLabel(relTime(msg.time), 11.5f, false, true)), BorderLayout.CENTER)
                 card.add(head); card.gap(6)
                 card.add(wrapLabel(msg.text, 14.5f, muted = false))
-                col.add(card); col.add(Box.createVerticalStrut(10))
+                card.maximumSize = Dimension(560, card.preferredSize.height)
+                val row = JPanel().apply {
+                    layout = BoxLayout(this, BoxLayout.X_AXIS); isOpaque = false
+                    alignmentX = Component.LEFT_ALIGNMENT
+                    maximumSize = Dimension(Int.MAX_VALUE, card.preferredSize.height)
+                }
+                if (mine) { row.add(Box.createHorizontalGlue()); row.add(card) }
+                else { row.add(card); row.add(Box.createHorizontalGlue()) }
+                chatCol.add(row); chatCol.add(Box.createVerticalStrut(10))
+            }
+        
+            val chatBox = scrollOf(chatCol).apply {
+                viewport.background = Pal.card
+                preferredSize = Dimension(600, 460)
+                maximumSize = Dimension(Int.MAX_VALUE, 460)
+                minimumSize = Dimension(200, 460)
+                alignmentX = Component.LEFT_ALIGNMENT
+            }
+            col.add(chatBox)
+            SwingUtilities.invokeLater {
+                val bar = chatBox.verticalScrollBar
+                bar.value = bar.maximum
             }
         }
         2 -> { // 作品
@@ -682,7 +820,7 @@ fun App.buildCommunityControl(): JPanel {
     pHead.add(Avatar(currentUser(), 48, store.avatarBase64), BorderLayout.WEST)
     pHead.add(colOf(flatLabel(currentUser(), 18f, true),
         flatLabel(when {
-            store.loggedInUser.isNotEmpty() && communityOnline -> "已登录 · 社区已连接"
+            store.loggedInUser.isNotEmpty() && communityOnline -> "已登录 · ☁ 已连接"
             store.loggedInUser.isNotEmpty() -> "已登录"
             else -> "未登录 · 注册只要用户名+密码"
         }, 12.5f, false, true)), BorderLayout.CENTER)
@@ -696,7 +834,7 @@ fun App.buildCommunityControl(): JPanel {
             val user = userEt.text.trim(); val pass = String(passEt.password)
             if (user.isEmpty() || pass.isEmpty()) { status("填用户名和密码"); return }
             if (communityApiBase.isNotBlank()) {
-                status("社区服务器${if (action == "register") "注册" else "登录"}中…")
+                status("云端${if (action == "register") "注册" else "登录"}中…")
                 thread {
                     val msg = try {
                         val r = CommunityApi.account(communityApiBase, action, user, pass)
@@ -725,7 +863,7 @@ fun App.buildCommunityControl(): JPanel {
             SmallButton("登录") { accountAction("login") },
             SmallButton("注册") { accountAction("register") }))
         profile.gap(6)
-        profile.add(wrapLabel("只要用户名+密码，不用邮箱/手机号。注册/登录同步到社区服务器。", 12f))
+        profile.add(wrapLabel("只要用户名+密码，不用邮箱/手机号。注册/登录同步到云端。", 12f))
         profile.gap(10)
     } else {
         profile.add(fieldLabel("自定义 ID"))
@@ -790,9 +928,11 @@ fun App.buildCommunityControl(): JPanel {
         val now = System.currentTimeMillis()
         when (communitySection) {
             1 -> {
-                store.chat.add(CMsg(currentUser(), text, now, mine = true)); store.save()
+                val mid = "m$now"
+                store.chat.add(CMsg(currentUser(), text, now, mine = true,
+                    store.avatarBase64, mid, store.ensureClientId())); store.save()
                 CommunityApi.push(communityApiBase, "/api/chat/messages",
-                    "{\"author\":\"${jsonEsc(currentUser())}\",\"text\":\"${jsonEsc(text)}\",\"createdAt\":$now,\"authorAvatar\":\"${store.avatarBase64}\"}")
+                    "{\"id\":\"$mid\",\"clientMsgId\":\"$mid\",\"clientId\":\"${store.clientId}\",\"author\":\"${jsonEsc(currentUser())}\",\"text\":\"${jsonEsc(text)}\",\"createdAt\":$now,\"authorAvatar\":\"${store.avatarBase64}\"}")
                 input.text = ""; refreshCommunity(); status("已发送")
             }
             3 -> {
@@ -841,15 +981,12 @@ fun App.buildCommunityControl(): JPanel {
 
     // API stub config + offline management
     val api = CardPanel()
-    api.add(fieldLabel("社区服务器（已直连）"))
-    api.add(wrapLabel("默认直连 https://hands-community.go.altare.global，广场/作品/聊天室自动同步。", 12.5f))
+    api.add(fieldLabel("☁ 云端"))
+    api.add(wrapLabel("广场/作品/聊天室自动同步。", 12.5f))
     api.gap(8)
-    val apiEt = FlatField(COMMUNITY_DEFAULT_BASE, communityApiBase)
-    api.add(apiEt); api.gap(8)
     api.add(rowOf(
-        SmallButton("保存并测试") {
-            communityApiBase = apiEt.text.trim(); saveProps()
-            status("社区服务器测试中…")
+        SmallButton("测试连接") {
+            status("云端连接测试中…")
             thread {
                 val msg = try {
                     val r = CommunityApi.test(communityApiBase)
@@ -858,14 +995,14 @@ fun App.buildCommunityControl(): JPanel {
                     if (added > 0) "$r，同步 $added 条动态" else r
                 } catch (e: Exception) {
                     communityOnline = false
-                    "连不上社区服务器（${e.message}）"
+                    "连不上云端（${e.message}）"
                 }
                 SwingUtilities.invokeLater { status(msg); refreshCommunity(); rebuildControl(animate = false) }
             }
         },
-        SmallButton("清除本地数据") {
+        SmallButton("清除缓存") {
             store.clearLocal(); communityThreadId = null
-            refreshCommunity(); status("本地社区数据已清除")
+            refreshCommunity(); status("社区缓存已清除")
         }))
     col.add(api)
     return col

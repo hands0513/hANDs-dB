@@ -29,7 +29,7 @@ import kotlin.math.*
 // align / merge-translation / draft JSON / default titles / MV commands are
 // ported from the Android sources.
 
-private const val VERSION = "0.1.7"
+private const val VERSION = "0.1.5.2"
 
 // ---------- palette (appearance: 0 follow system, 1 dark, 2 light) ----------
 object Pal {
@@ -48,9 +48,22 @@ object Pal {
     val insetHover get() = if (dark) Color(52, 52, 52) else Color(228, 228, 232)
     val text get() = if (dark) Color(245, 245, 247) else Color(28, 28, 30)
     val muted get() = if (dark) Color(160, 160, 165) else Color(110, 110, 118)
-    val primary get() = if (dark) Color(255, 255, 255) else Color(28, 28, 30)
-    val onPrimary get() = if (dark) Color(0, 0, 0) else Color(255, 255, 255)
-    val rose = Color(255, 45, 120) // the one accent
+    // Color schemes: flat pure-black/white base never changes, only the
+    // single accent follows the scheme (buttons, sliders, nav, handles).
+    val schemeNames = listOf("经典黑白", "玫红", "迪斯科绿", "深蓝", "薄荷",
+        "葡萄", "暖橙", "樱花粉", "柠檬黄", "电光青")
+    private val darkAccents = listOf(Color(255,255,255), Color(255,90,140),
+        Color(30,215,96), Color(125,184,255), Color(94,234,190), Color(196,168,255),
+        Color(255,176,102), Color(255,183,197), Color(250,224,90), Color(80,225,255))
+    private val lightAccents = listOf(Color(28,28,30), Color(225,29,72),
+        Color(18,160,70), Color(37,99,235), Color(13,148,120), Color(124,58,237),
+        Color(234,88,12), Color(219,39,119), Color(202,138,4), Color(8,145,178))
+    var schemeIdx = 0
+    val accent get() = (if (dark) darkAccents else lightAccents)[schemeIdx.coerceIn(0, 9)]
+    val primary get() = accent
+    val onPrimary get() = if ((0.299*accent.red + 0.587*accent.green + 0.114*accent.blue) / 255 > 0.45)
+        Color(0, 0, 0) else Color(255, 255, 255)
+    val rose get() = if (schemeIdx == 0) Color(255, 45, 120) else accent
     var radius = 20
     var fontScale = 1f
 }
@@ -772,6 +785,143 @@ class WaveCanvas(private val app: App) : JComponent() {
     }
 }
 
+
+/** Video-editor trim timeline: waveform/lyric ticks, dimmed cut head/tail,
+ *  big draggable handles, selection frame, labels, playhead. Drag handle
+ *  to trim, drag middle to move window, click outside to seek. */
+class TrimTimeline(private val app: App) : JComponent() {
+    private val handleW = 26f
+    private var dragMode = 0; private var downX = 0; private var moved = false
+    private var downStart = 0.0; private var downEnd = 0.0
+    init {
+        isOpaque = false
+        toolTipText = "拖两端把手剪切 · 拖中间移动 · 点击跳转"
+        preferredSize = Dimension(400, 104); maximumSize = Dimension(Int.MAX_VALUE, 104)
+        minimumSize = Dimension(200, 104); alignmentX = Component.LEFT_ALIGNMENT
+        val ma = object : MouseAdapter() {
+            override fun mousePressed(e: MouseEvent) {
+                val dur = app.previewDuration(); if (dur <= 0) return
+                val tr = app.trimRangeNow()
+                downX = e.x; downStart = tr.start; downEnd = tr.end; moved = false
+                dragMode = when {
+                    abs(e.x - xOf(tr.start)) <= handleW * 1.15f -> 1
+                    abs(e.x - xOf(tr.end)) <= handleW * 1.15f -> 2
+                    e.x >= xOf(tr.start) && e.x <= xOf(tr.end) -> 3
+                    else -> 0
+                }
+                cursor = Cursor.getPredefinedCursor(
+                    if (dragMode == 1 || dragMode == 2) Cursor.E_RESIZE_CURSOR
+                    else if (dragMode == 3) Cursor.MOVE_CURSOR else Cursor.HAND_CURSOR)
+            }
+            override fun mouseDragged(e: MouseEvent) {
+                val dur = app.previewDuration(); if (dur <= 0 || dragMode == 0) return
+                if (abs(e.x - downX) > 4) moved = true
+                val t = tOf(e.x)
+                when (dragMode) {
+                    1 -> app.applyTrim(t.coerceIn(0.0, downEnd - 1.0), downEnd)
+                    2 -> app.applyTrim(downStart, t.coerceIn(downStart + 1.0, dur))
+                    3 -> {
+                        val len = downEnd - downStart
+                        val ns = (downStart + (t - tOf(downX))).coerceIn(0.0, max(0.0, dur - len))
+                        app.applyTrim(ns, ns + len)
+                    }
+                }
+                repaint()
+            }
+            override fun mouseReleased(e: MouseEvent) {
+                if (!moved && app.previewDuration() > 0) app.seekTo(tOf(e.x))
+                dragMode = 0; repaint()
+            }
+            override fun mouseMoved(e: MouseEvent) {
+                val dur = app.previewDuration(); if (dur <= 0) return
+                val tr = app.trimRangeNow()
+                cursor = Cursor.getPredefinedCursor(when {
+                    abs(e.x - xOf(tr.start)) <= handleW * 1.15f ||
+                        abs(e.x - xOf(tr.end)) <= handleW * 1.15f -> Cursor.E_RESIZE_CURSOR
+                    e.x >= xOf(tr.start) && e.x <= xOf(tr.end) -> Cursor.MOVE_CURSOR
+                    else -> Cursor.HAND_CURSOR
+                })
+            }
+        }
+        addMouseListener(ma); addMouseMotionListener(ma)
+    }
+    private fun xOf(t: Double): Float {
+        val dur = app.previewDuration()
+        return handleW + (width - handleW * 2) *
+            (if (dur > 0) (t / dur).toFloat().coerceIn(0f, 1f) else 0f)
+    }
+    private fun tOf(x: Int): Double {
+        val dur = app.previewDuration()
+        return if (dur > 0) ((x - handleW) / (width - handleW * 2)).coerceIn(0f, 1f) * dur else 0.0
+    }
+    override fun paintComponent(g: Graphics) {
+        val g2 = g as Graphics2D; g2.aa()
+        val trackTop = 14f; val trackBot = height - 22f; val trackH = trackBot - trackTop
+        g2.roundFill(handleW, trackTop, width - handleW * 2, trackH, 10f, Pal.inset)
+        val dur = app.previewDuration()
+        if (dur <= 0) {
+            g2.font = uiFont(13f); g2.color = Pal.muted
+            g2.drawString("生成歌曲后拖动两端把手剪切", (handleW + 10).toInt(), height / 2 + 4)
+            return
+        }
+        val tr = app.trimRangeNow(); val sx = xOf(tr.start); val ex = xOf(tr.end)
+        val env = app.env
+        if (env != null && env.isNotEmpty()) {
+            val step = 6f; val barW = 3.5f
+            val n = ((width - handleW * 2) / step).toInt().coerceAtLeast(1)
+            for (i in 0 until n) {
+                val idx = (i.toFloat() / n * env.size).toInt().coerceIn(0, env.size - 1)
+                val h = max(4f, env[idx] * trackH * 1.6f)
+                val x = handleW + i * step + (step - barW) / 2
+                g2.color = if (x in sx..ex) Pal.rose
+                    else Color(Pal.text.red, Pal.text.green, Pal.text.blue, 80)
+                g2.fill(RoundRectangle2D.Float(x, (trackTop + trackBot - h) / 2, barW, h, barW, barW))
+            }
+        } else {
+            val cy = (trackTop + trackBot) / 2
+            g2.roundFill(handleW + 4, cy - 2, width - handleW * 2 - 8, 4f, 2f, Pal.insetHover)
+            g2.roundFill(sx, cy - 2, max(0f, ex - sx), 4f, 2f, Pal.rose)
+            g2.color = Color(Pal.rose.red, Pal.rose.green, Pal.rose.blue, 170)
+            for (c in app.song.cues) {
+                val x = xOf(c.t + app.offset)
+                g2.fillRect(x.toInt(), (cy - 8).toInt(), 2, 16)
+            }
+        }
+        g2.color = Color(0, 0, 0, 150)
+        if (sx > handleW) g2.fillRect(handleW.toInt(), trackTop.toInt(), (sx - handleW).toInt(), trackH.toInt())
+        if (ex < width - handleW) g2.fillRect(ex.toInt(), trackTop.toInt(), (width - handleW - ex).toInt(), trackH.toInt())
+        g2.color = Pal.rose
+        g2.fillRect(sx.toInt(), (trackTop - 3).toInt(), max(0, (ex - sx).toInt()), 3)
+        g2.fillRect(sx.toInt(), trackBot.toInt(), max(0, (ex - sx).toInt()), 3)
+        val px = xOf(app.now())
+        g2.color = Pal.text
+        g2.fillRect((px - 1).toInt(), (trackTop - 6).toInt(), 2, (trackH + 12).toInt())
+        for ((hx, isLeft) in listOf(sx to true, ex to false)) {
+            val left = if (isLeft) hx - handleW else hx
+            g2.color = Pal.rose
+            g2.fill(RoundRectangle2D.Float(left, trackTop - 6, handleW, trackH + 12, 16f, 16f))
+            if (isLeft) g2.fillRect((hx - 8).toInt(), (trackTop - 6).toInt(), 8, (trackH + 12).toInt())
+            else g2.fillRect(hx.toInt(), (trackTop - 6).toInt(), 8, (trackH + 12).toInt())
+            g2.color = Color.WHITE; g2.stroke = BasicStroke(2.4f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+            val gx = left + handleW / 2
+            for (off in listOf(-3.5f, 3.5f))
+                g2.drawLine((gx + off).toInt(), height / 2 - 11, (gx + off).toInt(), height / 2 + 11)
+        }
+        g2.font = uiFont(11.5f, true); val fm = g2.fontMetrics
+        fun label(text: String, cx: Float, col: Color) {
+            g2.color = col
+            g2.drawString(text, (cx - fm.stringWidth(text) / 2)
+                .coerceIn(handleW, width - handleW - fm.stringWidth(text)).toInt(), height - 6)
+        }
+        val close = ex - sx < 76f
+        label(app.fmtTime(tr.start), if (close) sx - 20f else sx,
+            Color(Pal.text.red, Pal.text.green, Pal.text.blue, 200))
+        label(app.fmtTime(tr.end), if (close) ex + 20f else ex,
+            Color(Pal.text.red, Pal.text.green, Pal.text.blue, 200))
+        if (ex - sx > 110) label("保留 ${app.fmtTime(tr.duration)}", (sx + ex) / 2, Pal.rose)
+    }
+}
+
 /** Pinned center preview: rounded frame, crossfade on template/font switch,
  *  embedded progress overlay, wheel seek, right-click menu, drag & drop. */
 class PreviewPanel(private val app: App) : JPanel() {
@@ -969,7 +1119,7 @@ class NavRail(private val app: App) : JPanel() {
         super.paintComponent(g)
         val g2 = g as Graphics2D; g2.aa()
         g2.color = Pal.bg; g2.fillRect(0, 0, width, height)
-        g2.font = uiFont(11.5f, true); g2.color = Pal.muted
+        g2.font = uiFont(15f, true); g2.color = Color(255, 45, 85) // logo: all red, bold
         g2.drawString("hANDs#dB", 24, 40)
         g2.font = uiFont(26f, true); g2.color = Pal.text
         g2.drawString(tabNames[app.tab], 24, 78)
@@ -998,6 +1148,7 @@ class App {
     // Trim （剪切）: keep [trimStartSec, trimEndSec); trimEndSec<=0 = to end.
     var trimStartSec = 0f; var trimEndSec = 0f
     var trimSummaryLabel: JLabel? = null
+    var trimTimelineRef: TrimTimeline? = null
     private var cachedTrimSong: Song? = null; private var cachedTrimKey = ""
     fun trimRangeNow(): TrimRange =
         trimRange(previewDuration(), trimStartSec.toDouble(), trimEndSec.toDouble())
@@ -1033,14 +1184,14 @@ class App {
         } else { trimStartSec = startSec.toFloat(); trimEndSec = endSec.toFloat() }
         cachedTrimSong = null
         trimSummaryLabel?.text = trimSummaryText()
-        saveProps(); refreshPlayUi(); updatePreview(); wave?.repaint()
+        saveProps(); refreshPlayUi(); updatePreview(); wave?.repaint(); trimTimelineRef?.repaint()
     }
     fun resetTrim() { trimStartSec = 0f; trimEndSec = 0f; cachedTrimSong = null }
-    var accordionExclusive = true
+    var accordionExclusive = false
     var previewAutoplay = true
     var linkText = ""
     var transSource = "—"
-    var collapsed = mutableSetOf("s2", "s3", "s4") // only 歌曲 open by default
+    var collapsed = mutableSetOf<String>() // all generate sections open by default
     var tapMode = false; var tapIdx = 0
     var alignTier = 1 // AI align model: 0 快速 tiny, 1 准确 base (default), 2 最准 small
     @Volatile var aiAligning = false
@@ -1091,14 +1242,34 @@ class App {
 
     fun aiConfig() = AiConfig(aiBase, aiModel, aiKey, aiProviderId)
     val aiMv get() = tab == 2
-    fun effectiveStyle(): DStyle = if (tab == 2) style.copy(template = 26) else style
+    fun effectiveStyle(): DStyle {
+        if (tab != 2) return style
+        if (style.footageSingle) {
+            val idx = style.footageImages.indexOfFirst { it != null }
+            if (idx >= 0) {
+                val n = maxOf(1, song.cues.size)
+                return style.copy(template = 26,
+                    footageImages = List(n) { style.footageImages[idx] },
+                    footageFrames = List(n) { style.footageFrames.getOrNull(idx) ?: emptyList() },
+                    footageCredits = List(n) { style.footageCredits.getOrNull(idx) ?: "" })
+            }
+        }
+        return style.copy(template = 26)
+    }
     fun templateName() = templateCats.flatMap { it.second }
         .firstOrNull { it.third == style.template }?.second ?: "大封面"
     fun fontName() = fontCats.flatMap { it.second }
         .firstOrNull { it.id == style.fontFamily }?.label ?: "黑体"
     fun spectrumName() = spectrumStyles.getOrNull(style.spectrumStyle)?.second ?: "经典柱"
     fun status(msg: String) {
-        SwingUtilities.invokeLater { if (::statusLabel.isInitialized) statusLabel.text = msg }
+        SwingUtilities.invokeLater {
+            if (!::statusLabel.isInitialized || statusLabel.text == msg) return@invokeLater
+            statusLabel.text = msg
+            Anim(300, ::easeOut) { f ->
+                val a = (70 + 185 * f).roundToInt().coerceIn(0, 255)
+                statusLabel.foreground = Color(Pal.muted.red, Pal.muted.green, Pal.muted.blue, a)
+            }
+        }
     }
     fun previewDuration(): Double = when {
         song.duration > 0 -> song.duration
@@ -1133,12 +1304,13 @@ class App {
             fun b(k: String, d: Boolean) = p.getProperty(k)?.toBooleanStrictOrNull() ?: d
             fun s(k: String, d: String) = p.getProperty(k) ?: d
             Pal.appearance = i("appearanceMode", 1).coerceIn(0, 2)
+            Pal.schemeIdx = i("schemeIdx", 0).coerceIn(0, 9)
             Pal.radius = i("uiRadius", 20).coerceIn(12, 36)
             Pal.fontScale = f("uiFontScale", 1f).coerceIn(0.85f, 1.2f)
             res = i("res", 1440); fps = i("fps", 60)
             videoBitrateTier = i("videoBitrateTier", 1).coerceIn(0, 3)
             audioBitrateKbps = i("audioBitrateKbps", 320)
-            accordionExclusive = b("accordionExclusive", true)
+            accordionExclusive = b("accordionExclusive", false)
             normalize = b("normalize", true); fade = b("fade", true)
             fadeInSec = f("fadeInSec", 1f); fadeOutSec = f("fadeOutSec", 1.5f)
             trimStartSec = f("trimStartSec", f("expStartSec", 0f))
@@ -1169,7 +1341,7 @@ class App {
                 watermark = s("watermark", "@hANDs_dB"), hook = s("hook", ""),
                 fontFamily = i("fontFamily", 0), coverLayout = i("coverLayout", 0),
                 footageStyle = s("footageStyle", ""),
-                footageTransition = i("footageTransition", 0).coerceIn(0, 5),
+                footageTransition = i("footageTransition", 0).coerceIn(0, 5), footageSingle = b("footageSingle", false),
                 customCoverX = f("customCoverX", 0.27f), customCoverY = f("customCoverY", 0.50f),
                 customTitleX = f("customTitleX", 0.68f), customTitleY = f("customTitleY", 0.28f),
                 customLyricX = f("customLyricX", 0.68f), customLyricY = f("customLyricY", 0.62f),
@@ -1180,7 +1352,7 @@ class App {
     fun saveProps() {
         val p = Properties()
         fun put(k: String, v: Any) = p.setProperty(k, v.toString())
-        put("appearanceMode", Pal.appearance); put("uiRadius", Pal.radius)
+        put("appearanceMode", Pal.appearance); put("schemeIdx", Pal.schemeIdx); put("uiRadius", Pal.radius)
         put("uiFontScale", Pal.fontScale)
         put("res", res); put("fps", fps)
         put("videoBitrateTier", videoBitrateTier); put("audioBitrateKbps", audioBitrateKbps)
@@ -1207,7 +1379,7 @@ class App {
         put("liquefy", style.liquefy); put("grain", style.grain)
         put("watermark", style.watermark); put("hook", style.hook)
         put("fontFamily", style.fontFamily); put("coverLayout", style.coverLayout)
-        put("footageStyle", style.footageStyle); put("footageTransition", style.footageTransition)
+        put("footageStyle", style.footageStyle); put("footageTransition", style.footageTransition); put("footageSingle", style.footageSingle)
         put("customCoverX", style.customCoverX); put("customCoverY", style.customCoverY)
         put("customTitleX", style.customTitleX); put("customTitleY", style.customTitleY)
         put("customLyricX", style.customLyricX); put("customLyricY", style.customLyricY)
@@ -1303,7 +1475,7 @@ class App {
                         }
                     } catch (e: Exception) { clip = null }
                     // Android parity: audio load opens 对齐, closes the rest.
-                    collapsed.addAll(listOf("s1", "s3", "s4")); collapsed.remove("s2")
+                    collapsed.remove("s2")
                     status("音频已载入 $audioName ${"%.0f".format(previewDuration())}s，预览带声音，可在第 2 步对齐")
                     rebuildControl()
                 } else status("音频解码失败（ffmpeg 没找到，便携包已内置，检查 ffmpeg 文件夹）")
@@ -1321,7 +1493,7 @@ class App {
         playing = previewAutoplay && s.title.isNotEmpty()
         if (playing) clip?.start()
         // Generate never closes 歌曲.
-        collapsed.addAll(listOf("s2", "s3", "s4")); collapsed.remove("s1")
+        collapsed.remove("s1")
         transSource = transCoverage(s)
         status("已生成：${s.title} - ${s.artist}，歌词 ${s.cues.size} 行 · $transSource")
         rebuildControl(); transitionPreview(); refreshPlayUi()
@@ -2391,7 +2563,7 @@ class App {
         normalize = true; fade = true; fadeInSec = 1f; fadeOutSec = 1.5f
         resetTrim()
         coverTitles = ""; coverBatch = 0; transSource = "—"
-        collapsed = mutableSetOf("s2", "s3", "s4")
+        collapsed = mutableSetOf()
         previewClock = 0.0; playing = false
         saveProps()
         status("已恢复默认：2K60 大封面 翻译+频谱 水印 @hANDs_dB")
@@ -2454,7 +2626,7 @@ class App {
             "${song.title} - ${song.artist} · 歌词 ${song.cues.size} 行 · $transSource"
         tab == 1 -> "粘贴公开歌单链接，点一首直接生成"
         tab == 2 -> "实景混剪：按歌词和曲风找真实素材，不生成图片"
-        tab == 3 -> if (communityOnline) "社区已连接" else "社区服务器：$communityApiBase"
+        tab == 3 -> if (communityOnline) "☁ 已连接" else "☁ 未连接"
         else -> "粘贴链接生成，或拖入音频文件"
     }
     fun installShortcuts(root: JPanel) {
@@ -2516,7 +2688,14 @@ class App {
         nav.repaint()
         refreshPlayUi()
     }
+    private var lastControlTab = -1
     fun rebuildControl(animate: Boolean = true) {
+        // Same-tab rebuilds are in-place updates: keep scroll position and
+        // skip the slide-in, so nothing flashes or jumps to the top.
+        val sameTab = tab == lastControlTab
+        val oldScroll = if (controlHost.componentCount > 0) controlHost.getComponent(0) as? JScrollPane else null
+        val savedY = if (sameTab) oldScroll?.viewport?.viewPosition?.y ?: 0 else 0
+        lastControlTab = tab
         val content = when (tab) {
             0 -> buildFlow(aiMv = false)
             1 -> buildPlaylistControl()
@@ -2529,7 +2708,24 @@ class App {
         controlHost.removeAll()
         controlHost.add(scroll, BorderLayout.CENTER)
         controlHost.revalidate(); controlHost.repaint()
-        if (animate) slideIn(content)
+        if (savedY > 0) SwingUtilities.invokeLater {
+            val maxY = max(0, scroll.viewport.view.height - scroll.viewport.height)
+            scroll.viewport.viewPosition = Point(0, savedY.coerceIn(0, maxY))
+        }
+        if (animate && !sameTab) slideIn(content)
+        else if (sameTab) {
+            val orig = content.border
+            Anim(220, ::easeOut) { f ->
+                val dy = ((1f - f.coerceIn(0f, 1f)) * 6).roundToInt()
+                content.border = EmptyBorder(16 + dy, 16, 24, 16)
+                content.revalidate()
+            }
+            Timer(240, null).apply {
+                isRepeats = false
+                addActionListener { content.border = orig; content.revalidate() }
+                start()
+            }
+        }
         refreshEstimate()
     }
     /** Tab fade/slide: content slides in from the right, nonlinear. */
@@ -2548,7 +2744,7 @@ class App {
     }
     fun buildCenter(): JComponent = when (tab) {
         1 -> buildPlaylistCenter()
-        3 -> buildCommunityCenter()
+        3 -> scrollOf(buildCommunityCenter()).apply { viewport.background = Pal.bg }
         else -> {
             // pinned preview + transport
             val wrap = JPanel(BorderLayout()).apply { background = Pal.bg }
@@ -2765,7 +2961,19 @@ class App {
             })
             if (aiMv) {
                 c.add(fieldLabel("实景素材"))
-                c.add(wrapLabel("逐句按歌词情绪/含义配真实视频/GIF/图片（一句一个，循环播放，Wikimedia Commons / " +
+                c.add(Segmented(listOf("逐句混剪", "单图模式"), if (style.footageSingle) 1 else 0) { i ->
+                    val single = i == 1
+                    if (single != style.footageSingle) {
+                        style = style.copy(footageSingle = single); saveProps()
+                        transitionPreview()
+                        status(if (single) "单图模式：一张实景图铺满全曲" else "逐句混剪：一句一张实景图")
+                        if (song.title.isNotEmpty()) ensureRealFootage()
+                    }
+                })
+                c.add(Box.createVerticalStrut(8))
+                c.add(wrapLabel(if (style.footageSingle)
+                    "单图模式：一张真实图片铺满全曲，画面慢慢漂移，歌词逐句走。AI 只分析关键词，绝不生成图片。"
+                    else "逐句按歌词情绪/含义配真实视频/GIF/图片（一句一个，循环播放，Wikimedia Commons / " +
                     "Openverse 免费授权），AI 只负责分析关键词，绝不生成图片。当前 " +
                     "${style.footageImages.size} 张" +
                     if (style.footageCredits.isNotEmpty()) "，来源已标注（画面上也有署名）。" else "。"))
@@ -2900,6 +3108,30 @@ class App {
                 audioFile == null -> "还没有音频：可以先导出无声视频，或回第 1 步上传音频再导出带声音的。"
                 else -> "音频已就绪，导出带声音的完整视频。"
             }, 13.5f, muted = false))
+            c.add(flatLabel("✂ 剪切", 19f, true))
+            val trimLbl = wrapLabel(trimSummaryText(), 15f, muted = false)
+            trimSummaryLabel = trimLbl; c.add(trimLbl)
+            c.add(wrapLabel("拖两端把手剪，拖中间整段移动，点空白处跳转。剪掉的段落不进视频，歌词自动删对应句，预览只播保留段。"))
+            c.add(Box.createVerticalStrut(6))
+            val tl = TrimTimeline(this); trimTimelineRef = tl; c.add(tl)
+            c.add(Box.createVerticalStrut(6))
+            c.add(Segmented(listOf("全曲", "15 秒", "30 秒", "60 秒", "自定义"),
+                when {
+                    !isTrimmed() -> 0
+                    kotlin.math.abs(trimRangeNow().duration - 15) < 1 -> 1
+                    kotlin.math.abs(trimRangeNow().duration - 30) < 1 -> 2
+                    kotlin.math.abs(trimRangeNow().duration - 60) < 1 -> 3
+                    else -> 4
+                }) { i ->
+                val len = listOf(0, 15, 30, 60, -1)[i]
+                if (len < 0) status("拖时间轴两端把手自定义剪切")
+                else if (len == 0) applyTrim(0.0, 0.0)
+                else applyTrim(trimRangeNow().start, trimRangeNow().start + len)
+            })
+            c.add(rowOf(
+                SmallButton("从当前设开始") { applyTrim(now(), trimRangeNow().end) },
+                SmallButton("到当前设结束") { applyTrim(trimRangeNow().start, now()) },
+                SmallButton("重置全曲") { applyTrim(0.0, 0.0) }))
             c.add(fieldLabel("画质 / 帧率"))
             c.add(Segmented(listOf("720p", "1080p", "2K", "4K"),
                 listOf(720, 1080, 1440, 2160).indexOf(res).coerceAtLeast(0)) { i ->
@@ -2925,34 +3157,6 @@ class App {
                 listOf(192, 256, 320).indexOf(audioBitrateKbps).coerceAtLeast(0)) { i ->
                 audioBitrateKbps = listOf(192, 256, 320)[i]; saveProps(); refreshEstimate()
             })
-            c.add(fieldLabel("剪切"))
-            val trimLbl = wrapLabel(trimSummaryText(), 13f, muted = false)
-            trimSummaryLabel = trimLbl; c.add(trimLbl)
-            c.add(wrapLabel("剪掉的段落不进视频，歌词自动删掉对应句，时长按保留段算。预览也只播保留段，波形上变暗的就是剪掉的。"))
-            c.add(Box.createVerticalStrut(6))
-            c.add(Segmented(listOf("全曲", "15 秒", "30 秒", "60 秒", "自定义"),
-                when {
-                    !isTrimmed() -> 0
-                    kotlin.math.abs(trimRangeNow().duration - 15) < 1 -> 1
-                    kotlin.math.abs(trimRangeNow().duration - 30) < 1 -> 2
-                    kotlin.math.abs(trimRangeNow().duration - 60) < 1 -> 3
-                    else -> 4
-                }) { i ->
-                val len = listOf(0, 15, 30, 60, -1)[i]
-                if (len < 0) { /* 自定义：用下面滑杆 */ }
-                else if (len == 0) applyTrim(0.0, 0.0)
-                else applyTrim(trimRangeNow().start, trimRangeNow().start + len)
-            })
-            c.add(Box.createVerticalStrut(6))
-            val trimMax = maxOf(60f, previewDuration().toFloat())
-            c.add(SliderRow("开始剪切点", trimStartSec, 0f, trimMax,
-                { fmtTime(it.toDouble()) }) { v -> applyTrim(v.toDouble(), trimEndSec.toDouble()) })
-            c.add(SliderRow("结束剪切点", trimRangeNow().end.toFloat(), 0f, trimMax,
-                { fmtTime(it.toDouble()) }) { v -> applyTrim(trimStartSec.toDouble(), v.toDouble()) })
-            c.add(rowOf(
-                SmallButton("从当前设开始") { applyTrim(now(), trimEndSec.toDouble()) },
-                SmallButton("到当前设结束") { applyTrim(trimStartSec.toDouble(), now()) },
-                SmallButton("重置全曲") { applyTrim(0.0, 0.0) }))
             val prog = JProgressBar(0, 100).apply {
                 isVisible = exporting; maximumSize = Dimension(Int.MAX_VALUE, 10)
                 alignmentX = Component.LEFT_ALIGNMENT
@@ -3285,7 +3489,43 @@ class App {
                     status("外观：${listOf("跟随系统", "深色", "浅色")[i]}")
                 })
                 c.gap(8)
-                c.add(wrapLabel("深色为纯黑底。界面只有黑、白、灰和一个强调色。"))
+                c.add(wrapLabel("深色为纯黑底。底色不变，只换一个强调色：按钮、滑杆、导航、剪切把手都跟随。"))
+                c.add(fieldLabel("配色方案"))
+                val schemeRow = rowOf()
+                Pal.schemeNames.forEachIndexed { i, name ->
+                    val dot = object : JComponent() {
+                        init {
+                            preferredSize = Dimension(40, 40); maximumSize = Dimension(40, 40)
+                            minimumSize = Dimension(40, 40); isOpaque = false
+                            cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+                            toolTipText = name
+                            addMouseListener(object : MouseAdapter() {
+                                override fun mouseClicked(e: MouseEvent) {
+                                    if (Pal.schemeIdx != i) {
+                                        Pal.schemeIdx = i; saveProps(); rebuildAll(animate = false)
+                                        status("配色：$name")
+                                    }
+                                }
+                            })
+                        }
+                        override fun paintComponent(g: Graphics) {
+                            val g2 = g as Graphics2D; g2.aa()
+                            val col = (if (Pal.dark) listOf(Color(255,255,255),Color(255,90,140),Color(30,215,96),Color(125,184,255),Color(94,234,190),Color(196,168,255),Color(255,176,102),Color(255,183,197),Color(250,224,90),Color(80,225,255))
+                                else listOf(Color(28,28,30),Color(225,29,72),Color(18,160,70),Color(37,99,235),Color(13,148,120),Color(124,58,237),Color(234,88,12),Color(219,39,119),Color(202,138,4),Color(8,145,178)))[i]
+                            g2.color = col
+                            g2.fill(java.awt.geom.Ellipse2D.Float(2f, 2f, 36f, 36f))
+                            if (Pal.schemeIdx == i) {
+                                g2.color = if ((0.299*col.red+0.587*col.green+0.114*col.blue)/255 > 0.45) Color.BLACK else Color.WHITE
+                                g2.font = uiFont(16f, true)
+                                val fm = g2.fontMetrics
+                                g2.drawString("✓", (40 - fm.stringWidth("✓")) / 2, 26)
+                            }
+                        }
+                    }
+                    schemeRow.add(dot); schemeRow.add(Box.createHorizontalStrut(8))
+                }
+                c.add(schemeRow)
+                c.add(wrapLabel("当前：${Pal.schemeNames[Pal.schemeIdx]}", 12.5f))
                 c.add(SliderRow("圆角", Pal.radius.toFloat(), 12f, 36f,
                     { "%.0f".format(it) }) { v ->
                     Pal.radius = v.roundToInt(); saveProps(); rootPanel.repaint()

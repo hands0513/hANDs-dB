@@ -545,3 +545,173 @@ class PreviewProgressView(ctx: Context) : View(ctx) {
         return super.onTouchEvent(ev)
     }
 }
+
+/**
+ * Video-editor trim timeline: waveform (or lyric ticks), dimmed cut
+ * head/tail, big draggable handles with grip lines, selection frame,
+ * time labels and a playhead. Drag a handle to trim, drag the middle
+ * to move the whole window, tap outside to seek. All in place.
+ */
+class TrimTimelineView(ctx: Context) : View(ctx) {
+    var env: FloatArray? = null
+    var cueTimes: List<Double> = emptyList()
+    var duration: Double = 0.0
+    var startSec: Double = 0.0
+    var endSec: Double = 0.0 // <=0 or >=duration = to end
+    var playT: Double = 0.0
+    var accent: Int = Color.rgb(255, 45, 120)
+    var fg: Int = Color.WHITE
+    var dark: Boolean = true
+    var onTrim: ((Double, Double) -> Unit)? = null
+    var onSeek: ((Double) -> Unit)? = null
+    private val d = resources.displayMetrics.density
+    private val handleW = 26f * d
+    private var dragMode = 0 // 1 left handle, 2 right handle, 3 move window
+    private var downX = 0f; private var downStart = 0.0; private var downEnd = 0.0
+    private var moved = false
+
+    private fun endNow() = if (endSec <= 0 || endSec > duration) duration else endSec
+    private fun xOf(t: Double) = handleW + (width - handleW * 2) *
+        (if (duration > 0) (t / duration).toFloat().coerceIn(0f, 1f) else 0f)
+    private fun tOf(x: Float) = if (duration > 0)
+        ((x - handleW) / (width - handleW * 2)).coerceIn(0f, 1f) * duration else 0.0
+    private fun fmt(t: Double): String {
+        val s = t.toInt().coerceAtLeast(0); return "%d:%02d".format(s / 60, s % 60)
+    }
+
+    override fun onDraw(cv: Canvas) {
+        super.onDraw(cv)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        val trackTop = 14f * d; val trackBot = height - 22f * d
+        val trackH = trackBot - trackTop
+        // track background
+        p.color = withAlpha(fg, if (dark) 26 else 20)
+        cv.drawRoundRect(RectF(handleW, trackTop, width - handleW, trackBot), 10f * d, 10f * d, p)
+        if (duration <= 0) {
+            p.color = withAlpha(fg, 130); p.textSize = 13f * d
+            cv.drawText("生成歌曲后拖动两端把手剪切", handleW + 10f * d, height / 2f + 4f * d, p)
+            return
+        }
+        val sx = xOf(startSec); val ex = xOf(endNow())
+        // waveform / lyric ticks
+        val e = env
+        if (e != null && e.isNotEmpty()) {
+            val step = 5f * d; val barW = 3f * d
+            val n = ((width - handleW * 2) / step).toInt().coerceAtLeast(1)
+            for (i in 0 until n) {
+                val idx = (i.toFloat() / n * e.size).toInt().coerceIn(0, e.size - 1)
+                val h = max(3f * d, e[idx] * trackH * 1.5f)
+                val x = handleW + i * step + (step - barW) / 2
+                val inSel = x in sx..ex
+                p.color = if (inSel) accent else withAlpha(fg, 70)
+                cv.drawRoundRect(RectF(x, (trackTop + trackBot - h) / 2,
+                    x + barW, (trackTop + trackBot + h) / 2), barW / 2, barW / 2, p)
+            }
+        } else {
+            val cy = (trackTop + trackBot) / 2
+            p.strokeCap = Paint.Cap.ROUND
+            p.color = withAlpha(fg, 60); p.strokeWidth = 4f * d
+            cv.drawLine(handleW + 4f * d, cy, width - handleW - 4f * d, cy, p)
+            p.color = accent
+            cv.drawLine(sx, cy, ex, cy, p)
+            p.color = withAlpha(accent, 170); p.strokeWidth = 1.5f * d
+            for (t in cueTimes) {
+                val x = xOf(t)
+                cv.drawLine(x, cy - 8f * d, x, cy + 8f * d, p)
+            }
+        }
+        // dim cut regions
+        p.style = Paint.Style.FILL; p.color = Color.argb(150, 0, 0, 0)
+        if (sx > handleW) cv.drawRect(handleW, trackTop, sx, trackBot, p)
+        if (ex < width - handleW) cv.drawRect(ex, trackTop, width - handleW, trackBot, p)
+        // selection frame (top/bottom rails)
+        p.color = accent
+        cv.drawRect(sx, trackTop - 3f * d, ex, trackTop, p)
+        cv.drawRect(sx, trackBot, ex, trackBot + 3f * d, p)
+        // playhead
+        val px = xOf(playT)
+        p.color = fg
+        cv.drawRect(px - 1f * d, trackTop - 6f * d, px + 1f * d, trackBot + 6f * d, p)
+        // handles: big rounded grips like a video editor
+        for ((hx, isLeft) in listOf(sx to true, ex to false)) {
+            val left = if (isLeft) hx - handleW else hx
+            p.color = accent
+            val r = 8f * d
+            cv.drawRoundRect(RectF(left, trackTop - 6f * d, left + handleW, trackBot + 6f * d), r, r, p)
+            // square off the inner edge so it reads as one selection frame
+            if (isLeft) cv.drawRect(hx - r, trackTop - 6f * d, hx, trackBot + 6f * d, p)
+            else cv.drawRect(hx, trackTop - 6f * d, hx + r, trackBot + 6f * d, p)
+            p.color = Color.WHITE; p.strokeWidth = 2.2f * d; p.strokeCap = Paint.Cap.ROUND
+            val gx = left + handleW / 2
+            for (off in listOf(-3.5f, 3.5f)) {
+                cv.drawLine(gx + off * d, height / 2 - 11f * d, gx + off * d, height / 2 + 11f * d, p)
+            }
+            p.style = Paint.Style.FILL
+        }
+        // time labels under handles + kept duration centered
+        p.color = withAlpha(fg, 190); p.textSize = 11.5f * d
+        p.typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        p.textAlign = Paint.Align.CENTER
+        val close = ex - sx < 76f * d
+        cv.drawText(fmt(startSec),
+            (if (close) sx - 20f * d else sx).coerceIn(handleW + 14f * d, width - handleW - 14f * d),
+            height - 6f * d, p)
+        cv.drawText(fmt(endNow()),
+            (if (close) ex + 20f * d else ex).coerceIn(handleW + 14f * d, width - handleW - 14f * d),
+            height - 6f * d, p)
+        if (ex - sx > 90f * d) {
+            p.color = accent
+            cv.drawText("保留 ${fmt(endNow() - startSec)}", (sx + ex) / 2, height - 6f * d, p)
+        }
+        p.textAlign = Paint.Align.LEFT
+    }
+
+    override fun onTouchEvent(ev: MotionEvent): Boolean {
+        if (duration <= 0) return super.onTouchEvent(ev)
+        val sx = xOf(startSec); val ex = xOf(endNow())
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = ev.x; downStart = startSec; downEnd = endNow(); moved = false
+                dragMode = when {
+                    abs(ev.x - sx) <= handleW * 1.15f -> 1
+                    abs(ev.x - ex) <= handleW * 1.15f -> 2
+                    ev.x in sx..ex -> 3
+                    else -> 0
+                }
+                if (dragMode != 0) {
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                }
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (dragMode == 0) return true
+                if (abs(ev.x - downX) > 4f * d) moved = true
+                val t = tOf(ev.x)
+                when (dragMode) {
+                    1 -> onTrim?.invoke(t.coerceIn(0.0, downEnd - 1.0), downEnd)
+                    2 -> onTrim?.invoke(downStart, t.coerceIn(downStart + 1.0, duration))
+                    3 -> {
+                        val len = downEnd - downStart
+                        val ns = (downStart + (t - tOf(downX))).coerceIn(0.0, max(0.0, duration - len))
+                        onTrim?.invoke(ns, ns + len)
+                    }
+                }
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                if (dragMode == 0 && !moved) onSeek?.invoke(tOf(ev.x))
+                else if (dragMode == 3 && !moved) onSeek?.invoke(tOf(ev.x))
+                dragMode = 0
+                parent?.requestDisallowInterceptTouchEvent(false)
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                dragMode = 0
+                parent?.requestDisallowInterceptTouchEvent(false)
+                return true
+            }
+        }
+        return super.onTouchEvent(ev)
+    }
+}

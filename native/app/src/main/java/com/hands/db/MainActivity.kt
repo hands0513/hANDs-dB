@@ -147,7 +147,23 @@ class MainActivity : Activity() {
     private val effectiveDark get() = when (appearanceMode) { 2 -> false; 0 -> systemDark; else -> true }
     private val bg get() = if (effectiveDark) Color.BLACK else Color.rgb(242, 242, 247)
     private val cardC get() = if (effectiveDark) Color.rgb(30, 30, 30) else Color.WHITE
-    private val accent get() = if (effectiveDark) Color.WHITE else Color.rgb(28, 28, 30) // flat B/W, screenshot language
+    // Color schemes: flat pure-black/white base never changes, only the
+    // single accent follows the scheme (buttons, sliders, nav, handles).
+    private data class Scheme(val name: String, val darkAccent: Int, val lightAccent: Int)
+    private val schemes = listOf(
+        Scheme("经典黑白", Color.WHITE, Color.rgb(28, 28, 30)),
+        Scheme("玫红", Color.rgb(255, 90, 140), Color.rgb(225, 29, 72)),
+        Scheme("迪斯科绿", Color.rgb(30, 215, 96), Color.rgb(18, 160, 70)),
+        Scheme("深蓝", Color.rgb(125, 184, 255), Color.rgb(37, 99, 235)),
+        Scheme("薄荷", Color.rgb(94, 234, 190), Color.rgb(13, 148, 120)),
+        Scheme("葡萄", Color.rgb(196, 168, 255), Color.rgb(124, 58, 237)),
+        Scheme("暖橙", Color.rgb(255, 176, 102), Color.rgb(234, 88, 12)),
+        Scheme("樱花粉", Color.rgb(255, 183, 197), Color.rgb(219, 39, 119)),
+        Scheme("柠檬黄", Color.rgb(250, 224, 90), Color.rgb(202, 138, 4)),
+        Scheme("电光青", Color.rgb(80, 225, 255), Color.rgb(8, 145, 178)))
+    private var schemeIdx = 0
+    private val accent get() = schemes[schemeIdx.coerceIn(0, schemes.lastIndex)]
+        .let { if (effectiveDark) it.darkAccent else it.lightAccent }
     private val buttonC get() = accent
     private val textC get() = if (effectiveDark) Color.rgb(245, 245, 247) else Color.rgb(28, 28, 30)
     private fun luminance(c: Int) = (0.299 * Color.red(c) + 0.587 * Color.green(c) + 0.114 * Color.blue(c)) / 255
@@ -203,7 +219,17 @@ class MainActivity : Activity() {
         et.addTextChangedListener(object : android.text.TextWatcher {
             override fun beforeTextChanged(c: CharSequence?, a: Int, b: Int, d: Int) {}
             override fun onTextChanged(c: CharSequence?, a: Int, b: Int, d: Int) {
-                clear.visibility = if (c.isNullOrEmpty()) View.GONE else View.VISIBLE
+                val show = !c.isNullOrEmpty()
+                if (show && clear.visibility != View.VISIBLE) {
+                    clear.visibility = View.VISIBLE
+                    clear.scaleX = 0.5f; clear.scaleY = 0.5f; clear.alpha = 0f
+                    clear.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(240)
+                        .setInterpolator(OvershootInterpolator(1.8f)).start()
+                } else if (!show && clear.visibility == View.VISIBLE) {
+                    clear.animate().scaleX(0.5f).scaleY(0.5f).alpha(0f).setDuration(160)
+                        .setInterpolator(DecelerateInterpolator(1.6f))
+                        .withEndAction { clear.visibility = View.GONE }.start()
+                }
             }
             override fun afterTextChanged(e: android.text.Editable?) {}
         })
@@ -220,13 +246,14 @@ class MainActivity : Activity() {
     private var res = 1440; private var fps = 60
     private var videoBitrateTier = 1 // 0 流畅 1 主流(默认) 2 高码率 3 极致
     private var audioBitrateKbps = 320 // mainstream AAC tiers 192/256/320, default 320
-    private var accordionExclusive = true // settings toggle, persisted; default on, only 歌曲 open
+    private var accordionExclusive = false // default off: features are never hidden behind folds
     private var normalize = true; private var fade = true
     private var fadeInSec = 1f; private var fadeOutSec = 1.5f
     // Trim （剪切）: keep [trimStartSec, trimEndSec) of the source; trimEndSec<=0 = to end.
     // Preview/export/subtitles all follow the kept range; cut lyrics disappear.
     private var trimStartSec = 0f; private var trimEndSec = 0f
     private var trimSummaryTv: TextView? = null
+    private var trimTimeline: TrimTimelineView? = null
     private var cachedTrimSong: Song? = null; private var cachedTrimKey = ""
     private fun trimRangeNow(): TrimRange =
         trimRange(previewDuration(), trimStartSec.toDouble(), trimEndSec.toDouble())
@@ -253,7 +280,17 @@ class MainActivity : Activity() {
         else "保留 ${fmtTime(r.start)}–${fmtTime(r.end)} · 共 ${fmtTime(r.duration)}" +
             " · 歌词 $kept/${song.cues.size} 句（剪掉 ${song.cues.size - kept} 句）"
     }
-    private fun refreshTrimSummary() { trimSummaryTv?.text = trimSummaryText() }
+    private fun refreshTrimSummary() {
+        trimSummaryTv?.text = trimSummaryText()
+        trimTimeline?.let { tl ->
+            val r = trimRangeNow()
+            tl.duration = previewDuration(); tl.startSec = r.start; tl.endSec = r.end
+            tl.playT = playTime; tl.env = envelope
+            tl.cueTimes = song.cues.map { it.t + offset }
+            tl.accent = if (schemeIdx == 0) Color.rgb(255, 45, 120) else accent
+            tl.fg = textC; tl.dark = dark; tl.invalidate()
+        }
+    }
     /** Apply a new trim range in place (no rebuild): clamp, keep >=1s when possible,
      *  pull the playhead inside the kept range and seek the player there. */
     private fun applyTrim(startSec: Double, endSec: Double) {
@@ -307,11 +344,33 @@ class MainActivity : Activity() {
     // state lives here so switching sub-tabs never rebuilds the whole page.
     private val comm by lazy { CommunityStore(this) }
     private var commSection = -1 // 0广场 1聊天室 2作品 3讨论 4周榜； -1 = restore from store
+    private var commChatDraft = ""
+    // In-place community refresh state: chat box is a fixed-height inner
+    // scroll area; sync only appends new bubbles / swaps body children
+    // without entrance animation or scroll jumps. No full-screen refresh.
+    private var commChatMsgBox: LinearLayout? = null
+    private var commChatScroll: ScrollView? = null
+    private val commChatShown = mutableListOf<ChatMessage>()
+    private var commPaintChips: ((Boolean) -> Unit)? = null
+    private var commFillAccount: (() -> Unit)? = null
+    private var commDice: IntArray? = null // template, spectrum, font, aspect
+    private val commSyncRunnable = object : Runnable {
+        override fun run() {
+            if (tab != 3) return
+            thread {
+                // No change on the server -> touch nothing at all.
+                if (comm.syncFromServer() && comm.lastSyncChanged) runOnUiThread {
+                    if (tab == 3) refreshCommInPlace()
+                }
+            }
+            handler.postDelayed(this, 12_000)
+        }
+    }
     private var commPlazaSort = 0 // 0热门 1最新
     private var commBody: LinearLayout? = null
     private val commExpanded = mutableSetOf<String>()
     private var envelope: FloatArray? = null
-    private var collapsed = mutableSetOf("s2", "s3", "s4") // accordion: one major section open at a time
+    private var collapsed = mutableSetOf<String>() // all generate sections open by default
     private var tapMode = false; private var tapIdx = 0
     private var coverTitles = ""; private var coverBatch = 0
     private var playlistName = ""; private var playlistTracks: List<PlaylistTrack> = emptyList(); private var playlistLink = ""
@@ -373,6 +432,7 @@ class MainActivity : Activity() {
         val r = trimRangeNow()
         timeTv?.text = "${fmtTime(maxOf(0.0, playTime - r.start))} / ${fmtTime(r.duration)}"
         previewWave?.let { it.playT = playTime; it.duration = previewDuration(); it.invalidate() }
+        trimTimeline?.let { it.playT = playTime; it.invalidate() }
         if (!progressScrubbing) {
             previewProgress?.progress =
                 if (r.duration > 0) ((playTime - r.start) / r.duration).toFloat().coerceIn(0f, 1f) else 0f
@@ -478,7 +538,7 @@ class MainActivity : Activity() {
         text = s; isAllCaps = false; textSize = 15.5f; minHeight = dp(52)
         background = if (primary) GlassDrawable(buttonC, dp(25).toFloat(),
             Color.TRANSPARENT, Color.TRANSPARENT) else inset(25)
-        setTextColor(if (primary) (if (dark) Color.BLACK else Color.WHITE) else textC)
+        setTextColor(if (primary) (if (luminance(buttonC) > 0.45) Color.BLACK else Color.WHITE) else textC)
         typeface = Typeface.create("sans-serif-medium", Typeface.BOLD); letterSpacing = 0.01f
         stateListAnimator = null
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) }
@@ -770,12 +830,13 @@ class MainActivity : Activity() {
      *  arrive; the renderer falls back to the nearest fetched line. */
     private fun ensureRealFootage() {
         if (song.title.isEmpty()) return
+        if (style.footageSingle && style.footageImages.any { it != null }) return
         if (style.footageImages.size == song.cues.size &&
             style.footageImages.any { it != null }) return
         val key = song.title + "|" + song.artist + "|" + style.footageStyle
         if (footageLoadingKey == key) return
         footageLoadingKey = key
-        status("AI MV：逐句按歌词情绪找实景图…")
+        status(if (style.footageSingle) "AI MV 单图模式：找一张实景图铺满全曲…" else "AI MV：逐句按歌词情绪找实景图…")
         val songSnap = song; val styleHint = style.footageStyle
         var lastPartialAt = 0L
         thread {
@@ -1280,7 +1341,14 @@ class MainActivity : Activity() {
         }
         parent.addView(c)
     }
-    private fun status(s: String) { runOnUiThread { if (::statusTv.isInitialized) statusTv.text = s } }
+    private fun status(s: String) { runOnUiThread {
+        if (!::statusTv.isInitialized || statusTv.text.toString() == s) return@runOnUiThread
+        statusTv.animate().cancel()
+        statusTv.alpha = 0.25f; statusTv.translationY = dp(4).toFloat()
+        statusTv.text = s
+        statusTv.animate().alpha(1f).translationY(0f).setDuration(280)
+            .setInterpolator(OvershootInterpolator(0.7f)).start()
+    } }
     private val spectrumBuf = FloatArray(64)
     private fun spectrumAt(t: Double): FloatArray? {
         val env = envelope ?: return null
@@ -1345,8 +1413,18 @@ class MainActivity : Activity() {
     /** AI MV is its own bottom tab, not a template: on that tab rendering and
      *  export always use the real-footage montage (26); the 生成 tab keeps
      *  whatever template was picked there. */
-    private fun effectiveStyle(): Style =
-        if (tab == 2) style.copy(template = 26) else style
+    private fun effectiveStyle(): Style {
+        if (tab != 2) return style
+        // Single-image mode: one real image holds the whole song (slow
+        // drift only), lyrics/spectrum still move. Same image replicated
+        // per cue so transitions have nothing to crossfade between.
+        if (style.footageSingle) {
+            val one = style.footageImages.firstOrNull { it != null }
+            if (one != null) return style.copy(template = 26,
+                footageImages = List(maxOf(1, song.cues.size)) { one })
+        }
+        return style.copy(template = 26)
+    }
     private fun updatePreview() {
         val pv = preview ?: return
         if (pv.parent == null) return
@@ -1369,9 +1447,9 @@ class MainActivity : Activity() {
             .putInt("res", res).putInt("fps", fps).putInt("videoBitrateTier", videoBitrateTier).putInt("audioBitrateKbps", audioBitrateKbps).putBoolean("accordionExclusive", accordionExclusive).putBoolean("normalize", normalize).putBoolean("fade", fade)
             .putInt("uiRadius", uiRadius).putBoolean("uiV6", true).putFloat("uiFontScale", uiFontScale)
             .putBoolean("hapticsOn", hapticsOn).putFloat("hapticIntensity", hapticIntensity)
-            .putString("spotifyClientId", spotifyClientId).putString("aiProvider", aiProviderId).putString("aiBaseUrl", aiBaseUrl).putString("aiModel", aiModel).putInt("appearanceMode", appearanceMode).putBoolean("karaoke", style.karaoke)
+            .putString("spotifyClientId", spotifyClientId).putString("aiProvider", aiProviderId).putString("aiBaseUrl", aiBaseUrl).putString("aiModel", aiModel).putInt("appearanceMode", appearanceMode).putInt("schemeIdx", schemeIdx).putBoolean("karaoke", style.karaoke)
             .putInt("template", style.template).putInt("fontFamily", style.fontFamily).putString("footageStyle", style.footageStyle)
-            .putInt("spectrumStyle", style.spectrumStyle).putInt("footageTransition", style.footageTransition)
+            .putInt("spectrumStyle", style.spectrumStyle).putInt("footageTransition", style.footageTransition).putBoolean("footageSingle", style.footageSingle)
             .putBoolean("previewAutoplay", previewAutoplay).putBoolean("previewSticky", previewSticky)
             .putBoolean("showTrans", style.showTrans).putBoolean("showSpectrum", style.showSpectrum)
             .putBoolean("showIntroDots", style.showIntroDots)
@@ -1393,10 +1471,10 @@ class MainActivity : Activity() {
             trimStartSec = sp.getFloat("trimStartSec", 0f); trimEndSec = sp.getFloat("trimEndSec", 0f)
             res = sp.getInt("res", res); fps = sp.getInt("fps", fps)
             videoBitrateTier = sp.getInt("videoBitrateTier", 1).coerceIn(0,3); audioBitrateKbps = sp.getInt("audioBitrateKbps", 320)
-            accordionExclusive = sp.getBoolean("accordionExclusive", true)
+            accordionExclusive = sp.getBoolean("accordionExclusive", false)
             normalize = sp.getBoolean("normalize", normalize); fade = sp.getBoolean("fade", fade)
             uiRadius = sp.getInt("uiRadius", uiRadius); if (!sp.getBoolean("uiV6", false)) { if (uiRadius >= 30) uiRadius = 20 }; uiFontScale = sp.getFloat("uiFontScale", uiFontScale)
-            appearanceMode = sp.getInt("appearanceMode", 1); spotifyClientId = sp.getString("spotifyClientId", "") ?: ""
+            appearanceMode = sp.getInt("appearanceMode", 1); schemeIdx = sp.getInt("schemeIdx", 0).coerceIn(0, 9); spotifyClientId = sp.getString("spotifyClientId", "") ?: ""
             aiBaseUrl = sp.getString("aiBaseUrl", "") ?: ""; aiModel = sp.getString("aiModel", "") ?: ""
             aiProviderId = sp.getString("aiProvider", null)
                 ?: if (aiBaseUrl.isBlank()) "free" else "custom" // migrate pre-preset saves
@@ -1415,7 +1493,7 @@ class MainActivity : Activity() {
                 // 26 (AI MV) is a bottom tab, not a template: migrate old saves.
                 template = sp.getInt("template", 0).takeIf { it in 0..25 || it in 27..32 } ?: 0,
                 spectrumStyle = sp.getInt("spectrumStyle", 0).coerceIn(0, 7),
-                footageTransition = sp.getInt("footageTransition", 0).coerceIn(0, 5),
+                footageTransition = sp.getInt("footageTransition", 0).coerceIn(0, 5), footageSingle = sp.getBoolean("footageSingle", false),
                 fontFamily = sp.getInt("fontFamily", 0), footageStyle = sp.getString("footageStyle", "") ?: "")
         } catch (e: Exception) { }
         Haptics.enabled = hapticsOn; Haptics.intensity = hapticIntensity
@@ -1614,7 +1692,8 @@ class MainActivity : Activity() {
 
         // iOS large title per tab
         val titles = listOf("生成", "歌单", "AI MV", "社区", "我的设置")
-        content.addView(tv("hANDs#dB", 11.5f, true, 120).apply {
+        content.addView(tv("hANDs#dB", 15f, true).apply {
+            setTextColor(Color.rgb(255, 45, 85)) // logo: all red, bold
             letterSpacing = 0.08f
             layoutParams = LinearLayout.LayoutParams(-2, -2)
         })
@@ -1769,13 +1848,24 @@ class MainActivity : Activity() {
             }
         }
         updatePreview(); refreshPlayUi(); ensureFrameLoop()
-        if (savedScroll > 0) scroll.post { scroll.scrollTo(0, savedScroll) }
+        if (savedScroll > 0) {
+            // Restore before the first frame is drawn: post{} lands after
+            // layout, so the page flashed at the top then jumped down.
+            scroll.viewTreeObserver.addOnPreDrawListener(
+                object : android.view.ViewTreeObserver.OnPreDrawListener {
+                    override fun onPreDraw(): Boolean {
+                        scroll.viewTreeObserver.removeOnPreDrawListener(this)
+                        scroll.scrollTo(0, savedScroll)
+                        return true
+                    }
+                })
+        }
     }
     private fun statusText(): String = when {
         song.title.isNotEmpty() -> "${song.title} - ${song.artist} · 歌词 ${song.cues.size} 行 · $transSource"
         tab == 1 -> "粘贴公开歌单链接，点一首直接生成"
         tab == 2 -> "实景混剪：按歌词和曲风找真实素材，不生成图片"
-        tab == 3 -> "社区服务器 · ${comm.baseUrl}"
+        tab == 3 -> "社区 · 广场 / 聊天室 / 作品"
         else -> ""
     }
 
@@ -1783,13 +1873,20 @@ class MainActivity : Activity() {
         section(content, "s1", "1 · 歌曲", if (song.title.isEmpty()) "未生成" else song.title) { c ->
             c.addView(tv("支持网易云 QQ Spotify Apple YouTube", 12.5f, a = 160))
             val (linkWrap, linkEt) = clearableInput("", linkText) { linkText = "" }
+            linkEt.addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(c: CharSequence?, a: Int, b: Int, d: Int) {}
+                override fun onTextChanged(c: CharSequence?, a: Int, b: Int, d: Int) {
+                    linkText = c?.toString() ?: ""
+                }
+                override fun afterTextChanged(e: android.text.Editable?) {}
+            })
             c.addView(linkWrap)
             fun applySong(s: Song) {
                 song = s; style = style.copy(footageImages = emptyList(), footageCredits = emptyList())
                 resetTrim()
                 playTime = max(0.0, (s.cues.firstOrNull()?.t ?: 0.0) - 2.0)
                 previewPlaying = previewAutoplay; previewLastMs = SystemClock.elapsedRealtime()
-                collapsed.addAll(listOf("s2","s3","s4")); collapsed.remove("s1")
+                collapsed.remove("s1") // keep every section open, never hide features
                 transSource = transCoverage(s)
                 status("已生成：${s.title} - ${s.artist}，歌词 ${s.cues.size} 行 · $transSource")
                 buildUi()
@@ -2059,7 +2156,18 @@ class MainActivity : Activity() {
                 // AI MV tab: same flow as 生成, but the picture is always the
                 // real-footage montage — no template picker here.
                 c.addView(fieldLabel("实景素材"))
-                c.addView(tv("逐句按每句歌词的情绪和意思找真实图片/GIF/视频片段（Wikimedia Commons / Openverse 免费授权，有动图优先动图），" +
+                segmented(c, listOf("逐句混剪", "单图模式"), if (style.footageSingle) 1 else 0) { i ->
+                    val single = i == 1
+                    if (single != style.footageSingle) {
+                        style = style.copy(footageSingle = single)
+                        saveSettings(); transitionPreview()
+                        status(if (single) "单图模式：一张实景图铺满全曲" else "逐句混剪：一句一张实景图")
+                        if (song.title.isNotEmpty()) ensureRealFootage()
+                    }
+                }
+                c.addView(tv(if (style.footageSingle)
+                    "单图模式：一张真实图片铺满全曲，画面慢慢漂移，歌词逐句走。AI 只分析关键词，绝不生成图片。"
+                    else "逐句按每句歌词的情绪和意思找真实图片/GIF/视频片段（Wikimedia Commons / Openverse 免费授权，有动图优先动图），" +
                     "AI 只负责分析关键词，绝不生成图片。当前 ${style.footageImages.count { it != null }}/${song.cues.size} 句" +
                     if (style.footageCredits.isNotEmpty()) "，来源已标注。" else "。", 12.5f, a = 150))
                 val fRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -2191,6 +2299,44 @@ class MainActivity : Activity() {
                     start()
                 }
             }
+            // ✂ Trim first and prominent: editor timeline with big handles.
+            c.addView(tv("✂ 剪切", 19f, true).apply {
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) }
+            })
+            val trimTv = tv(trimSummaryText(), 15f, true)
+            trimSummaryTv = trimTv; c.addView(trimTv)
+            c.addView(tv("拖两端把手剪，拖中间整段移动，点空白处跳转。剪掉的段落不进视频，歌词自动删对应句，预览只播保留段。",
+                12.5f, a = 145))
+            val tl = TrimTimelineView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(-1, dp(104))
+                    .apply { topMargin = dp(10); bottomMargin = dp(4) }
+                contentDescription = "剪切时间轴，拖动两端把手"
+                onTrim = { a, b -> applyTrim(a, b) }
+                onSeek = { t ->
+                    playTime = t
+                    player?.seekTo((t * 1000).toInt())
+                    refreshPlayUi(); updatePreview()
+                }
+            }
+            trimTimeline = tl; c.addView(tl); refreshTrimSummary()
+            segmented(c, listOf("全曲", "15 秒", "30 秒", "60 秒", "自定义"),
+                when {
+                    !isTrimmed() -> 0
+                    kotlin.math.abs(trimRangeNow().duration - 15) < 1 -> 1
+                    kotlin.math.abs(trimRangeNow().duration - 30) < 1 -> 2
+                    kotlin.math.abs(trimRangeNow().duration - 60) < 1 -> 3
+                    else -> 4
+                }) { i ->
+                val len = listOf(0, 15, 30, 60, -1)[i]
+                if (len < 0) status("拖时间轴两端把手自定义剪切")
+                else if (len == 0) applyTrim(0.0, 0.0)
+                else applyTrim(trimRangeNow().start, trimRangeNow().start + len)
+            }
+            val trimBtns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            trimBtns.addView(smallBtn("从当前设开始") { applyTrim(playTime, trimRangeNow().end) })
+            trimBtns.addView(smallBtn("到当前设结束") { applyTrim(trimRangeNow().start, playTime) })
+            trimBtns.addView(smallBtn("重置全曲") { applyTrim(0.0, 0.0) })
+            c.addView(trimBtns)
             c.addView(fieldLabel("画质 / 帧率"))
             segmented(c, listOf("720p", "1080p", "2K", "4K"), listOf(720,1080,1440,2160).indexOf(res).coerceAtLeast(0)) {
                 res = listOf(720,1080,1440,2160)[it]; refreshExportSpec()
@@ -2207,33 +2353,6 @@ class MainActivity : Activity() {
             segmented(c, listOf("192k", "256k", "320k"), listOf(192,256,320).indexOf(audioBitrateKbps).coerceAtLeast(0)) {
                 audioBitrateKbps = listOf(192,256,320)[it]; refreshExportSpec()
             }
-            c.addView(fieldLabel("剪切"))
-            val trimTv = tv(trimSummaryText(), 13f, a = 160)
-            trimSummaryTv = trimTv; c.addView(trimTv)
-            c.addView(tv("剪掉的段落不进视频，歌词自动删掉对应句，时长按保留段算。预览也只播保留段。", 12f, a = 145))
-            segmented(c, listOf("全曲", "15 秒", "30 秒", "60 秒", "自定义"),
-                when {
-                    !isTrimmed() -> 0
-                    kotlin.math.abs(trimRangeNow().duration - 15) < 1 -> 1
-                    kotlin.math.abs(trimRangeNow().duration - 30) < 1 -> 2
-                    kotlin.math.abs(trimRangeNow().duration - 60) < 1 -> 3
-                    else -> 4
-                }) { i ->
-                val len = listOf(0, 15, 30, 60, -1)[i]
-                if (len < 0) { /* 自定义：用下面滑杆 */ }
-                else if (len == 0) applyTrim(0.0, 0.0)
-                else applyTrim(trimRangeNow().start, trimRangeNow().start + len)
-            }
-            val trimMax = maxOf(60f, previewDuration().toFloat())
-            slider(c, "开始剪切点", trimStartSec, 0f, trimMax,
-                { fmtTime(it.toDouble()) }) { applyTrim(it.toDouble(), trimEndSec.toDouble()) }
-            slider(c, "结束剪切点", trimRangeNow().end.toFloat(), 0f, trimMax,
-                { fmtTime(it.toDouble()) }) { applyTrim(trimStartSec.toDouble(), it.toDouble()) }
-            val trimBtns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            trimBtns.addView(smallBtn("从当前设开始") { applyTrim(playTime, trimEndSec.toDouble()) })
-            trimBtns.addView(smallBtn("到当前设结束") { applyTrim(trimStartSec.toDouble(), playTime) })
-            trimBtns.addView(smallBtn("重置全曲") { applyTrim(0.0, 0.0) })
-            c.addView(trimBtns)
             c.addView(btn("⤓  生成视频并保存", true) { exportVideo() })
             c.addView(tv("保存到系统「下载」。", 12f, a = 145))
             c.addView(fieldLabel("其他导出"))
@@ -2572,7 +2691,7 @@ class MainActivity : Activity() {
                                 song = s; style = style.copy(footageImages = emptyList(), footageCredits = emptyList()); resetTrim(); tab = 0
                                 playTime = max(0.0, (s.cues.firstOrNull()?.t ?: 0.0) - 2.0)
                                 previewPlaying = previewAutoplay; previewLastMs = SystemClock.elapsedRealtime()
-                                collapsed.addAll(listOf("s2","s3","s4")); collapsed.remove("s1") // after generate, 歌曲 stays open; transSource = transCoverage(s)
+                                collapsed.remove("s1") // keep every section open, never hide features // after generate, 歌曲 stays open; transSource = transCoverage(s)
                                 status("已生成：${s.title} - ${s.artist}，歌词 ${s.cues.size} 行")
                                 buildUi(animate = true, preserveScroll = false)
                             }
@@ -2783,12 +2902,14 @@ class MainActivity : Activity() {
 
     private fun tabCommunity() {
         if (commSection < 0) commSection = comm.section.coerceIn(0, 5)
-        // Direct-connect default backend: pull real plaza/works/chat, refresh in place.
+        // Auto-sync: pull now, then every 12s while the community tab is open.
         thread {
-            if (comm.syncFromServer()) runOnUiThread {
-                if (tab == 3) { fillCommBody(); status("社区已同步") }
+            if (comm.syncFromServer() && comm.lastSyncChanged) runOnUiThread {
+                if (tab == 3) refreshCommInPlace()
             }
         }
+        handler.removeCallbacks(commSyncRunnable)
+        handler.postDelayed(commSyncRunnable, 12_000)
         commAccountCard()
         // sub-section chips
         val labels = listOf("广场", "聊天室", "作品", "讨论", "周榜", "编辑器")
@@ -2826,24 +2947,18 @@ class MainActivity : Activity() {
             pressAnim(chip)
             chip.setOnClickListener {
                 if (commSection == i) return@setOnClickListener
-                Haptics.selection(this)
-                commSection = i; comm.section = i
-                paintChips(animate = true)
                 chip.animate().scaleX(1.07f).scaleY(1.07f).setDuration(150)
                     .setInterpolator(OvershootInterpolator(1.6f))
                     .withEndAction {
                         chip.animate().scaleX(1f).scaleY(1f).setDuration(220)
                             .setInterpolator(OvershootInterpolator(1.2f)).start()
                     }.start()
-                val body = commBody ?: return@setOnClickListener
-                body.animate().cancel()
-                body.animate().alpha(0f).translationY(dp(10).toFloat()).setDuration(140)
-                    .setInterpolator(DecelerateInterpolator(1.8f))
-                    .withEndAction { fillCommBody() }.start()
+                commSwitchSection(i)
             }
             chips.add(chip); chipRow.addView(chip)
         }
         paintChips(animate = false)
+        commPaintChips = { animate -> paintChips(animate) }
         val chipScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(16) }
@@ -2870,15 +2985,15 @@ class MainActivity : Activity() {
         }
         headRow.addView(dot)
         val headTitle = tv(
-            "社区服务器 · ${comm.baseUrl}",
+            "☁ 云端社区",
             15f, true)
         headRow.addView(headTitle)
         c.addView(headRow)
         val headDesc = tv(
             if (comm.serverConfigured)
-                "已直连社区服务器：广场、作品、聊天室、点赞、账号都会同步。没网时先存本机，下次打开社区自动拉取。"
+                "☁ 已连接 · 广场、作品、聊天室自动同步。"
             else
-                "当前未连接服务器：只显示你本机的发布和消息。填回默认地址 https://hands-community.go.altare.global 就能同步。",
+                "☁ 未连接 · 连上后自动同步。",
             12.5f, a = 150).apply {
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) }
         }
@@ -2902,7 +3017,7 @@ class MainActivity : Activity() {
                     layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
                 }
                 col.addView(tv(comm.displayName, 16f, true))
-                col.addView(tv("社区账号 · 已同步服务器", 12f, a = 140))
+                col.addView(tv("社区账号 · ☁ 已同步", 12f, a = 140))
                 row.addView(col)
                 row.addView(smallBtn("退出登录") {
                     comm.logout(); Haptics.toggleOff(this)
@@ -2955,7 +3070,7 @@ class MainActivity : Activity() {
                 }.apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f) })
                 accountBox.addView(btnRow)
                 accountBox.addView(tv(
-                    "不用邮箱、不用手机号。只要用户名+密码，注册/登录同步到社区服务器。",
+                    "不用邮箱、不用手机号。只要用户名+密码，注册/登录同步到云端。",
                     12f, a = 140).apply {
                     layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
                 })
@@ -2964,11 +3079,11 @@ class MainActivity : Activity() {
             accountBox.animate().alpha(1f).translationY(0f).setDuration(300)
                 .setInterpolator(OvershootInterpolator(0.7f)).start()
         }
+        commFillAccount = { fillAccount() }
         fillAccount()
 
         // future backend address
-        c.addView(fieldLabel("社区服务器（已直连）"))
-        c.addView(tv(comm.baseUrl, 13f, a = 160))
+        c.addView(fieldLabel("☁ 云端"))
         val resultTv = tv("", 12.5f, a = 150).apply {
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
         }
@@ -2979,7 +3094,8 @@ class MainActivity : Activity() {
                 val ok = comm.syncFromServer()
                 runOnUiThread {
                     resultTv.text = if (ok) "已同步广场/作品/聊天室" else "同步失败，检查网络"
-                    status(resultTv.text.toString()); if (ok) fillCommBody()
+                    status(resultTv.text.toString())
+                    if (ok && comm.lastSyncChanged) refreshCommInPlace()
                 }
             }
         })
@@ -2989,7 +3105,7 @@ class MainActivity : Activity() {
             thread {
                 val msg = try {
                     val r = api.health()
-                    "连接成功：${api.baseUrl}/api/health 返回 ${r.toString().take(80)}"
+                    "☁ 连接成功"
                 } catch (e: Exception) {
                     "连接失败：${e.message}"
                 }
@@ -3000,8 +3116,9 @@ class MainActivity : Activity() {
         c.addView(resultTv)
     }
 
-    private fun fillCommBody() {
+    private fun fillCommBody(animateEntrance: Boolean = true) {
         val body = commBody ?: return
+        body.animate().cancel()
         body.removeAllViews()
         body.alpha = 1f; body.translationY = 0f
         when (commSection) {
@@ -3012,7 +3129,9 @@ class MainActivity : Activity() {
             4 -> commWeekly(body)
             else -> commEditor(body)
         }
-        // staggered nonlinear entrance, in place
+        if (!animateEntrance) return
+        // staggered nonlinear entrance, in place (section switches only;
+        // background sync never replays this — that was the full-screen flash)
         for (i in 0 until body.childCount) {
             val child = body.getChildAt(i)
             child.alpha = 0f; child.translationY = dp(16).toFloat()
@@ -3020,6 +3139,76 @@ class MainActivity : Activity() {
                 .setStartDelay(min(i * 50L, 300L)).setDuration(360)
                 .setInterpolator(OvershootInterpolator(0.65f)).start()
         }
+    }
+
+    /** Switch community sub-section in place: chips repaint + body crossfade.
+     *  Never rebuilds the whole page (account card / nav stay put). */
+    private fun commSwitchSection(i: Int) {
+        if (commSection == i) { fillCommBody(animateEntrance = false); return }
+        Haptics.selection(this)
+        commSection = i; comm.section = i
+        commPaintChips?.invoke(true)
+        val body = commBody ?: return
+        body.animate().cancel()
+        body.animate().alpha(0f).translationY(dp(10).toFloat()).setDuration(140)
+            .setInterpolator(DecelerateInterpolator(1.8f))
+            .withEndAction {
+                fillCommBody(animateEntrance = true)
+                scrollView?.post { scrollView?.smoothScrollTo(0, 0) }
+            }.start()
+    }
+
+    /** Background-sync refresh: swap only what changed, keep scroll/draft.
+     *  Chat appends new bubbles inside its fixed box; editor is never
+     *  touched (would eat the draft); typing in a reply box defers. */
+    private fun refreshCommInPlace() {
+        if (tab != 3 || commBody == null) return
+        if (commSection == 5) return
+        if (commSection == 1 && commChatMsgBox != null) { refreshChatBox(); return }
+        if (currentFocus is EditText) return
+        val y = scrollView?.scrollY ?: 0
+        fillCommBody(animateEntrance = false)
+        scrollView?.post { scrollView?.scrollTo(0, y) }
+    }
+
+    /** Diff-append chat bubbles: server copy of my pending message replaces
+     *  the local one in the shown list instead of adding a second bubble. */
+    private fun refreshChatBox() {
+        val box = commChatMsgBox ?: return
+        val msgs = comm.messages().takeLast(120)
+        val shownIds = commChatShown.map { it.id }.toSet()
+        val fresh = mutableListOf<ChatMessage>()
+        for (m in msgs) {
+            if (m.id in shownIds) continue
+            val dupIdx = commChatShown.indexOfFirst { s ->
+                s.author == m.author && s.text == m.text &&
+                    kotlin.math.abs(s.createdAt - m.createdAt) <= 300_000
+            }
+            if (dupIdx >= 0) commChatShown[dupIdx] = m else fresh.add(m)
+        }
+        val removed = commChatShown.any { s -> msgs.none { it.id == s.id } }
+        if (fresh.isEmpty() && !removed) return
+        if (removed && fresh.isEmpty()) {
+            // e.g. cleared: rebuild only the inside of the chat box
+            box.removeAllViews(); commChatShown.clear()
+            for (m in msgs) { box.addView(commBubble(m)); commChatShown.add(m) }
+            return
+        }
+        val sc = commChatScroll
+        val nearBottom = sc == null || sc.getChildAt(0) == null ||
+            sc.scrollY + sc.height >= sc.getChildAt(0).height - dp(120)
+        for (m in fresh) {
+            val bubble = commBubble(m)
+            box.addView(bubble); commChatShown.add(m)
+            bubble.alpha = 0f; bubble.translationY = dp(12).toFloat()
+            bubble.animate().alpha(1f).translationY(0f).setDuration(320)
+                .setInterpolator(OvershootInterpolator(0.8f)).start()
+        }
+        // cap: drop oldest bubbles so the box never grows without bound
+        while (commChatShown.size > 120 && box.childCount > 0) {
+            box.removeViewAt(0); commChatShown.removeAt(0)
+        }
+        if (nearBottom) sc?.post { sc.fullScroll(View.FOCUS_DOWN) }
     }
 
     private fun commSectionHeader(parent: LinearLayout, title: String, actionLabel: String?,
@@ -3200,7 +3389,12 @@ class MainActivity : Activity() {
             rowView.animate().alpha(1f).translationY(0f).setDuration(320)
                 .setInterpolator(OvershootInterpolator(0.8f)).start()
             replyLabel.text = "讨论 ${comm.replyCount(post)}"
-            et.setText("")
+            et.setText(""); commChatDraft = ""
+            // pull the server copy back so local+server dedupe to one bubble
+            handler.postDelayed({
+                thread { if (comm.syncFromServer() && comm.lastSyncChanged) runOnUiThread {
+                    if (tab == 3) refreshCommInPlace() } }
+            }, 1500)
             Haptics.success(this)
             status("回复已存本机")
         }.apply { layoutParams = LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) } })
@@ -3286,9 +3480,8 @@ class MainActivity : Activity() {
                     try {
                         val t = EditorTemplate.fromJson(org.json.JSONObject(post.layoutJson))
                         comm.saveEditorDraft(t.copy(id = "draft"))
-                        commSection = 5; comm.section = 5
                         status("已载入编辑器：${t.name}")
-                        buildUi(animate = true, preserveScroll = false)
+                        commSwitchSection(5)
                     } catch (e: Exception) { status("布局解析失败") }
                 }.apply { layoutParams = LinearLayout.LayoutParams(-2, -2) })
             }
@@ -3326,7 +3519,7 @@ class MainActivity : Activity() {
             }
         })
         sheet.addView(tv(heading, 18f, true))
-        sheet.addView(tv("以 ${comm.displayName} 发布 · 同步到社区服务器", 12.5f, a = 145).apply {
+        sheet.addView(tv("以 ${comm.displayName} 发布 · 同步到云端", 12.5f, a = 145).apply {
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) }
         })
         val titleEt = input(titleHint, initialTitle)
@@ -3375,6 +3568,79 @@ class MainActivity : Activity() {
     private fun commScore(post: CommunityPost): Int =
         comm.likeCount(post) + comm.replyCount(post) * 4
 
+    /** Fun card borrowed from similar tools (Rotor/Kapwing random looks,
+     *  music-battle daily themes): a daily challenge theme that rotates by
+     *  date + an inspiration dice that rolls template/spectrum/font/aspect
+     *  and applies it in place. Everything animates locally, no rebuild. */
+    private fun commFunCard(body: LinearLayout) {
+        val themes = listOf(
+            "下雨天一个人听的歌", "凌晨三点的歌", "夏天骑车吹风的歌", "开口第一句就抓人的歌",
+            "老歌新听：20 年前的歌", "迪斯科复兴之夜", "失恋但要跳舞的歌", "城市夜景配乐",
+            "一首歌讲一个故事", "副歌必须大合唱", "冷门小众宝藏", "电影片尾曲气质",
+            "起床第一首提神歌", "只用黑白画面剪一首")
+        val day = System.currentTimeMillis() / 86_400_000L
+        val theme = themes[(day % themes.size).toInt()]
+        val c = card(); body.addView(c)
+        c.addView(tv("今日挑战", 12.5f, true, 150).apply { letterSpacing = 0.1f })
+        c.addView(tv(theme, 19f, true).apply {
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(5) }
+        })
+        c.addView(tv("剪一首贴题的发到作品页，明天换题。灵感不够就摇骰子，随机配一套版式。",
+            12.5f, a = 145).apply {
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(5) }
+        })
+        val diceTv = tv(
+            commDice?.let { "⚄ ${commTemplateName(it[0])} · ${commSpectrumName(it[1])} · " +
+                "${fontCats.flatMap { f -> f.second }.firstOrNull { f -> f.id == it[2] }?.label ?: "黑体"} · ${commAspectName(it[3])}" }
+                ?: "⚄ 还没摇，点下面试试手气",
+            14.5f, true).apply {
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) }
+        }
+        c.addView(diceTv)
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) }
+        }
+        row.addView(smallBtn("⚄ 摇灵感") {
+            Haptics.selection(this)
+            val templates = templateCats.flatMap { it.second }.map { it.third }
+            val fonts = listOf(0, 1, 2, 3, 4, 5)
+            var ticks = 0
+            val roll = object : Runnable {
+                override fun run() {
+                    val t = templates.random(); val sp = (0..7).random()
+                    val f = fonts.random(); val a = (0..2).random()
+                    diceTv.text = "⚄ ${commTemplateName(t)} · ${commSpectrumName(sp)} · " +
+                        "${fontCats.flatMap { it.second }.firstOrNull { it.id == f }?.label ?: "黑体"} · ${commAspectName(a)}"
+                    diceTv.translationY = dp(if (ticks % 2 == 0) -2 else 2).toFloat()
+                    if (++ticks < 9) handler.postDelayed(this, 55L + ticks * 22L)
+                    else {
+                        commDice = intArrayOf(t, sp, f, a)
+                        diceTv.translationY = 0f
+                        diceTv.animate().scaleX(1.06f).scaleY(1.06f).setDuration(150)
+                            .setInterpolator(OvershootInterpolator(1.8f))
+                            .withEndAction {
+                                diceTv.animate().scaleX(1f).scaleY(1f).setDuration(220)
+                                    .setInterpolator(OvershootInterpolator(1.2f)).start()
+                            }.start()
+                        Haptics.success(this@MainActivity)
+                    }
+                }
+            }
+            handler.post(roll)
+        })
+        row.addView(smallBtn("应用去生成") {
+            val d = commDice
+            if (d == null) { Haptics.error(this); status("先摇一次灵感"); return@smallBtn }
+            style = style.copy(template = d[0], spectrumStyle = d[1], showSpectrum = true,
+                fontFamily = d[2], aspect = d[3], vertical = d[3] == 1)
+            saveSettings(); Haptics.success(this)
+            status("灵感已应用：${commTemplateName(d[0])}，去生成页看预览")
+            tab = 0; buildUi(animate = true, preserveScroll = false)
+        }.apply { layoutParams = LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) } })
+        c.addView(row)
+    }
+
     // ---- 广场 · 模板分享 ----
     private fun commPlaza(body: LinearLayout) {
         commSectionHeader(body, "模板分享广场", "＋ 发布当前模板") {
@@ -3397,9 +3663,10 @@ class MainActivity : Activity() {
                 comm.addPost(post)
                 Haptics.success(this)
                 status("模板已发布到广场")
-                fillCommBody()
+                refreshCommInPlace()
             }
         }
+        commFunCard(body)
         // weekly picks strip
         val picks = comm.allPosts().filter { it.kind != 2 }
             .sortedByDescending { commScore(it) }.take(3)
@@ -3414,9 +3681,7 @@ class MainActivity : Activity() {
             headRow.addView(tv("查看周榜 ›", 13f, true, 160).apply {
                 setPadding(dp(8), dp(6), dp(8), dp(6))
                 setOnClickListener {
-                    Haptics.selection(this@MainActivity)
-                    commSection = 4; comm.section = 4
-                    buildUi(animate = true, preserveScroll = false)
+                    commSwitchSection(4)
                 }
             })
             body.addView(headRow)
@@ -3437,10 +3702,7 @@ class MainActivity : Activity() {
                 })
                 pressAnim(mini)
                 mini.setOnClickListener {
-                    Haptics.selection(this)
-                    commSection = if (post.kind == 1) 2 else 0
-                    comm.section = commSection
-                    buildUi(animate = true, preserveScroll = false)
+                    commSwitchSection(if (post.kind == 1) 2 else 0)
                 }
                 strip.addView(mini)
             }
@@ -3498,8 +3760,7 @@ class MainActivity : Activity() {
         paintSort()
         sortRow.addView(Space(this).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
         sortRow.addView(smallBtn("去编辑器做模板") {
-            commSection = 5; comm.section = 5
-            buildUi(animate = true, preserveScroll = false)
+            commSwitchSection(5)
         }.apply { layoutParams = LinearLayout.LayoutParams(-2, -2) })
         body.addView(sortRow)
         body.addView(listBox)
@@ -3512,22 +3773,68 @@ class MainActivity : Activity() {
             comm.clearMyMessages()
             Haptics.toggleOff(this)
             status("我的聊天记录已清空")
-            fillCommBody()
+            refreshChatBox()
         }
-        body.addView(tv("真多人聊天室：消息同步到社区服务器。打开社区会自动拉取最新消息。",
+        body.addView(tv("真多人聊天室：消息同步到云端，新消息只往聊天框里加，不刷整页。",
             12.5f, a = 145).apply {
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) }
         })
-        val msgBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        for (msg in comm.messages()) msgBox.addView(commBubble(msg))
-        body.addView(msgBox)
+        // Fixed-height chat box: messages scroll inside it, the page and
+        // the input row never grow with the conversation. Latest 120 shown.
+        val allMsgs = comm.messages()
+        val shownMsgs = allMsgs.takeLast(120)
+        val msgBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(14), dp(14), dp(4))
+        }
+        commChatShown.clear(); commChatShown.addAll(shownMsgs)
+        if (allMsgs.size > shownMsgs.size)
+            msgBox.addView(tv("只显示最近 ${shownMsgs.size} 条", 11.5f, a = 120).apply {
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) }
+            })
+        if (shownMsgs.isEmpty())
+            msgBox.addView(tv("还没有消息，来聊第一句。", 13.5f, a = 140).apply {
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(24) }
+            })
+        for (msg in shownMsgs) msgBox.addView(commBubble(msg))
+        val boxH = min(dp(460), (resources.displayMetrics.heightPixels * 0.52f).toInt())
+        val chatScroll = ScrollView(this).apply {
+            background = glass(cardC, uiRadius, if (dark) 238 else 248)
+            isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            layoutParams = LinearLayout.LayoutParams(-1, boxH)
+            addView(msgBox)
+            // inner box wins touch over the outer page scroll
+            setOnTouchListener { _, e ->
+                when (e.actionMasked) {
+                    MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE ->
+                        scrollView?.requestDisallowInterceptTouchEvent(true)
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                        scrollView?.requestDisallowInterceptTouchEvent(false)
+                }
+                false
+            }
+        }
+        commChatMsgBox = msgBox; commChatScroll = chatScroll
+        body.addView(chatScroll)
+        chatScroll.post { chatScroll.fullScroll(View.FOCUS_DOWN) }
         val inputRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) }
         }
-        val et = input("说点什么…", "").apply {
+        val et = input("说点什么…", commChatDraft).apply {
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun afterTextChanged(s: android.text.Editable?) {
+                    commChatDraft = s?.toString() ?: ""
+                }
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            })
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
             minHeight = dp(48)
+            maxLines = 3 // input box caps at 3 lines, never expands forever
         }
         inputRow.addView(et)
         val sendBtn = btn("发送", true) { }
@@ -3541,15 +3848,19 @@ class MainActivity : Activity() {
             val msg = ChatMessage("m${System.currentTimeMillis()}", comm.displayName,
                 text, System.currentTimeMillis(), mine = true)
             comm.addMessage(msg)
+            if (commChatShown.isEmpty()) msgBox.removeAllViews() // drop empty hint
             val bubble = commBubble(msg)
-            msgBox.addView(bubble)
+            msgBox.addView(bubble); commChatShown.add(msg)
+            while (commChatShown.size > 120 && msgBox.childCount > 0) {
+                msgBox.removeViewAt(0); commChatShown.removeAt(0)
+            }
             bubble.alpha = 0f; bubble.translationY = dp(14).toFloat()
             bubble.scaleX = 0.96f; bubble.scaleY = 0.96f
             bubble.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f)
                 .setDuration(360).setInterpolator(OvershootInterpolator(0.8f)).start()
             et.setText("")
             Haptics.success(this)
-            scrollView?.post { scrollView?.fullScroll(View.FOCUS_DOWN) }
+            commChatScroll?.post { commChatScroll?.fullScroll(View.FOCUS_DOWN) }
         }
         inputRow.addView(sendBtn)
         body.addView(inputRow)
@@ -3617,7 +3928,7 @@ class MainActivity : Activity() {
                 scrollView?.post { scrollView?.smoothScrollTo(0, 0) }
             }
         }
-        body.addView(tv("大家用 hANDs#dB 剪的歌词视频，来自社区服务器。",
+        body.addView(tv("大家用 hANDs#dB 剪的歌词视频，来自云端社区。",
             12.5f, a = 145).apply {
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) }
         })
@@ -3685,9 +3996,7 @@ class MainActivity : Activity() {
         val heroReplies = commRepliesBox(hero, heroLabel)
         commActions(heroCard, hero, heroReplies, heroLabel) { row ->
             row.addView(smallBtn(if (hero.kind == 0) "去广场看" else "去作品看") {
-                commSection = if (hero.kind == 0) 0 else 2
-                comm.section = commSection
-                buildUi(animate = true, preserveScroll = false)
+                commSwitchSection(if (hero.kind == 0) 0 else 2)
             }.apply { layoutParams = LinearLayout.LayoutParams(-2, -2) })
         }
         heroCard.addView(heroReplies)
@@ -3747,10 +4056,7 @@ class MainActivity : Activity() {
             rowCard.addView(likeBox)
             pressAnim(rowCard)
             rowCard.setOnClickListener {
-                Haptics.selection(this)
-                commSection = if (post.kind == 0) 0 else 2
-                comm.section = commSection
-                buildUi(animate = true, preserveScroll = false)
+                commSwitchSection(if (post.kind == 0) 0 else 2)
             }
             body.addView(rowCard)
         }
@@ -3955,7 +4261,7 @@ class MainActivity : Activity() {
                     comm.saveEditorDraft(t.copy(id = "draft",
                         elements = t.elements.map { it.copy() }.toMutableList()))
                     Haptics.selection(this); status("已载入「${t.name}」")
-                    fillCommBody()
+                    fillCommBody(animateEntrance = false)
                 }.apply { layoutParams = LinearLayout.LayoutParams(-2, -2) })
                 rowCard.addView(smallBtn("分享到广场") {
                     if (!commRequireAccount()) return@smallBtn
@@ -3968,9 +4274,8 @@ class MainActivity : Activity() {
                         aspect = t.aspect, mine = true, layoutJson = t.layoutJson())
                     comm.addPost(post)
                     Haptics.success(this)
-                    status("已分享到本机广场")
-                    commSection = 0; comm.section = 0
-                    buildUi(animate = true, preserveScroll = false)
+                    status("已分享到广场")
+                    commSwitchSection(0)
                 }.apply { layoutParams = LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(6) } })
                 rowCard.addView(smallBtn("删除") {
                     comm.deleteTemplate(t.id)
@@ -4004,14 +4309,13 @@ class MainActivity : Activity() {
                 aspect = draft.aspect, mine = true, layoutJson = draft.layoutJson())
             comm.addPost(post)
             Haptics.success(this)
-            status("已分享到本机广场")
-            commSection = 0; comm.section = 0
-            buildUi(animate = true, preserveScroll = false)
+            status("已分享到广场")
+            commSwitchSection(0)
         })
         editorBtnRow.addView(smallBtn("重置画布") {
             comm.saveEditorDraft(EditorTemplate.defaultDraft())
             Haptics.toggleOff(this); status("画布已重置")
-            fillCommBody()
+            fillCommBody(animateEntrance = false)
         })
         body.addView(editorBtnRow)
         body.addView(tv("我的模板", 16f, true).apply {
@@ -4031,7 +4335,7 @@ class MainActivity : Activity() {
             settingsRow(g2, "◉", "震动与预览", if (hapticsOn) "震动开" else "震动关", "haptics")
             settingsRow(g2, "▤", "草稿", if (song.title.isEmpty()) "无" else song.title, "draft")
             settingsRow(g2, "✦", "AI 接口", if (aiConfig().valid) "${aiProvider(aiProviderId).label} · $aiModel" else "免费接口", "ai")
-            settingsRow(g2, "ⓘ", "关于", "0.1.4", "about", last = true)
+            settingsRow(g2, "ⓘ", "关于", "0.1.5.2", "about", last = true)
             return
         }
         when (page) {
@@ -4043,7 +4347,47 @@ class MainActivity : Activity() {
                     appearanceMode = it; saveSettings()
                     content.post { buildUi() }
                 }
-                c.addView(tv("深色为纯黑底。界面只有黑、白、灰和一个强调色。", 12.5f, a = 145))
+                c.addView(tv("深色为纯黑底。底色不变，只换一个强调色：按钮、滑杆、导航、剪切把手都跟随。", 12.5f, a = 145))
+                c.addView(fieldLabel("配色方案"))
+                val schemeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                val schemeDots = mutableListOf<TextView>()
+                fun paintSchemes() {
+                    schemeDots.forEachIndexed { i, dot ->
+                        val sel = i == schemeIdx
+                        val col = if (dark) schemes[i].darkAccent else schemes[i].lightAccent
+                        dot.background = glass(col, 22)
+                        dot.text = if (sel) "✓" else ""
+                        dot.setTextColor(if (luminance(col) > 0.45) Color.BLACK else Color.WHITE)
+                        dot.animate().scaleX(if (sel) 1.12f else 1f)
+                            .scaleY(if (sel) 1.12f else 1f).setDuration(220)
+                            .setInterpolator(OvershootInterpolator(1.4f)).start()
+                    }
+                }
+                schemes.forEachIndexed { i, scheme ->
+                    val dot = tv("", 15f, true).apply {
+                        gravity = Gravity.CENTER
+                        contentDescription = "配色 ${scheme.name}"
+                        layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
+                            .apply { rightMargin = dp(8) }
+                    }
+                    pressAnim(dot)
+                    dot.setOnClickListener {
+                        if (schemeIdx == i) return@setOnClickListener
+                        Haptics.selection(this)
+                        schemeIdx = i; saveSettings(); paintSchemes()
+                        status("配色：${scheme.name}")
+                        // repaint in place: rebuild only this page's colors
+                        content.post { buildUi(animate = false, preserveScroll = true) }
+                    }
+                    schemeDots.add(dot); schemeRow.addView(dot)
+                }
+                paintSchemes()
+                c.addView(HorizontalScrollView(this).apply {
+                    isHorizontalScrollBarEnabled = false
+                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) }
+                    addView(schemeRow)
+                })
+                c.addView(tv("当前：${schemes[schemeIdx].name}", 12.5f, a = 150))
                 slider(c, "圆角", uiRadius.toFloat(), 12f, 36f, { "%.0f".format(it) }) { uiRadius = it.toInt() }
                 slider(c, "界面字号", uiFontScale, 0.85f, 1.2f, { "%.0f%%".format(it * 100) }) { uiFontScale = it }
             }
@@ -4222,7 +4566,7 @@ class MainActivity : Activity() {
                 subHeader("关于")
                 val c = card(); content.addView(c)
                 c.addView(tv("hANDs#dB", 20f, true))
-                c.addView(tv("版本 0.1.5\nKotlin 原生，Whisper 本地对齐：tiny 内置，base/small 首次下载后离线。\n强制对齐 + 逐词时间戳，歌词语言自动识别。\n音频本地上传，不提供在线下载。\n默认纯黑底 · 2K 60fps · 大封面 · 翻译+频谱 · 水印 @hANDs_dB", 13.5f, a = 170))
+                c.addView(tv("版本 0.1.5.2\nKotlin 原生，Whisper 本地对齐：tiny 内置，base/small 首次下载后离线。\n强制对齐 + 逐词时间戳，歌词语言自动识别。\n音频本地上传，不提供在线下载。\n默认纯黑底 · 2K 60fps · 大封面 · 翻译+频谱 · 水印 @hANDs_dB", 13.5f, a = 170))
             }
         }
     }
@@ -4276,7 +4620,7 @@ class MainActivity : Activity() {
                                 seekTo((playTime.coerceIn(0.0, p.duration) * 1000).toInt())
                                 if (wasPlaying) start()
                             }
-                            previewPlaying = false; collapsed.addAll(listOf("s1","s3","s4")); collapsed.remove("s2")
+                            previewPlaying = false; collapsed.remove("s2")
                             status("音频已载入 ${audioName} ${"%.0f".format(p.duration)}s，预览带声音，可在第 2 步对齐")
                             buildUi()
                         } else status("音频解码失败")
@@ -4292,7 +4636,7 @@ class MainActivity : Activity() {
                         if (bmp != null) {
                             val bytes = comm.setAvatarFromBitmap(bmp)
                             status("头像已上传（压缩到约 ${bytes / 1024} KB）")
-                            buildUi()
+                            if (tab == 3) commFillAccount?.invoke() else buildUi()
                         } else status("头像读取失败")
                     }
                 } catch (e: Exception) { runOnUiThread { status("头像读取失败") } }

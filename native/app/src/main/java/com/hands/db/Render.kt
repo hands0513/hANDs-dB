@@ -24,6 +24,7 @@ data class Style(
     var footageCredits: List<String> = emptyList(), // credit line per lyric line image
     var footageStyle: String = "", // real-footage style preset/custom (selection + grade)
     var footageTransition: Int = 0, // AI MV line transition: 0 auto-rotate 1 crossfade 2 zoom 3 pan 4 slide 5 blur dissolve
+    var footageSingle: Boolean = false, // AI MV single-image mode: one real image for the whole song
     var template: Int = 0, // see drawTemplate list; 0 = classic large cover (default)
     var fontFamily: Int = 0, // 0 sans 1 serif 2 mono 3 rounded 4 handwriting 5 condensed
     var spectrumStyle: Int = 0 // 0经典柱 1镜像柱 2波形线 3圆点 4阶梯块 5霓虹线 6双色渐变柱 7环形波点

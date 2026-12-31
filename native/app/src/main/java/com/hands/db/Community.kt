@@ -108,15 +108,17 @@ data class CommunityReply(val postId: String, val author: String, val text: Stri
     }
 }
 
-data class ChatMessage(val id: String, val author: String, val text: String, val createdAt: Long, val mine: Boolean = false, val authorAvatar: String = "") {
+data class ChatMessage(val id: String, val author: String, val text: String, val createdAt: Long, val mine: Boolean = false, val authorAvatar: String = "", val clientId: String = "") {
     fun toJson(): JSONObject = JSONObject().apply {
-        put("id", id); put("author", author); put("text", text)
+        put("id", id); put("clientMsgId", id); put("clientId", clientId)
+        put("author", author); put("text", text)
         put("createdAt", createdAt); put("mine", mine); put("authorAvatar", authorAvatar)
     }
     companion object {
         fun fromJson(o: JSONObject) = ChatMessage(
             o.optString("id"), o.optString("author"), o.optString("text"),
-            o.optLong("createdAt"), o.optBoolean("mine"), o.optString("authorAvatar"))
+            o.optLong("createdAt"), o.optBoolean("mine"), o.optString("authorAvatar"),
+            o.optString("clientId"))
     }
 }
 
@@ -150,6 +152,14 @@ class CommunityStore(ctx: Context) {
     var avatarBase64: String
         get() = prefs.getString("avatarBase64", "") ?: ""
         set(v) { prefs.edit().putString("avatarBase64", v).apply() }
+    /** Stable per-device id stamped on sent chat messages so our own
+     *  server copies can be recognised (right side) and deduped. */
+    val clientId: String get() {
+        var v = prefs.getString("clientId", "") ?: ""
+        if (v.isEmpty()) { v = java.util.UUID.randomUUID().toString()
+            prefs.edit().putString("clientId", v).apply() }
+        return v
+    }
     fun setAvatarFromBitmap(bmp: Bitmap): Int {
         val b64 = compressAvatarBase64(bmp)
         avatarBase64 = b64
@@ -205,6 +215,11 @@ class CommunityStore(ctx: Context) {
         for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { out.add(ChatMessage.fromJson(it)) }
         return out
     }
+    /** True when the last successful sync actually changed cached data.
+     *  UI refreshes only then — identical polls touch nothing (no flash). */
+    var lastSyncChanged = false
+        private set
+
     /** Pull templates/works/discussions/chat from the backend into cache.
      *  Blocking; call on a background thread. Returns true if server answered. */
     fun syncFromServer(): Boolean {
@@ -214,11 +229,18 @@ class CommunityStore(ctx: Context) {
             posts += api.fetchPosts("/api/templates", 0)
             posts += api.fetchPosts("/api/works", 1)
             try { posts += api.fetchPosts("/api/discussions", 2) } catch (_: Exception) {}
-            saveArray("serverPosts", JSONArray(posts.map { it.toJson() }))
+            val newPosts = JSONArray(posts.map { it.toJson() }).toString()
             val msgs = api.fetchMessages()
-            saveArray("serverMessages", JSONArray(msgs.map { it.toJson() }))
+            val newMsgs = JSONArray(msgs.map { it.toJson() }).toString()
+            val oldPosts = prefs.getString("serverPosts", "[]") ?: "[]"
+            val oldMsgs = prefs.getString("serverMessages", "[]") ?: "[]"
+            lastSyncChanged = newPosts != oldPosts || newMsgs != oldMsgs
+            if (lastSyncChanged) {
+                prefs.edit().putString("serverPosts", newPosts)
+                    .putString("serverMessages", newMsgs).apply()
+            }
             true
-        } catch (_: Exception) { false }
+        } catch (_: Exception) { lastSyncChanged = false; false }
     }
     private fun pushAsync(block: () -> Unit) {
         if (!serverConfigured) return
@@ -253,13 +275,37 @@ class CommunityStore(ctx: Context) {
 
     // -- chat -------------------------------------------------------------
     fun messages(): List<ChatMessage> {
-        val arr = loadArray("messages"); val out = mutableListOf<ChatMessage>()
-        for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { out.add(ChatMessage.fromJson(it)) }
-        return (serverMessages() + out).distinctBy { it.id }.sortedBy { it.createdAt }
+        val arr = loadArray("messages"); val local = mutableListOf<ChatMessage>()
+        for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { local.add(ChatMessage.fromJson(it)) }
+        // Own messages: stamped clientId, or (legacy) author is one of my names.
+        // Never trust the stored "mine" flag on server copies: the server
+        // echoes back whatever the sender sent.
+        val myNames = setOf(displayName, accountUsername, customId, nickname)
+            .filter { it.isNotBlank() }.toSet()
+        val server = serverMessages().distinctBy { it.id }.map {
+            it.copy(mine = (it.clientId.isNotEmpty() && it.clientId == clientId) ||
+                it.author in myNames)
+        }
+        // Local copies carry a local id ("m<ts>") while the server assigns
+        // its own uuid, so id-only dedupe showed every own message twice
+        // (left = server copy, right = local copy). Consume one matching
+        // server message per local copy: same id / clientMsgId, or same
+        // author+text within 5 minutes. Unmatched local = not yet synced.
+        val pool = server.toMutableList()
+        val pending = local.filter { lm ->
+            val idx = pool.indexOfFirst { sm ->
+                sm.id == lm.id || (lm.id.isNotEmpty() && sm.clientId == lm.id) ||
+                (sm.author == lm.author && sm.text == lm.text &&
+                    kotlin.math.abs(sm.createdAt - lm.createdAt) <= 300_000)
+            }
+            if (idx >= 0) { pool.removeAt(idx); false } else true
+        }.map { it.copy(mine = true) }
+        return (server + pending).distinctBy { it.id }.sortedBy { it.createdAt }
     }
 
     fun addMessage(msgIn: ChatMessage) {
-        val msg = if (msgIn.authorAvatar.isEmpty()) msgIn.copy(authorAvatar = avatarBase64) else msgIn
+        var msg = if (msgIn.authorAvatar.isEmpty()) msgIn.copy(authorAvatar = avatarBase64) else msgIn
+        if (msg.clientId.isEmpty()) msg = msg.copy(clientId = clientId)
         val arr = loadArray("messages"); arr.put(msg.toJson()); saveArray("messages", arr)
         pushAsync { api.sendMessage(msg) }
     }
@@ -497,7 +543,8 @@ class CommunityApi(val baseUrl: String) {
                 o.optString("text").ifEmpty { o.optString("body") },
                 o.optLong("createdAt").takeIf { it > 0 }
                     ?: (o.optLong("ts") * 1000).takeIf { it > 0 } ?: System.currentTimeMillis(),
-                authorAvatar = o.optString("authorAvatar"))
+                authorAvatar = o.optString("authorAvatar"),
+                clientId = o.optString("clientId").ifEmpty { o.optString("clientMsgId") })
         }
         return out
     }
@@ -521,7 +568,7 @@ class CommunityApi(val baseUrl: String) {
         throw last ?: CommunityOfflineException("回复同步失败")
     }
     fun sendMessage(msg: ChatMessage): JSONObject =
-        request("POST", "/api/chat/messages", msg.toJson())
+        request("POST", "/api/chat/messages", msg.copy(mine = false).toJson())
     fun weekly(): JSONArray = requestArray("/api/weekly-picks")
     fun pushProfile(customId: String, avatarBase64: String): JSONObject =
         request("POST", "/api/profile", JSONObject()

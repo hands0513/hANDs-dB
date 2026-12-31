@@ -54,6 +54,7 @@ data class DStyle(
     var footageCredits: List<String> = emptyList(),
     var footageStyle: String = "",
     var footageTransition: Int = 0, // AI MV: 0自动轮换 1淡入淡出 2缩放 3平移 4滑动 5模糊
+    var footageSingle: Boolean = false, // AI MV single-image mode
     var showIntroDots: Boolean = true, // 片头倒数点 (first lyric held during intro)
     var footageFrames: List<List<BufferedImage>> = emptyList(), // per-line video/gif frames (loop)
     var footageFrameMs: Int = 167,
