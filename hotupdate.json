@@ -1,5 +1,5 @@
 {
-  "hotVersion": 11,
+  "hotVersion": 12,
   "announcement": "更新已开启：小组件云端下发，不用重装；大版本在 设置→关于→更新 里直接下载安装。",
   "notes": [
     "0.1.5.11 修更新推送：多镜像拉取清单（Pages/jsDelivr/raw/社区），国内网络也能收到推送；清单校验与失败如实提示；版本号读系统真实值",
@@ -27,12 +27,12 @@
     "inspirationDice": true
   },
   "apk": {
-    "versionCode": 25,
-    "versionName": "0.1.5.10",
-    "url": "https://github.com/hands0513/hANDs-dB/releases/download/v0.1.5.10/hANDs-dB-v0.1.5.10.apk",
+    "versionCode": 26,
+    "versionName": "0.1.5.11",
+    "url": "https://github.com/hands0513/hANDs-dB/releases/download/v0.1.5.11/hANDs-dB-v0.1.5.11.apk",
     "size": 47875955,
-    "sha256": "1b16e7ec316a35bbe03b46c85540b4aad06264fbbf89c4ac543ddaa17bca9e8b",
-    "notes": "封面主色调/AI MV换模板/片头链接动画/自动shader/AI多模型协作/多key/AI封面"
+    "sha256": "813a1793d9d7ee3589d25f72517fbf8dd7c52632bc6b369c0905ccce93ba14c8",
+    "notes": "修更新推送：多镜像拉取清单，国内网络也能收到；失败如实提示"
   },
   "desktop": {
     "versionName": "0.1.5.8",
