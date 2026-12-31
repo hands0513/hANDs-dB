@@ -635,7 +635,7 @@ class MainActivity : Activity() {
         "原创" to listOf(
             Triple("波", "波形舞台", 27), Triple("星", "圆点星云", 28),
             Triple("镜", "镜像剧场", 29), Triple("极", "极光幕", 30),
-            Triple("拍", "拍立得", 31), Triple("频", "电台调频", 32))
+            Triple("拍", "拍立得", 31), Triple("频", "电台调频", 32), Triple("夜", "深蓝夜幕", 34))
         // AI MV (26) is NOT a template: it has its own bottom tab.
     )
     // Font picker categories by language; ids encode language+style
@@ -1591,7 +1591,7 @@ class MainActivity : Activity() {
                 align = sp.getInt("align", 0), transFirst = sp.getBoolean("transFirst", false),
                 aspect = sp.getInt("aspect", 0), vertical = sp.getInt("aspect", 0) == 1 || sp.getInt("aspect", 0) == 3,
                 // 26 (AI MV) is a bottom tab, not a template: migrate old saves.
-                template = sp.getInt("template", 0).takeIf { it in 0..25 || it in 27..32 } ?: 0,
+                template = sp.getInt("template", 0).takeIf { it in 0..25 || it in 27..34 } ?: 0,
                 spectrumStyle = sp.getInt("spectrumStyle", 0).coerceIn(0, 7),
                 footageTransition = sp.getInt("footageTransition", 0).coerceIn(0, 5), footageSingle = sp.getBoolean("footageSingle", false),
                 fontFamily = sp.getInt("fontFamily", 0), footageStyle = sp.getString("footageStyle", "") ?: "")
@@ -2978,7 +2978,8 @@ class MainActivity : Activity() {
     private fun commAspectName(a: Int) = listOf("16:9", "9:16", "1:1", "安全 9:16")[a.coerceIn(0, 3)]
 
     private fun commConfigLine(post: CommunityPost): String =
-        if (post.layoutJson.isNotEmpty()) "自定义布局 · ${commAspectName(post.aspect)} · 可在编辑器打开"
+        if (post.isMarketTemplate()) "官方模板 · ${commTemplateName(post.template)} · ${commAspectName(post.aspect)} · 翻译${if (post.showTrans) "开" else "关"} · 细线频谱${if (post.showSpectrum) "开" else "关"} · 点「应用模板」直接套用"
+        else if (post.layoutJson.isNotEmpty()) "自定义布局 · ${commAspectName(post.aspect)} · 可在编辑器打开"
         else "${commTemplateName(post.template)} · ${commSpectrumName(post.spectrumStyle)} · " +
             "${commAspectName(post.aspect)} · 翻译${if (post.showTrans) "开" else "关"} · " +
             "频谱${if (post.showSpectrum) "开" else "关"} · 前奏点${if (post.showIntroDots) "开" else "关"}"
@@ -3547,7 +3548,7 @@ class MainActivity : Activity() {
         val replyLabel = tv("讨论 ${comm.replyCount(post)}", 14f, true, 180)
         val repliesBox = commRepliesBox(post, replyLabel)
         commActions(c, post, repliesBox, replyLabel) { row ->
-            if (post.kind == 0 && post.layoutJson.isEmpty()) {
+            if (post.kind == 0 && (post.layoutJson.isEmpty() || post.isMarketTemplate())) {
                 val applyBtn = smallBtn("应用模板") { }
                 applyBtn.layoutParams = LinearLayout.LayoutParams(-2, -2)
                 applyBtn.setOnClickListener {
@@ -3808,10 +3809,16 @@ class MainActivity : Activity() {
         val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         fun fillList() {
             listBox.removeAllViews()
-            val posts = comm.posts(0).let {
+            // Official market templates pinned first (hotupdate-delivered,
+            // builtin fallback offline); server copies of the same market
+            // id are deduped so it shows exactly once.
+            val official = HotUpdate.current.templates.ifEmpty { listOf(officialNightTemplatePost()) }
+            val officialIds = official.map { it.marketId() }.filter { it.isNotEmpty() }.toSet()
+            val rest = comm.posts(0).filter { it.marketId() !in officialIds }.let {
                 if (commPlazaSort == 0) it.sortedByDescending { p -> commScore(p) }
                 else it.sortedByDescending { p -> p.createdAt }
             }
+            val posts = official + rest
             for (post in posts) listBox.addView(commPostCard(post, showThumb = true))
             for (i in 0 until listBox.childCount) {
                 val child = listBox.getChildAt(i)
@@ -4442,7 +4449,7 @@ class MainActivity : Activity() {
             settingsRow(g2, "◉", "震动与预览", if (hapticsOn) "震动开" else "震动关", "haptics")
             settingsRow(g2, "▤", "草稿", if (song.title.isEmpty()) "无" else song.title, "draft")
             settingsRow(g2, "✦", "AI 接口", if (aiConfig().valid) "${aiProvider(aiProviderId).label} · $aiModel" else "免费接口", "ai")
-            settingsRow(g2, "ⓘ", "关于", "0.1.5.8 · 更新", "about", last = true)
+            settingsRow(g2, "ⓘ", "关于", "0.1.5.9 · 更新", "about", last = true)
             return
         }
         when (page) {
@@ -4701,7 +4708,7 @@ class MainActivity : Activity() {
                 subHeader("关于")
                 val c = card(); content.addView(c)
                 c.addView(tv("hANDs#dB", 20f, true))
-                c.addView(tv("版本 0.1.5.8\nKotlin 原生，Whisper 本地对齐：tiny 内置，base/small 首次下载后离线。\n强制对齐 + 逐词时间戳，歌词语言自动识别。\n音频本地上传，不提供在线下载。\n默认纯黑底 · 2K 60fps · 大封面 · 翻译+频谱 · 水印 @hANDs_dB", 13.5f, a = 170))
+                c.addView(tv("版本 0.1.5.9\nKotlin 原生，Whisper 本地对齐：tiny 内置，base/small 首次下载后离线。\n强制对齐 + 逐词时间戳，歌词语言自动识别。\n音频本地上传，不提供在线下载。\n默认纯黑底 · 2K 60fps · 大封面 · 翻译+频谱 · 水印 @hANDs_dB", 13.5f, a = 170))
                 val m = HotUpdate.current
                 c.addView(tv("更新", 17f, true).apply {
                     layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(18) }
@@ -4786,7 +4793,7 @@ class MainActivity : Activity() {
                     }.apply { visibility = View.GONE }
                     c.addView(dlBtn); c.addView(dlBar); c.addView(dlStatus); c.addView(cancelBtn)
                     if (already) dlStatus.text = "安装包已在本机，点上面直接安装。"
-                } else c.addView(tv("安装包已是最新（0.1.5.8）。", 13f, a = 150))
+                } else c.addView(tv("安装包已是最新（0.1.5.9）。", 13f, a = 150))
             }
         }
     }

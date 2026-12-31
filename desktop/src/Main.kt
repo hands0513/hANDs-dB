@@ -29,7 +29,7 @@ import kotlin.math.*
 // align / merge-translation / draft JSON / default titles / MV commands are
 // ported from the Android sources.
 
-private const val VERSION = "0.1.5.8"
+private const val VERSION = "0.1.5.9"
 
 // ---------- palette (appearance: 0 follow system, 1 dark, 2 light) ----------
 object Pal {
@@ -747,7 +747,7 @@ val templateCats = listOf(
         Triple("舞", "波形舞台", 27), Triple("星", "圆点星云", 28),
         Triple("镜", "镜像剧场", 29), Triple("极", "极光幕", 30),
         Triple("拍", "拍立得", 31), Triple("FM", "电台调频", 32),
-        Triple("自", "自定义版式", 33))
+        Triple("自", "自定义版式", 33), Triple("夜", "深蓝夜幕", 34))
     // AI MV (26) is NOT a template: it has its own tab.
 )
 /** Spectrum styles (Android parity): id -> icon/label/sub for the picker. */
@@ -4269,6 +4269,18 @@ fun main(args: Array<String>) {
         drawFrame(fg, 1280, 720, app.trimmedSongNow(), 4.0, 0.0, app.style, null, 1f)
         fg.dispose()
         ImageIO.write(frame, "png", File(outDir, "desktop-frame.png"))
+        val night = BufferedImage(1920, 1080, BufferedImage.TYPE_INT_RGB)
+        val ng = night.createGraphics()
+        drawFrame(ng, 1920, 1080, app.song, 9.5, 0.0,
+            app.style.copy(template = 34), null, 1f)
+        ng.dispose()
+        ImageIO.write(night, "png", File(outDir, "desktop-frame-night.png"))
+        val nightP = BufferedImage(1080, 1920, BufferedImage.TYPE_INT_RGB)
+        val npg = nightP.createGraphics()
+        drawFrame(npg, 1080, 1920, app.song, 9.5, 0.0,
+            app.style.copy(template = 34, vertical = true, aspect = 1), null, 1f)
+        npg.dispose()
+        ImageIO.write(nightP, "png", File(outDir, "desktop-frame-night-portrait.png"))
         println("screenshots written to ${outDir.absolutePath}")
         kotlin.system.exitProcess(0)
     }

@@ -54,6 +54,8 @@ data class CommunityPost(
     /** Custom editor layout JSON (kind 0 shares from the drag editor); empty = preset template. */
     val layoutJson: String = "",
     val authorAvatar: String = "",
+    /** Market cover preview (tiny base64 JPEG); empty = drawn thumb. */
+    val coverImage: String = "",
     /** Mock weekly movement for the chart: +n up, -n down, 99 = new entry. */
     val weeklyDelta: Int = 0
 ) {
@@ -68,7 +70,7 @@ data class CommunityPost(
         put("showIntroDots", showIntroDots)
         put("songTitle", songTitle); put("songArtist", songArtist)
         put("mine", mine); put("weeklyDelta", weeklyDelta); put("layoutJson", layoutJson)
-        put("authorAvatar", authorAvatar)
+        put("authorAvatar", authorAvatar); put("coverImage", coverImage)
     }
 
     companion object {
@@ -90,11 +92,41 @@ data class CommunityPost(
                 songTitle = o.optString("songTitle"), songArtist = o.optString("songArtist"),
                 mine = o.optBoolean("mine"), weeklyDelta = o.optInt("weeklyDelta"),
                 layoutJson = o.optString("layoutJson"),
-                authorAvatar = o.optString("authorAvatar")
+                authorAvatar = o.optString("authorAvatar"),
+                coverImage = o.optString("coverImage")
             )
         }
     }
 }
+
+/**
+ * Template-market definition (schema handsdb-template/1) carried in
+ * layoutJson: parameterized template data that can ship via the plaza
+ * backend or hotupdate.json without a new APK. Fields: schema/id/name/
+ * version/renderer ("builtin" = native renderer id in `template`),
+ * aspect/spectrumStyle/showTrans/showSpectrum, and `params` describing
+ * background (type/colors/glow), cover (shape/glow/spin/position),
+ * title (case/tracking/align), label, lyric, spectrum (style) and
+ * footer (pageNo) so future templates reuse the same shape.
+ */
+fun CommunityPost.isMarketTemplate(): Boolean =
+    kind == 0 && layoutJson.contains("\"handsdb-template/1\"")
+fun CommunityPost.marketId(): String = try {
+    JSONObject(layoutJson).optString("id")
+} catch (e: Exception) { "" }
+
+/** Builtin official market entry (offline fallback; hotupdate/server win). */
+fun officialNightTemplatePost(): CommunityPost = CommunityPost(
+    id = "official-deep-blue-night", kind = 0, author = "hANDs#dB 官方",
+    title = "深蓝夜幕",
+    body = "深海军蓝夜幕 + 右侧蓝辉光圆封面，左上小标签、超大写标题，歌词克制居下，细线频谱，底部小字 + 页码。适合慢歌、夜晚、氛围感英文歌。",
+    createdAt = 1798732800000L, baseLikes = 0,
+    tags = listOf("官方", "深蓝", "极简", "氛围感", "16:9"),
+    template = 34, spectrumStyle = 1, fontFamily = 0, aspect = 0,
+    showTrans = true, showSpectrum = true, showIntroDots = false,
+    layoutJson = NIGHT_TEMPLATE_JSON)
+
+const val NIGHT_TEMPLATE_JSON = "{\"schema\":\"handsdb-template/1\",\"id\":\"deep-blue-night\",\"name\":\"深蓝夜幕\",\"version\":1,\"renderer\":\"builtin\",\"template\":34,\"aspect\":0,\"spectrumStyle\":1,\"showTrans\":true,\"showSpectrum\":true,\"params\":{\"bg\":{\"type\":\"navy-radial\",\"top\":\"#0A1428\",\"bottom\":\"#02040A\",\"glow\":\"#2E5CA8\",\"glowAlpha\":0.42},\"cover\":{\"shape\":\"circle\",\"glow\":\"#4078D2\",\"spinSec\":60,\"x\":0.795,\"y\":0.435,\"r\":0.205},\"label\":{\"source\":\"artist-duration\",\"tracking\":0.32,\"color\":\"#9DB8DC\"},\"title\":{\"case\":\"upper\",\"tracking\":0.04,\"align\":\"left\",\"maxLines\":2},\"lyric\":{\"align\":\"left\",\"transColor\":\"#8FA8C8\",\"showNext\":true},\"spectrum\":{\"style\":\"thin-line\",\"color\":\"#6E96CC\"},\"footer\":{\"meta\":\"artist-album-title\",\"pageNo\":true,\"tracking\":0.32}}}"
 
 data class CommunityReply(val postId: String, val author: String, val text: String, val createdAt: Long, val mine: Boolean = false, val authorAvatar: String = "") {
     fun toJson(): JSONObject = JSONObject().apply {
@@ -530,7 +562,12 @@ class CommunityApi(val baseUrl: String) {
                 fontFamily = o.optInt("fontFamily"), aspect = o.optInt("aspect"),
                 songTitle = o.optString("songTitle"), songArtist = o.optString("songArtist"),
                 layoutJson = o.optString("layoutJson"),
-                authorAvatar = o.optString("authorAvatar"))
+                authorAvatar = o.optString("authorAvatar"),
+                coverImage = o.optString("coverImage"),
+                tags = o.optJSONArray("tags")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList(),
+                showTrans = o.optBoolean("showTrans", true),
+                showSpectrum = o.optBoolean("showSpectrum", true),
+                showIntroDots = o.optBoolean("showIntroDots", true))
         }
         return out
     }
@@ -683,7 +720,23 @@ class CommunityThumbView(ctx: Context, private val post: CommunityPost, private 
         cv.drawRoundRect(RectF(0f, 0f, w, h), 18 * d, 18 * d, p)
         val fg = if (dark) Color.WHITE else Color.rgb(28, 28, 30)
         val dim = withAlpha(fg, 90)
-        if (post.layoutJson.isNotEmpty()) { drawCustomLayout(cv, w, h, fg); return }
+        if (post.coverImage.isNotEmpty()) {
+            try {
+                val bytes = android.util.Base64.decode(post.coverImage, android.util.Base64.DEFAULT)
+                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                if (bmp != null) {
+                    val scale = max(w / bmp.width, h / bmp.height)
+                    val dw = bmp.width * scale; val dh = bmp.height * scale
+                    cv.save()
+                    val clip = Path().apply { addRoundRect(RectF(0f, 0f, w, h), 18 * d, 18 * d, Path.Direction.CW) }
+                    cv.clipPath(clip)
+                    cv.drawBitmap(bmp, null, RectF((w - dw) / 2, (h - dh) / 2, (w + dw) / 2, (h + dh) / 2), p)
+                    cv.restore(); return
+                }
+            } catch (e: Exception) { }
+        }
+        if (post.template == 34) { drawNightThumb(cv, w, h); return }
+        if (post.layoutJson.isNotEmpty() && !post.isMarketTemplate()) { drawCustomLayout(cv, w, h, fg); return }
         val cx = w / 2f; val cy = h * 0.44f
         when {
             post.template in listOf(1, 16, 23) -> { // vinyl family
@@ -754,6 +807,51 @@ class CommunityThumbView(ctx: Context, private val post: CommunityPost, private 
             cv.drawRoundRect(RectF(cx - tw / 2, h - 25 * d, cx + tw / 2, h - 21 * d), 2f * d, 2f * d, p)
         }
         p.style = Paint.Style.FILL
+    }
+
+    /** 深蓝夜幕 market preview: navy radial, left micro-label + big title,
+     *  right glowing circle cover, thin spectrum, footer page number. */
+    private fun drawNightThumb(cv: Canvas, w: Float, h: Float) {
+        p.shader = LinearGradient(0f, 0f, 0f, h, Color.rgb(10, 20, 40), Color.rgb(2, 4, 10), Shader.TileMode.CLAMP)
+        p.style = Paint.Style.FILL
+        cv.drawRoundRect(RectF(0f, 0f, w, h), 18 * d, 18 * d, p); p.shader = null
+        val cx = w * 0.795f; val cy = h * 0.435f; val r = h * 0.205f
+        p.shader = RadialGradient(cx, cy, r * 2.4f,
+            intArrayOf(Color.argb(110, 64, 120, 210), Color.argb(0, 64, 120, 210)),
+            floatArrayOf(0f, 1f), Shader.TileMode.CLAMP)
+        cv.drawCircle(cx, cy, r * 2.4f, p); p.shader = null
+        p.color = Color.rgb(16, 32, 64); cv.drawCircle(cx, cy, r, p)
+        p.style = Paint.Style.STROKE; p.strokeWidth = 1.2f * d
+        p.color = Color.argb(200, 130, 170, 225); cv.drawCircle(cx, cy, r, p)
+        p.style = Paint.Style.FILL; p.color = Color.rgb(190, 212, 242)
+        cv.drawCircle(cx, cy, 2.2f * d, p)
+        textP.textAlign = Paint.Align.LEFT
+        textP.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+        textP.textSize = h * 0.055f; textP.color = Color.rgb(157, 184, 220)
+        textP.letterSpacing = 0.32f
+        cv.drawText("ARTIST · 3:34", w * 0.055f, h * 0.36f, textP)
+        textP.typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        textP.textSize = h * 0.16f; textP.color = Color.WHITE; textP.letterSpacing = 0.04f
+        cv.drawText("SLOW MOTION", w * 0.055f, h * 0.52f, textP)
+        textP.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+        textP.textSize = h * 0.07f; textP.color = Color.argb(220, 230, 238, 250)
+        textP.letterSpacing = 0f
+        cv.drawText("Hold on to the feeling", w * 0.055f, h * 0.72f, textP)
+        p.style = Paint.Style.STROKE; p.strokeWidth = 1.4f * d
+        p.color = Color.argb(200, 110, 150, 204)
+        val path = Path()
+        for (i in 0..40) {
+            val x = w * 0.055f + (w * 0.44f) * i / 40f
+            val y = h * 0.815f + sin(i * 0.7f) * h * 0.012f
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        cv.drawPath(path, p); p.style = Paint.Style.FILL
+        textP.textSize = h * 0.05f; textP.color = Color.rgb(120, 144, 178)
+        textP.letterSpacing = 0.32f
+        cv.drawText("ARTIST · ALBUM · TITLE", w * 0.055f, h * 0.94f, textP)
+        textP.textAlign = Paint.Align.RIGHT
+        cv.drawText("03 / 05", w * 0.945f, h * 0.94f, textP)
+        textP.textAlign = Paint.Align.CENTER; textP.letterSpacing = 0f
     }
 
     /** Shared custom-editor layout, drawn mini from its JSON. */

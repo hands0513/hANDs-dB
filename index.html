@@ -1110,6 +1110,7 @@
           <button data-tpl="vinyl" aria-pressed="false">黑胶转盘</button>
           <button data-tpl="cover" aria-pressed="true">大封面</button>
           <button data-tpl="center" aria-pressed="false">居中字幕</button>
+          <button data-tpl="night" aria-pressed="false">深蓝夜幕</button>
         </div>
         <label class="f">画幅（横屏 16:9 · 竖屏 9:16 · 安全 9:16）</label>
         <div class="seg" id="aspSeg" role="group" aria-label="画幅">
@@ -1361,7 +1362,7 @@
         <button class="btn" id="resetDefaultsBtn" type="button">恢复默认规格</button>
       </div>
       <h2 style="margin-top:18px">更新</h2>
-      <p class="hint">当前网页版 0.1.5.8。小组件（配色、题库、公告）云端下发不用重装；大版本安装包从这里直链下载，安卓版也可在 App 内 设置→关于→更新 里下载并安装。</p>
+      <p class="hint">当前网页版 0.1.5.9。小组件（配色、题库、公告）云端下发不用重装；大版本安装包从这里直链下载，安卓版也可在 App 内 设置→关于→更新 里下载并安装。</p>
       <div class="status" id="updateStatus">点「检查更新」看最新版。</div>
       <div class="btnrow" style="margin-top:8px">
         <button class="btn ai" id="checkUpdateBtn" type="button">↻ 检查更新</button>
@@ -1439,7 +1440,7 @@ function fmtTenths(s){s=Math.max(0,s||0);return fmt(s)+"."+Math.floor((s%1)*10)}
    吸底栏的主按钮随当前步变化，常用动作不用滚回去找。 */
 var ui={open:0,last:1,done:{},genFailed:false,exported:false,_cache:{},_lastRefresh:0};
 var STEP_TITLES={1:"粘贴链接生成",2:"上传音频对齐",3:"调版式与规格",4:"生成视频 / 封面标题"};
-var TPL_LABELS={vinyl:"黑胶转盘",cover:"大封面",center:"居中字幕"};
+var TPL_LABELS={vinyl:"黑胶转盘",cover:"大封面",center:"居中字幕",night:"深蓝夜幕"};
 function setText(el,s){
   if(el&&el.textContent!==s)el.textContent=s;
 }
@@ -3259,6 +3260,159 @@ function layoutCue(c,maxW,u,baseSize){
   return c._lay;
 }
 
+/* ---- 深蓝夜幕版式：深海军蓝径向底 + 左微标签/超大标题 + 右辉光圆封面 ---- */
+function nightEllipsize(text,maxW){
+  if(ctx.measureText(text).width<=maxW)return text;
+  var t=text;
+  while(t.length>1&&ctx.measureText(t+"…").width>maxW)t=t.slice(0,-1);
+  return t+"…";
+}
+function nightLabel(text,x,y,u,maxW,align,alpha){
+  if(!text)return;
+  ctx.font=fontStr(500,17*u);ctx.textAlign=align;ctx.textBaseline="middle";
+  try{ctx.letterSpacing=(0.32*17*u)+"px";}catch(e){}
+  ctx.fillStyle="rgba(168,196,235,"+(alpha==null?0.75:alpha)+")";
+  ctx.fillText(nightEllipsize(text,maxW),x,y);
+  try{ctx.letterSpacing="0px";}catch(e){}
+}
+function nightShrink(text,weight,base,minS,maxW){
+  var size=base,lines;
+  ctx.font=fontStr(weight,size);lines=wrapLines(text,maxW);
+  var guard=0;
+  while(lines.length>2&&size>minS&&guard++<14){
+    size=Math.max(minS,size*0.92);ctx.font=fontStr(weight,size);
+    lines=wrapLines(text,maxW);
+  }
+  return{size:size,lines:lines.slice(0,2).map(function(l){return nightEllipsize(l,maxW)})};
+}
+function drawNightDisc(cx,cy,vr,t,u){
+  [[1.34,0.10],[1.22,0.16],[1.12,0.23]].forEach(function(cfg){
+    var g=ctx.createRadialGradient(cx,cy,vr*0.72*cfg[0],cx,cy,vr*cfg[0]);
+    g.addColorStop(0,"rgba(64,120,210,"+cfg[1]+")");g.addColorStop(1,"rgba(64,120,210,0)");
+    ctx.fillStyle=g;ctx.beginPath();ctx.arc(cx,cy,vr*cfg[0],0,Math.PI*2);ctx.fill();
+  });
+  ctx.beginPath();ctx.arc(cx,cy,vr*1.045,0,Math.PI*2);
+  ctx.fillStyle="#080e1e";ctx.fill();
+  ctx.save();ctx.translate(cx,cy);ctx.rotate(t*Math.PI*2/60);
+  ctx.beginPath();ctx.arc(0,0,vr,0,Math.PI*2);ctx.clip();
+  if(state.coverImg)ctx.drawImage(state.coverImg,-vr*1.02,-vr*1.02,vr*2.04,vr*2.04);
+  else{
+    var lg=ctx.createLinearGradient(-vr,-vr,vr,vr);
+    lg.addColorStop(0,"#183060");lg.addColorStop(1,"#081028");
+    ctx.fillStyle=lg;ctx.fillRect(-vr,-vr,vr*2,vr*2);
+  }
+  ctx.restore();
+  var grade=ctx.createRadialGradient(cx,cy,vr*0.55,cx,cy,vr);
+  grade.addColorStop(0,"rgba(10,24,64,.07)");grade.addColorStop(1,"rgba(4,8,24,.38)");
+  ctx.fillStyle=grade;ctx.beginPath();ctx.arc(cx,cy,vr,0,Math.PI*2);ctx.fill();
+  ctx.beginPath();ctx.arc(cx,cy,vr,0,Math.PI*2);
+  ctx.strokeStyle="rgba(140,180,240,.47)";ctx.lineWidth=1.6*u;ctx.stroke();
+  ctx.beginPath();ctx.arc(cx,cy,3.2*u,0,Math.PI*2);
+  ctx.fillStyle="rgba(220,235,255,.78)";ctx.fill();
+}
+function drawNight(t,u,pad,title,artist,album){
+  var W=cv.width,H=cv.height,portrait=H>W,stacked=H>=W;
+  /* 深海军蓝底 + 径向晕染（盖掉封面模糊背景） */
+  var bg=ctx.createLinearGradient(0,0,0,H);
+  bg.addColorStop(0,"#070b18");bg.addColorStop(0.55,"#0a1226");bg.addColorStop(1,"#04060e");
+  ctx.fillStyle=bg;ctx.fillRect(0,0,W,H);
+  var breathe=0.85+0.15*Math.sin(t*0.35);
+  var rg=ctx.createRadialGradient(W*0.78,H*0.42,0,W*0.78,H*0.42,Math.max(W,H)*0.52);
+  rg.addColorStop(0,"rgba(46,92,180,"+(0.20*breathe)+")");rg.addColorStop(1,"rgba(46,92,180,0)");
+  ctx.fillStyle=rg;ctx.fillRect(0,0,W,H);
+  var rg2=ctx.createRadialGradient(W*0.22,H*0.62,0,W*0.22,H*0.62,Math.max(W,H)*0.46);
+  rg2.addColorStop(0,"rgba(30,58,120,.12)");rg2.addColorStop(1,"rgba(30,58,120,0)");
+  ctx.fillStyle=rg2;ctx.fillRect(0,0,W,H);
+  var dur=duration();
+  var label=[artist,dur>0?fmt(dur):""].filter(Boolean).join("  ·  ");
+  var titleUp=(title||"UNTITLED").toUpperCase();
+  var idx=cues.length?cueAt(t):-1,eff=Math.max(0,idx);
+  var lyric=cues.length?cues[eff].en:"";
+  var zh=(cues.length&&state.show.trans&&cues[eff].zh&&cues[eff].zh!==lyric)?cues[eff].zh:"";
+  var next=(eff+1<cues.length)?cues[eff+1].en:"";
+  var enter=idx<0?1:Math.min(1,Math.max(0,(t-cues[idx].t)/0.35));
+  enter=1-Math.pow(1-enter,3);
+  var rise=(1-enter)*14*u;
+  function lyricBlock(x,topY,maxW,align){
+    if(!lyric)return;
+    ctx.textAlign=align;ctx.textBaseline="middle";
+    var r=nightShrink(lyric,700,34*u*state.fontScale,20*u,maxW);
+    var lh=r.size*1.3;
+    ctx.font=fontStr(700,r.size);
+    ctx.fillStyle="rgba(245,248,255,"+(0.95*enter)+")";
+    r.lines.forEach(function(line,i){ctx.fillText(line,x,topY+rise+lh*(i+0.5));});
+    var y=topY+rise+r.lines.length*lh;
+    if(zh){
+      var zr=nightShrink(zh,500,21*u,14*u,maxW);
+      ctx.font=fontStr(500,zr.size);
+      ctx.fillStyle="rgba(168,196,235,"+(0.73*enter)+")";
+      zr.lines.forEach(function(line,i){
+        ctx.fillText(line,x,y+10*u+zr.size*1.3*(i+0.5));
+      });
+      y+=10*u+zr.lines.length*zr.size*1.3;
+    }
+    if(next){
+      ctx.font=fontStr(500,22*u);
+      ctx.fillStyle="rgba(200,216,242,.38)";
+      ctx.fillText(nightEllipsize(next,maxW),x,y+30*u);
+    }
+  }
+  function thinSpectrum(x0,x1,y){
+    if(!state.show.spec)return;
+    var bars=spectrumBars(48,t);
+    ctx.beginPath();
+    for(var i=0;i<bars.length;i++){
+      var x=x0+(x1-x0)*i/(bars.length-1),yy=y-bars[i]*13*u;
+      if(i===0)ctx.moveTo(x,yy);else ctx.lineTo(x,yy);
+    }
+    ctx.strokeStyle="rgba(130,175,240,.47)";ctx.lineWidth=2*u;
+    ctx.lineJoin="round";ctx.lineCap="round";ctx.stroke();
+  }
+  var footer=[artist,album,title].filter(Boolean).join("  ·  ").toUpperCase();
+  var pageNo=cues.length?("0"+(eff+1)).slice(-2)+" / "+("0"+cues.length).slice(-2):"01 / 01";
+  if(stacked){
+    var left=portrait?W*0.14:pad,colW=portrait?W*0.72:W-pad*2;
+    var labelY=(portrait?H*0.09:36*u)+26*u;
+    nightLabel(label,left,labelY,u,colW,"left");
+    var tr=nightShrink(titleUp,900,62*u,30*u,colW);
+    ctx.font=fontStr(900,tr.size);ctx.textAlign="left";ctx.textBaseline="middle";
+    try{ctx.letterSpacing=(0.04*tr.size)+"px";}catch(e){}
+    ctx.fillStyle="#f6f8fc";
+    var tLH=tr.size*1.14;
+    tr.lines.forEach(function(line,i){
+      ctx.fillText(line,left,labelY+30*u+tLH*(i+0.5));
+    });
+    try{ctx.letterSpacing="0px";}catch(e){}
+    var titleBot=labelY+30*u+tr.lines.length*tLH;
+    var vr=Math.min(W*0.27,H*0.145);
+    var discCy=Math.min(titleBot+vr+34*u,H*(portrait?0.47:0.50));
+    drawNightDisc(W/2,discCy,vr,t,u);
+    lyricBlock(W/2,discCy+vr+40*u,colW,"center");
+    thinSpectrum(W/2-colW*0.32,W/2+colW*0.32,portrait?H*0.695:H-86*u);
+    var footY=portrait?H*0.72:H-48*u;
+    nightLabel(footer,left,footY,u,colW*0.78,"left",0.51);
+    nightLabel(pageNo,left+colW,footY,u,colW*0.2,"right",0.51);
+  }else{
+    var left2=W*0.055,colW2=W*0.54;
+    nightLabel(label,left2,H*0.335,u,colW2,"left");
+    var tr2=nightShrink(titleUp,900,68*u,32*u,colW2);
+    ctx.font=fontStr(900,tr2.size);ctx.textAlign="left";ctx.textBaseline="middle";
+    try{ctx.letterSpacing=(0.04*tr2.size)+"px";}catch(e){}
+    ctx.fillStyle="#f6f8fc";
+    var tLH2=tr2.size*1.14;
+    tr2.lines.forEach(function(line,i){
+      ctx.fillText(line,left2,H*0.335+34*u+tLH2*(i+0.5));
+    });
+    try{ctx.letterSpacing="0px";}catch(e){}
+    var lyricTop=Math.max(H*0.56,H*0.335+34*u+tr2.lines.length*tLH2+44*u);
+    lyricBlock(left2,lyricTop,colW2,"left");
+    thinSpectrum(left2,left2+colW2*0.72,H*0.815);
+    drawNightDisc(W*0.795,H*0.435,H*0.205,t,u);
+    nightLabel(footer,left2,H-44*u,u,W*0.62,"left",0.51);
+    nightLabel(pageNo,W-left2,H-44*u,u,W*0.14,"right",0.51);
+  }
+}
+
 function draw(t,wall){
   if(state.asp==="安全 9:16"&&!state._safeInner){
     var W0=cv.width,H0=cv.height;
@@ -3339,6 +3493,9 @@ function draw(t,wall){
     }
   }
 
+  if(state.tpl==="night"){
+    drawNight(t,u,pad,title,artist,album);
+  }else{
   /* --- 主体布局 --- */
   var lyricCX,lyricW,lyricCY,titleCX,titleY,alignLeft=false;
   if(state.tpl==="center"){
@@ -3393,6 +3550,7 @@ function draw(t,wall){
 
   /* 底部频谱（居中/封面版式；黑胶版式用环形） */
   if(state.show.spec&&state.tpl==="cover"&&!portrait)drawBottomSpectrum(t,u,pad);
+  }
 
   /* 胶片颗粒 */
   if(state.show.grain){
@@ -3409,7 +3567,8 @@ function draw(t,wall){
   ctx.fillStyle=rgba(state.accent,0.95);ctx.fillRect(0,H-4*u,W*p,4*u);
   ctx.font=fontStr(500,21*u);ctx.textBaseline="middle";
   ctx.fillStyle="rgba(255,255,255,.72)";
-  if(portrait){
+  if(state.tpl==="night"){ /* 深蓝夜幕页码替代时间行 */ }
+  else if(portrait){
     ctx.textAlign="left";
     ctx.fillText(fmt(t)+" / "+fmt(dur),pad,H*0.755);
   }else{

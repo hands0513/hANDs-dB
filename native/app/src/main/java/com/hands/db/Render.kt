@@ -397,6 +397,7 @@ private var lyricLastT = -1.0
  * coverbeat-inspired: 16 黑胶频谱
  * Web-popular: 17 Brat 18 文字墙 19 备忘录 20 代码雨 21 粉笔 22 蜡笔
  * 23 频谱环 24 播放器卡 25 Canvas 循环 26 AI MV · 实景混剪
+ * 27-32 原创 33 自定义版式（桌面） 34 深蓝夜幕（深海军蓝/左大标题/右辉光圆封面）
  * Picker categories in MainActivity.templateCats must list every id 0..26. */
 private fun cueAt(song: Song, t: Double): Int = song.cues.indexOfLast { it.t <= t }
 private fun cueProgress(song: Song, idx: Int, t: Double): Double {
@@ -563,13 +564,14 @@ private fun drawTemplateChrome(cv: Canvas, w: Int, h: Int, song: Song, time: Dou
     p.color = rgba(accent, 0.95); cv.drawRect(0f, h - 4f * u, (w * prog).toFloat(), h.toFloat(), p)
     p.setFont(st.serif, 500, 21f * u)
     p.color = if (light) Color.argb(160, 0, 0, 0) else Color.argb(184, 255, 255, 255)
-    if (portrait) { p.textAlign = Paint.Align.LEFT; cv.drawTextMid("${fmtTime(time)} / ${fmtTime(dur)}", pad, h * 0.755f, p) }
+    if (st.template == 34) { /* 深蓝夜幕: 页码式数字替代时间行 */ }
+    else if (portrait) { p.textAlign = Paint.Align.LEFT; cv.drawTextMid("${fmtTime(time)} / ${fmtTime(dur)}", pad, h * 0.755f, p) }
     else { p.textAlign = Paint.Align.RIGHT; cv.drawTextMid("${fmtTime(time)} / ${fmtTime(dur)}", w - pad, h - 30f * u, p) }
     // Templates with their own spectrum/dial/card (27/28/29/31/32) skip the
     // bottom spectrum so it never collides with their foreground.
     val intro = isIntro(song, time)
     if (st.showSpectrum && !(intro && !portrait && st.showIntroDots) &&
-        st.template !in listOf(4, 16, 17, 19, 22, 23, 24, 25, 26, 27, 28, 29, 31, 32))
+        st.template !in listOf(4, 16, 17, 19, 22, 23, 24, 25, 26, 27, 28, 29, 31, 32, 34))
         drawBottomSpectrum(cv, w, h, time, u, pad, accent, accent2, null, st.spectrumStyle)
     drawIntroDots(cv, w, h, song, time, st, accent, u)
 }
@@ -1751,11 +1753,170 @@ private fun drawTemplate(cv: Canvas, w: Int, h: Int, song: Song, time: Double, s
                 needleX + 1.6f * u, dialCy + dialH / 2 - 8f * u, p)
             cv.drawCircle(needleX, dialCy - dialH / 2 + 14f * u, 5f * u, p)
         }
+        34 -> { // 深蓝夜幕: navy radial, left micro-label + huge uppercase title,
+            // right glowing rotating disc, restrained lyric, footer micro-type + page no.
+            val durN = if (song.duration > 0) song.duration else (song.cues.lastOrNull()?.t ?: 0.0) + 4
+            val label = listOf(song.artist, if (durN > 0) fmtTime(durN) else "")
+                .filter { it.isNotEmpty() }.joinToString("  ·  ")
+            val titleUp = song.title.ifEmpty { "UNTITLED" }.uppercase()
+            val effIdx = max(0, idx)
+            val lyricText = if (song.cues.isNotEmpty()) song.cues[effIdx].en else ""
+            val lyricZh = if (song.cues.isNotEmpty() && st.showTrans &&
+                song.cues[effIdx].zh.isNotEmpty() && song.cues[effIdx].zh != lyricText)
+                song.cues[effIdx].zh else ""
+            val nextText = if (effIdx + 1 < song.cues.size) song.cues[effIdx + 1].en else ""
+            val enter = cueEnter(song, idx, time)
+            val rise = ((1 - enter) * 14f * u).toFloat()
+            fun lyricBlock(x: Float, topY: Float, maxW: Float, align: Paint.Align) {
+                if (lyricText.isEmpty()) return
+                p.textAlign = align; p.letterSpacing = 0f
+                val (ls, lLines) = shrinkWrap(p, st.serif, 700, 34f * u * st.fontScale, 20f * u, lyricText, maxW)
+                val lh = ls * 1.3f
+                p.setFont(st.serif, 700, ls)
+                p.color = Color.argb((242 * enter).roundToInt(), 245, 248, 255)
+                lLines.forEachIndexed { i, line -> cv.drawTextMid(line, x, topY + rise + lh * (i + 0.5f), p) }
+                var y = topY + rise + lLines.size * lh
+                if (lyricZh.isNotEmpty()) {
+                    val (zs, zLines) = shrinkWrap(p, st.serif, 500, 21f * u, 14f * u, lyricZh, maxW)
+                    p.setFont(st.serif, 500, zs)
+                    p.color = Color.argb((185 * enter).roundToInt(), 168, 196, 235)
+                    zLines.forEachIndexed { i, line ->
+                        cv.drawTextMid(line, x, y + 10f * u + zs * 1.3f * (i + 0.5f), p)
+                    }
+                    y += 10f * u + zLines.size * zs * 1.3f
+                }
+                if (nextText.isNotEmpty()) {
+                    p.setFont(st.serif, 500, 22f * u)
+                    p.color = Color.argb(96, 200, 216, 242)
+                    cv.drawTextMid(ellipsize(p, nextText, maxW), x, y + 30f * u, p)
+                }
+            }
+            fun thinSpectrum(x0: Float, x1: Float, y: Float) {
+                if (!st.showSpectrum) return
+                val bars = spectrumBars(48, time, spectrum)
+                val path = Path()
+                for (i in bars.indices) {
+                    val x = x0 + (x1 - x0) * i / (bars.size - 1)
+                    val yy = y - bars[i] * 13f * u
+                    if (i == 0) path.moveTo(x, yy) else path.lineTo(x, yy)
+                }
+                p.style = Paint.Style.STROKE; p.strokeWidth = 2f * u
+                p.strokeCap = Paint.Cap.ROUND; p.strokeJoin = Paint.Join.ROUND
+                p.color = Color.argb(120, 130, 175, 240)
+                cv.drawPath(path, p); p.style = Paint.Style.FILL
+            }
+            val footer = listOf(song.artist, song.album, song.title)
+                .filter { it.isNotEmpty() }.joinToString("  ·  ").uppercase()
+            val pageNo = if (song.cues.isEmpty()) "01 / 01" else
+                "${(effIdx + 1).toString().padStart(2, '0')} / ${song.cues.size.toString().padStart(2, '0')}"
+            if (stacked) {
+                val left = if (portrait) w * 0.14f else pad
+                val colW = (if (portrait) w * 0.72f else w - pad * 2)
+                val labelY = contentTop + 26f * u
+                nightLabel(cv, label, left, labelY, u, colW, Paint.Align.LEFT)
+                p.textAlign = Paint.Align.LEFT; p.letterSpacing = 0.04f
+                val (ts, tLines) = shrinkWrap(p, false, 900, 62f * u, 30f * u, titleUp, colW)
+                p.setFont(false, 900, ts); p.color = Color.rgb(246, 248, 252)
+                val tLH = ts * 1.14f
+                tLines.forEachIndexed { i, line ->
+                    cv.drawTextMid(line, left, labelY + 30f * u + tLH * (i + 0.5f), p)
+                }
+                p.letterSpacing = 0f
+                val titleBot = labelY + 30f * u + tLines.size * tLH
+                val vr = min(w * 0.27f, h * 0.145f)
+                val discCy = min(titleBot + vr + 34f * u, h * (if (portrait) 0.47f else 0.50f))
+                drawNightDisc(cv, cx, discCy, vr, time, u, song)
+                val lyricTop = discCy + vr + 40f * u
+                lyricBlock(cx, lyricTop, colW, Paint.Align.CENTER)
+                thinSpectrum(cx - colW * 0.32f, cx + colW * 0.32f,
+                    if (portrait) h * 0.695f else h - 86f * u)
+                val footY = if (portrait) h * 0.72f else h - 48f * u
+                nightLabel(cv, footer, left, footY, u, colW * 0.78f, Paint.Align.LEFT, 130)
+                nightLabel(cv, pageNo, left + colW, footY, u, colW * 0.2f, Paint.Align.RIGHT, 130)
+            } else {
+                val left = w * 0.055f; val colW = w * 0.54f
+                nightLabel(cv, label, left, h * 0.335f, u, colW, Paint.Align.LEFT)
+                p.textAlign = Paint.Align.LEFT; p.letterSpacing = 0.04f
+                val (ts, tLines) = shrinkWrap(p, false, 900, 68f * u, 32f * u, titleUp, colW)
+                p.setFont(false, 900, ts); p.color = Color.rgb(246, 248, 252)
+                val tLH = ts * 1.14f
+                tLines.forEachIndexed { i, line ->
+                    cv.drawTextMid(line, left, h * 0.335f + 34f * u + tLH * (i + 0.5f), p)
+                }
+                p.letterSpacing = 0f
+                val lyricTop = max(h * 0.56f, h * 0.335f + 34f * u + tLines.size * tLH + 44f * u)
+                lyricBlock(left, lyricTop, colW, Paint.Align.LEFT)
+                thinSpectrum(left, left + colW * 0.72f, h * 0.815f)
+                drawNightDisc(cv, w * 0.795f, h * 0.435f, h * 0.205f, time, u, song)
+                nightLabel(cv, footer, left, h - 44f * u, u, w * 0.62f, Paint.Align.LEFT, 130)
+                nightLabel(cv, pageNo, w - left, h - 44f * u, u, w * 0.14f, Paint.Align.RIGHT, 130)
+            }
+        }
         else -> bigLyric(cv, song, time, st, accent, cx, if (portrait) h * 0.44f else h * 0.52f, w * 0.84f, u, 64f)
     }
     drawTemplateChrome(cv, w, h, song, time, st, accent, accent2, u)
 }
 
+
+/** 深蓝夜幕 (34) helpers: navy radial bg, glowing rotating disc, spaced micro-type. */
+private fun drawNightBg(cv: Canvas, w: Int, h: Int, time: Double) {
+    val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    p.shader = LinearGradient(0f, 0f, 0f, h.toFloat(),
+        intArrayOf(Color.rgb(7, 11, 24), Color.rgb(10, 18, 38), Color.rgb(4, 6, 14)),
+        floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
+    cv.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p)
+    val breathe = 0.85 + 0.15 * sin(time * 0.35)
+    p.shader = RadialGradient(w * 0.78f, h * 0.42f, max(w, h) * 0.52f,
+        intArrayOf(Color.argb((52 * breathe).roundToInt(), 46, 92, 180), Color.TRANSPARENT),
+        null, Shader.TileMode.CLAMP)
+    cv.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p)
+    p.shader = RadialGradient(w * 0.22f, h * 0.62f, max(w, h) * 0.46f,
+        intArrayOf(Color.argb(30, 30, 58, 120), Color.TRANSPARENT), null, Shader.TileMode.CLAMP)
+    cv.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p)
+    p.shader = null
+}
+private fun drawNightDisc(cv: Canvas, cx: Float, cy: Float, vr: Float, time: Double, u: Float, song: Song) {
+    val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    // soft blue halo, layered radial falloff
+    for ((rr, a) in listOf(1.34f to 26, 1.22f to 40, 1.12f to 58)) {
+        p.shader = RadialGradient(cx, cy, vr * rr,
+            intArrayOf(Color.argb(a, 64, 120, 210), Color.TRANSPARENT),
+            floatArrayOf(0.72f, 1f), Shader.TileMode.CLAMP)
+        cv.drawCircle(cx, cy, vr * rr, p)
+    }
+    p.shader = null
+    p.color = Color.rgb(8, 14, 30); cv.drawCircle(cx, cy, vr * 1.045f, p)
+    cv.save()
+    val clip = Path(); clip.addCircle(cx, cy, vr, Path.Direction.CW); cv.clipPath(clip)
+    cv.rotate((time * 6.0 % 360.0).toFloat(), cx, cy) // slow spin, 60s/rev
+    if (song.cover != null) drawBitmapCover(cv, song.cover!!,
+        RectF(cx - vr * 1.02f, cy - vr * 1.02f, cx + vr * 1.02f, cy + vr * 1.02f),
+        Paint(Paint.FILTER_BITMAP_FLAG))
+    else {
+        p.shader = LinearGradient(cx - vr, cy - vr, cx + vr, cy + vr,
+            Color.rgb(24, 48, 96), Color.rgb(8, 16, 40), Shader.TileMode.CLAMP)
+        cv.drawRect(cx - vr, cy - vr, cx + vr, cy + vr, p); p.shader = null
+    }
+    cv.restore()
+    // navy grade so any cover sits in the night palette + inner shading
+    p.shader = RadialGradient(cx, cy, vr,
+        intArrayOf(Color.argb(18, 10, 24, 64), Color.argb(96, 4, 8, 24)),
+        floatArrayOf(0.55f, 1f), Shader.TileMode.CLAMP)
+    cv.drawCircle(cx, cy, vr, p); p.shader = null
+    p.style = Paint.Style.STROKE; p.strokeWidth = 1.6f * u
+    p.color = Color.argb(120, 140, 180, 240); cv.drawCircle(cx, cy, vr, p)
+    p.style = Paint.Style.FILL
+    p.color = Color.argb(200, 220, 235, 255); cv.drawCircle(cx, cy, 3.2f * u, p)
+}
+/** Letter-spaced micro label (screenshot's tiny tracked-out type). */
+private fun nightLabel(cv: Canvas, text: String, x: Float, y: Float, u: Float,
+                       maxW: Float, align: Paint.Align, alpha: Int = 190) {
+    if (text.isBlank()) return
+    val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    p.setFont(false, 500, 17f * u); p.letterSpacing = 0.32f; p.textAlign = align
+    p.color = Color.argb(alpha, 168, 196, 235)
+    cv.drawTextMid(ellipsize(p, text, maxW), x, y, p)
+}
 /** Gear tick rings for template 8 (outer radius vr*1.42). */
 private fun drawGearRings(cv: Canvas, vx: Float, vy: Float, vr: Float, time: Double, u: Float, accent: Int) {
     val p = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -1814,8 +1975,17 @@ fun drawFrame(cv: Canvas, w: Int, h: Int, song: Song, time: Double, st: Style,
     val (accent, accent2) = accents(song.cover)
     val p = Paint(Paint.ANTI_ALIAS_FLAG)
 
-    /* background: melted cover + liquefy slices + breathing zoom */
+    /* background: melted cover + liquefy slices + breathing zoom;
+       深蓝夜幕 (34) paints its own navy radial instead */
     cv.drawColor(Color.rgb(11, 12, 15))
+    if (st.template == 34) {
+        drawNightBg(cv, w, h, time)
+        cv.drawBitmap(overlayCache(w, h), 0f, 0f, null)
+        currentFontFamily = st.fontFamily
+        drawTemplate(cv, w, h, song, time, st, spectrum, accent, accent2, u)
+        if (fadeAlpha < 1f) cv.drawColor(Color.argb(((1 - fadeAlpha) * 255).roundToInt(), 0, 0, 0))
+        return
+    }
     val bg = buildBgComposite(w, h, st, song, accent, accent2)
     val zoom = (1.04 + 0.035 * sin(wall * 0.00007)).toFloat()
     cv.save()

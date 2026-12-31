@@ -606,6 +606,65 @@ private fun App.commFunCard(): JPanel {
     return card
 }
 
+/** Official template-market card (handsdb-template/1, same definition the
+ *  plaza backend + hotupdate.json carry): 深蓝夜幕 pinned at plaza top,
+ *  drawn preview + one-tap apply. Future market templates reuse this. */
+private fun App.officialMarketCard(): JPanel {
+    val card = CardPanel()
+    val preview = object : JComponent() {
+        init { preferredSize = Dimension(640, 190); maximumSize = Dimension(Int.MAX_VALUE, 190)
+               alignmentX = Component.LEFT_ALIGNMENT }
+        override fun paintComponent(g: Graphics) {
+            val g2 = g.create() as Graphics2D
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+            val w = width.toFloat(); val h = height.toFloat()
+            g2.paint = GradientPaint(0f, 0f, Color(10, 20, 40), 0f, h, Color(2, 4, 10))
+            g2.fillRoundRect(0, 0, width, height, 24, 24)
+            val cx = w * 0.795f; val cy = h * 0.435f; val r = h * 0.205f
+            g2.paint = RadialGradientPaint(cx, cy, r * 2.4f, floatArrayOf(0f, 1f),
+                arrayOf(Color(64, 120, 210, 110), Color(64, 120, 210, 0)))
+            g2.fillOval((cx - r * 2.4f).toInt(), (cy - r * 2.4f).toInt(), (r * 4.8f).toInt(), (r * 4.8f).toInt())
+            g2.color = Color(16, 32, 64)
+            g2.fillOval((cx - r).toInt(), (cy - r).toInt(), (r * 2).toInt(), (r * 2).toInt())
+            g2.color = Color(130, 170, 225, 200); g2.stroke = BasicStroke(1.2f)
+            g2.drawOval((cx - r).toInt(), (cy - r).toInt(), (r * 2).toInt(), (r * 2).toInt())
+            g2.color = Color(190, 212, 242); g2.fillOval((cx - 2).toInt(), (cy - 2).toInt(), 4, 4)
+            fun tracked(text: String, x: Float, y: Float, size: Float, color: Color, bold: Boolean, tracking: Float) {
+                g2.font = Font("SansSerif", if (bold) Font.BOLD else Font.PLAIN, size.toInt())
+                g2.color = color
+                var xx = x
+                for (ch in text) { g2.drawString(ch.toString(), xx, y)
+                    xx += g2.fontMetrics.stringWidth(ch.toString()) + size * tracking }
+            }
+            tracked("ARTIST · 3:34", w * 0.055f, h * 0.36f, h * 0.055f, Color(157, 184, 220), false, 0.32f)
+            tracked("SLOW MOTION", w * 0.055f, h * 0.54f, h * 0.15f, Color.WHITE, true, 0.04f)
+            tracked("Hold on to the feeling", w * 0.055f, h * 0.72f, h * 0.07f, Color(230, 238, 250, 220), false, 0f)
+            g2.color = Color(110, 150, 204, 200); g2.stroke = BasicStroke(1.4f)
+            var px = w * 0.055f; var py = h * 0.815f
+            for (i in 1..40) {
+                val x = w * 0.055f + w * 0.44f * i / 40f
+                val y = h * 0.815f + sin(i * 0.7f) * h * 0.012f
+                g2.drawLine(px.toInt(), py.toInt(), x.toInt(), y.toInt()); px = x; py = y
+            }
+            tracked("ARTIST · ALBUM · TITLE", w * 0.055f, h * 0.94f, h * 0.05f, Color(120, 144, 178), false, 0.32f)
+            tracked("03 / 05", w * 0.88f, h * 0.94f, h * 0.05f, Color(120, 144, 178), false, 0.32f)
+            g2.dispose()
+        }
+    }
+    card.add(preview); card.gap(12)
+    card.add(flatLabel("hANDs#dB 官方 · 模板市场置顶", 12.5f, false, true)); card.gap(4)
+    card.add(flatLabel("深蓝夜幕", 17.5f, true)); card.gap(4)
+    card.add(wrapLabel("深海军蓝夜幕 + 右侧蓝辉光圆封面，左上小标签、超大写标题，歌词克制居下，细线频谱，底部小字 + 页码。适合慢歌、夜晚、氛围感英文歌。", 14f, muted = false)); card.gap(6)
+    card.add(wrapLabel("官方 · 深蓝 · 极简 · 氛围感 · 16:9（9:16/1:1 自动适配）", 12.5f)); card.gap(10)
+    card.add(rowOf(SmallButton("应用模板") {
+        style = style.copy(template = 34, spectrumStyle = 1, aspect = 0, vertical = false,
+            showTrans = true, showSpectrum = true, showIntroDots = false)
+        saveProps(); switchTab(0); transitionPreview()
+        status("已应用「深蓝夜幕」，去生成页看预览")
+    }))
+    return card
+}
+
 fun App.buildCommunityCenter(): JComponent {
     val store = communityStore()
     val col = ScrollablePanel().apply {
@@ -620,6 +679,7 @@ fun App.buildCommunityCenter(): JComponent {
     col.add(Box.createVerticalStrut(14))
     when (communitySection) {
         0 -> { // 广场
+            col.add(officialMarketCard()); col.add(Box.createVerticalStrut(12))
             col.add(commFunCard()); col.add(Box.createVerticalStrut(12))
             if (store.posts.isEmpty()) col.add(wrapLabel("广场还空着，去右边发第一条动态。"))
             for (post in store.posts) { col.add(postCard(post)); col.add(Box.createVerticalStrut(12)) }

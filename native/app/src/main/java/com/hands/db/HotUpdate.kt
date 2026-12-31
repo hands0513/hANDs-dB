@@ -25,7 +25,7 @@ import org.json.JSONObject
 object HotUpdate {
     const val MANIFEST_URL =
         "https://raw.githubusercontent.com/hands0513/hANDs-dB/main/hotupdate.json"
-    const val CURRENT_VERSION_CODE = 23
+    const val CURRENT_VERSION_CODE = 24
     const val FALLBACK_URL = "https://hands-community.go.altare.global/api/hotupdate"
 
     data class Manifest(
@@ -44,7 +44,9 @@ object HotUpdate {
         val desktopVersionName: String = "",
         val desktopUrl: String = "",
         val desktopSize: Long = 0,
-        val desktopSha256: String = ""
+        val desktopSha256: String = "",
+        /** Official template-market entries (handsdb-template/1 posts). */
+        val templates: List<CommunityPost> = emptyList()
     )
 
     @Volatile var current: Manifest = Manifest()
@@ -77,6 +79,12 @@ object HotUpdate {
         o.optJSONObject("flags")?.let { f ->
             f.keys().forEach { k -> flags[k] = f.optBoolean(k, true) }
         }
+        val templates = mutableListOf<CommunityPost>()
+        o.optJSONArray("templates")?.let { arr ->
+            for (i in 0 until arr.length()) arr.optJSONObject(i)?.let {
+                templates.add(CommunityPost.fromJson(it))
+            }
+        }
         val apk = o.optJSONObject("apk")
         Manifest(
             hotVersion = o.optInt("hotVersion", 0),
@@ -94,7 +102,8 @@ object HotUpdate {
             desktopVersionName = o.optJSONObject("desktop")?.optString("versionName") ?: "",
             desktopUrl = o.optJSONObject("desktop")?.optString("url") ?: "",
             desktopSize = o.optJSONObject("desktop")?.optLong("size", 0) ?: 0,
-            desktopSha256 = o.optJSONObject("desktop")?.optString("sha256") ?: ""
+            desktopSha256 = o.optJSONObject("desktop")?.optString("sha256") ?: "",
+            templates = templates
         )
     } catch (e: Exception) { null }
 
