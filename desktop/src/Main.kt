@@ -4,6 +4,7 @@ import java.awt.*
 import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.StringSelection
 import java.awt.event.*
+import java.awt.geom.RoundRectangle2D
 import java.awt.image.BufferedImage
 import java.io.File
 import java.util.Properties
@@ -15,191 +16,1223 @@ import javax.swing.border.EmptyBorder
 import kotlin.concurrent.thread
 import kotlin.math.*
 
-// hANDs#dB desktop 0.1.0 — Kotlin/JVM + Swing, zero dependencies.
-// PC habits: menu bar, shortcuts (Ctrl+O/E/L, Space, arrows), drag & drop,
-// mouse-wheel seek, right-click preview menu, resizable split, status bar.
+// hANDs#dB desktop 0.1.1 — Kotlin/JVM + Swing, zero dependencies.
+// Full parity with the Android app (same tabs, sections, labels, order and
+// defaults), adapted to PC habits: left nav rail, pinned center preview,
+// scrolling control column, menu bar, shortcuts, drag & drop, wheel seek,
+// right-click preview menu, status bar. Flat premium UI: pure black, dark
+// gray large-radius cards, white bold text/icons, no gradients/shadows/
+// borders, one rose accent. Every switch animates nonlinearly in place —
+// no full-screen refresh. Core logic is reused from Core.kt / AiFootage.kt
+// (fetchSong, searchCandidates, fetchPlaylist, importLyrics, exportSRT/LRC,
+// translateCues, pollinationsCopy, realFootageImages, Ffmpeg); waveform
+// align / merge-translation / draft JSON / default titles / MV commands are
+// ported from the Android sources.
 
-private val BG = Color(0, 0, 0)
-private val CARD = Color(28, 28, 30)
-private val FIELD = Color(44, 44, 46)
-private val TXT = Color(245, 245, 247)
-private val MUTED = Color(160, 160, 165)
-private val ACCENT = Color(255, 45, 120)
+private const val VERSION = "0.1.1"
+
+// ---------- palette (appearance: 0 follow system, 1 dark, 2 light) ----------
+object Pal {
+    var appearance = 1 // 1 dark default, pure black (same as Android)
+    val dark: Boolean get() = when (appearance) {
+        2 -> false
+        0 -> {
+            val c = UIManager.getColor("Panel.background")
+            c == null || (0.299 * c.red + 0.587 * c.green + 0.114 * c.blue) < 128
+        }
+        else -> true
+    }
+    val bg get() = if (dark) Color(0, 0, 0) else Color(242, 242, 247)
+    val card get() = if (dark) Color(30, 30, 30) else Color(255, 255, 255)
+    val inset get() = if (dark) Color(38, 38, 38) else Color(240, 240, 242)
+    val insetHover get() = if (dark) Color(52, 52, 52) else Color(228, 228, 232)
+    val text get() = if (dark) Color(245, 245, 247) else Color(28, 28, 30)
+    val muted get() = if (dark) Color(160, 160, 165) else Color(110, 110, 118)
+    val primary get() = if (dark) Color(255, 255, 255) else Color(28, 28, 30)
+    val onPrimary get() = if (dark) Color(0, 0, 0) else Color(255, 255, 255)
+    val rose = Color(255, 45, 120) // the one accent
+    var radius = 20
+    var fontScale = 1f
+}
+fun uiFont(size: Float, bold: Boolean = false): Font =
+    Font("SansSerif", if (bold) Font.BOLD else Font.PLAIN, (size * Pal.fontScale).roundToInt().coerceAtLeast(10))
+fun lerpColor(a: Color, b: Color, t: Float): Color {
+    val f = t.coerceIn(0f, 1f)
+    return Color(
+        (a.red + (b.red - a.red) * f).roundToInt(),
+        (a.green + (b.green - a.green) * f).roundToInt(),
+        (a.blue + (b.blue - a.blue) * f).roundToInt(),
+        (a.alpha + (b.alpha - a.alpha) * f).roundToInt())
+}
+fun easeOut(t: Float): Float { val u = 1f - t.coerceIn(0f, 1f); return 1f - u * u * u }
+fun easeOvershoot(t: Float): Float {
+    val u = t.coerceIn(0f, 1f) - 1f; val s = 1.2f
+    return 1f + u * u * ((s + 1f) * u + s)
+}
+
+/** Nonlinear in-place animation driver (16ms Swing timer). */
+class Anim(private val durMs: Int, private val ease: (Float) -> Float = ::easeOut,
+           private val done: (() -> Unit)? = null, private val update: (Float) -> Unit) {
+    private val start = System.currentTimeMillis()
+    private val timer = Timer(16, null)
+    init {
+        timer.addActionListener {
+            val t = ((System.currentTimeMillis() - start).toFloat() / durMs).coerceIn(0f, 1f)
+            update(ease(t))
+            if (t >= 1f) { timer.stop(); done?.invoke() }
+        }
+        timer.start()
+    }
+    fun cancel() = timer.stop()
+}
+
+fun Graphics2D.aa() {
+    setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+    setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
+    setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
+}
+fun Graphics2D.roundFill(x: Float, y: Float, w: Float, h: Float, r: Float, c: Color) {
+    color = c; fill(RoundRectangle2D.Float(x, y, w, h, r * 2, r * 2))
+}
+
+// ---------- flat custom components (hover/press animated) ----------
+open class FlatButton(text: String, var primary: Boolean = false, tip: String = "",
+                      private val onClick: () -> Unit) : JComponent() {
+    var label = text
+        set(v) { field = v; repaint() }
+    private var hover = 0f; private var press = 0f
+    private var hoverAnim: Anim? = null; private var pressAnim: Anim? = null
+    init {
+        isOpaque = false; toolTipText = tip.ifEmpty { null }
+        cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+        font = uiFont(14.5f, true)
+        preferredSize = Dimension(max(64, getFontMetrics(font).stringWidth(text) + 36), 46)
+        maximumSize = Dimension(Int.MAX_VALUE, 46)
+        addMouseListener(object : MouseAdapter() {
+            override fun mouseEntered(e: MouseEvent) = animHover(1f)
+            override fun mouseExited(e: MouseEvent) { animHover(0f); animPress(0f) }
+            override fun mousePressed(e: MouseEvent) = animPress(1f)
+            override fun mouseReleased(e: MouseEvent) {
+                animPress(0f)
+                if (contains(e.point) && isEnabled) onClick()
+            }
+        })
+    }
+    private fun animHover(to: Float) {
+        hoverAnim?.cancel(); val from = hover
+        hoverAnim = Anim(180) { hover = from + (to - from) * it; repaint() }
+    }
+    private fun animPress(to: Float) {
+        pressAnim?.cancel(); val from = press
+        pressAnim = Anim(if (to > press) 110 else 260, if (to > press) ::easeOut else ::easeOvershoot) {
+            press = from + (to - from) * it; repaint()
+        }
+    }
+    override fun paintComponent(g: Graphics) {
+        val g2 = g as Graphics2D; g2.aa()
+        val shrink = press * 3f
+        val base = if (primary) Pal.primary else Pal.inset
+        val hov = if (primary) lerpColor(Pal.primary, Pal.rose, 0.14f) else Pal.insetHover
+        var fill = lerpColor(base, hov, hover)
+        if (!isEnabled) fill = lerpColor(fill, Pal.bg, 0.55f)
+        g2.roundFill(shrink, shrink, width - shrink * 2, height - shrink * 2,
+            min(Pal.radius, height / 2).toFloat(), fill)
+        g2.font = font
+        g2.color = if (primary) Pal.onPrimary else Pal.text
+        if (!isEnabled) g2.color = Pal.muted
+        val fm = g2.fontMetrics
+        g2.drawString(label, (width - fm.stringWidth(label)) / 2,
+            (height - fm.height) / 2 + fm.ascent)
+    }
+}
+
+class SmallButton(text: String, tip: String = "", onClick: () -> Unit) :
+    FlatButton(text, false, tip, onClick) {
+    init {
+        font = uiFont(13.5f, true)
+        preferredSize = Dimension(max(52, getFontMetrics(font).stringWidth(text) + 30), 40)
+        maximumSize = Dimension(Int.MAX_VALUE, 40)
+    }
+}
+
+fun flatLabel(s: String, size: Float = 14f, bold: Boolean = false, muted: Boolean = false): JLabel =
+    JLabel(s).apply {
+        font = uiFont(size, bold); foreground = if (muted) Pal.muted else Pal.text
+        alignmentX = Component.LEFT_ALIGNMENT
+    }
+fun fieldLabel(s: String): JLabel = flatLabel(s.uppercase(), 11f, true, true).apply {
+    border = EmptyBorder(14, 2, 6, 0)
+}
+fun wrapLabel(s: String, size: Float = 12.5f, muted: Boolean = true): JLabel =
+    JLabel("<html><body style='width:380px'>$s</body></html>").apply {
+        font = uiFont(size); foreground = if (muted) Pal.muted else Pal.text
+        alignmentX = Component.LEFT_ALIGNMENT
+    }
+
+open class CardPanel : JPanel() {
+    init {
+        layout = BoxLayout(this, BoxLayout.Y_AXIS); isOpaque = false
+        border = EmptyBorder(20, 20, 20, 20)
+        alignmentX = Component.LEFT_ALIGNMENT
+    }
+    override fun getMaximumSize(): Dimension =
+        Dimension(Int.MAX_VALUE, preferredSize.height)
+    override fun paintComponent(g: Graphics) {
+        val g2 = g as Graphics2D; g2.aa()
+        g2.roundFill(0f, 0f, width.toFloat(), height.toFloat(), Pal.radius.toFloat(), Pal.card)
+        super.paintComponent(g)
+    }
+    fun gap(h: Int = 10) { add(Box.createVerticalStrut(h)) }
+}
+
+/** Rounded text field with placeholder; focus lightens in place. */
+open class FlatField(placeholder: String, value: String = "") : JTextField(value) {
+    var hint = placeholder
+    private var focusF = 0f; private var anim: Anim? = null
+    init {
+        isOpaque = false; border = EmptyBorder(10, 16, 10, 16)
+        font = uiFont(15f); foreground = Pal.text; caretColor = Pal.rose
+        selectionColor = Pal.rose; selectedTextColor = Color.WHITE
+        preferredSize = Dimension(200, 48); maximumSize = Dimension(Int.MAX_VALUE, 48)
+        alignmentX = Component.LEFT_ALIGNMENT
+        addFocusListener(object : FocusAdapter() {
+            override fun focusGained(e: FocusEvent) = animTo(1f)
+            override fun focusLost(e: FocusEvent) = animTo(0f)
+        })
+    }
+    private fun animTo(to: Float) {
+        anim?.cancel(); val from = focusF
+        anim = Anim(200) { focusF = from + (to - from) * it; repaint() }
+    }
+    override fun paintComponent(g: Graphics) {
+        val g2 = g as Graphics2D; g2.aa()
+        g2.roundFill(0f, 0f, width.toFloat(), height.toFloat(), 14f,
+            lerpColor(Pal.inset, Pal.insetHover, focusF))
+        super.paintComponent(g)
+        if (text.isEmpty() && hint.isNotEmpty()) {
+            g2.font = font; g2.color = Pal.muted
+            g2.drawString(hint, 16, (height - g2.fontMetrics.height) / 2 + g2.fontMetrics.ascent)
+        }
+    }
+}
+class FlatPassword(placeholder: String, value: String = "") : JPasswordField(value) {
+    var hint = placeholder
+    init {
+        isOpaque = false; border = EmptyBorder(10, 16, 10, 16)
+        font = uiFont(15f); foreground = Pal.text; caretColor = Pal.rose
+        preferredSize = Dimension(200, 48); maximumSize = Dimension(Int.MAX_VALUE, 48)
+        alignmentX = Component.LEFT_ALIGNMENT
+    }
+    override fun paintComponent(g: Graphics) {
+        val g2 = g as Graphics2D; g2.aa()
+        g2.roundFill(0f, 0f, width.toFloat(), height.toFloat(), 14f, Pal.inset)
+        super.paintComponent(g)
+        if (password.isEmpty() && hint.isNotEmpty()) {
+            g2.font = font; g2.color = Pal.muted
+            g2.drawString(hint, 16, (height - g2.fontMetrics.height) / 2 + g2.fontMetrics.ascent)
+        }
+    }
+}
+
+/** Link input with in-field clear (✕), shown only when non-empty (Android parity). */
+class ClearableField(placeholder: String, value: String, onClear: () -> Unit) : JPanel(BorderLayout(6, 0)) {
+    val field = FlatField(placeholder, value)
+    private val clearBtn = SmallButton("✕", "清空") {
+        field.text = ""; onClear(); field.requestFocusInWindow(); refresh()
+    }
+    init {
+        isOpaque = false; alignmentX = Component.LEFT_ALIGNMENT
+        maximumSize = Dimension(Int.MAX_VALUE, 48)
+        add(field, BorderLayout.CENTER); add(clearBtn, BorderLayout.EAST)
+        field.document.addDocumentListener(object : javax.swing.event.DocumentListener {
+            override fun insertUpdate(e: javax.swing.event.DocumentEvent?) = refresh()
+            override fun removeUpdate(e: javax.swing.event.DocumentEvent?) = refresh()
+            override fun changedUpdate(e: javax.swing.event.DocumentEvent?) = refresh()
+        })
+        refresh()
+    }
+    fun refresh() { clearBtn.isVisible = field.text.isNotEmpty(); revalidate(); repaint() }
+}
+
+/** iOS-style segmented control: custom-painted sliding thumb, nonlinear. */
+class Segmented(labels: List<String>, selected: Int, tip: String = "",
+                private val onPick: (Int) -> Unit) : JComponent() {
+    var labels = labels
+    var selected = selected.coerceIn(0, labels.size - 1); private set
+    private var thumbX = selected.toFloat()
+    private var anim: Anim? = null
+    private var hoverIdx = -1
+    init {
+        isOpaque = false; toolTipText = tip.ifEmpty { null }
+        cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+        font = uiFont(13.5f, true)
+        preferredSize = Dimension(320, 42); maximumSize = Dimension(Int.MAX_VALUE, 42)
+        alignmentX = Component.LEFT_ALIGNMENT
+        addMouseListener(object : MouseAdapter() {
+            override fun mouseClicked(e: MouseEvent) {
+                val i = (e.x * labels.size / max(1, width)).coerceIn(0, labels.size - 1)
+                pick(i, fire = true)
+            }
+            override fun mouseExited(e: MouseEvent) { hoverIdx = -1; repaint() }
+        })
+        addMouseMotionListener(object : MouseMotionAdapter() {
+            override fun mouseMoved(e: MouseEvent) {
+                hoverIdx = (e.x * labels.size / max(1, width)).coerceIn(0, labels.size - 1); repaint()
+            }
+        })
+    }
+    fun pick(i: Int, fire: Boolean) {
+        if (i == selected && thumbX == i.toFloat()) { if (fire) onPick(i); return }
+        selected = i
+        anim?.cancel(); val from = thumbX
+        anim = Anim(340, ::easeOvershoot) { thumbX = from + (i - from) * it; repaint() }
+        if (fire) onPick(i)
+    }
+    fun setSilently(i: Int) = pick(i, fire = false)
+    override fun paintComponent(g: Graphics) {
+        val g2 = g as Graphics2D; g2.aa()
+        g2.roundFill(0f, 0f, width.toFloat(), height.toFloat(), 21f, Pal.inset)
+        val segW = width.toFloat() / labels.size
+        g2.roundFill(thumbX * segW + 3f, 3f, segW - 6f, height - 6f, 18f, Pal.primary)
+        g2.font = font; val fm = g2.fontMetrics
+        labels.forEachIndexed { i, s ->
+            g2.color = when {
+                abs(thumbX - i) < 0.5f -> Pal.onPrimary
+                i == hoverIdx -> Pal.text
+                else -> Pal.muted
+            }
+            val tw = fm.stringWidth(s)
+            g2.drawString(s, (i * segW + (segW - tw) / 2).toInt(),
+                (height - fm.height) / 2 + fm.ascent)
+        }
+    }
+}
+
+/** Animated switch (rose when on). */
+class FlatSwitch(initial: Boolean, tip: String = "", private val onChange: (Boolean) -> Unit) : JComponent() {
+    var on = initial; private set
+    private var f = if (initial) 1f else 0f
+    private var anim: Anim? = null
+    init {
+        isOpaque = false; toolTipText = tip.ifEmpty { null }
+        cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+        preferredSize = Dimension(54, 32); maximumSize = Dimension(54, 32)
+        addMouseListener(object : MouseAdapter() {
+            override fun mouseClicked(e: MouseEvent) = set(!on, fire = true)
+        })
+    }
+    fun set(v: Boolean, fire: Boolean) {
+        on = v; anim?.cancel(); val from = f; val to = if (v) 1f else 0f
+        anim = Anim(300, ::easeOvershoot) { f = from + (to - from) * it; repaint() }
+        if (fire) onChange(v)
+    }
+    override fun paintComponent(g: Graphics) {
+        val g2 = g as Graphics2D; g2.aa()
+        g2.roundFill(0f, 0f, width.toFloat(), height.toFloat(), height / 2f,
+            lerpColor(Pal.insetHover, Pal.rose, f.coerceIn(0f, 1f)))
+        val d = height - 6f
+        val x = 3f + (width - d - 6f) * f.coerceIn(0f, 1f)
+        g2.color = Color.WHITE
+        g2.fill(java.awt.geom.Ellipse2D.Float(x, 3f, d, d))
+    }
+}
+
+fun switchRow(label: String, value: Boolean, tip: String = "", onChange: (Boolean) -> Unit): JPanel {
+    val row = JPanel(BorderLayout(10, 0)).apply {
+        isOpaque = false; alignmentX = Component.LEFT_ALIGNMENT
+        maximumSize = Dimension(Int.MAX_VALUE, 48); preferredSize = Dimension(320, 48)
+    }
+    row.add(flatLabel(label, 15f), BorderLayout.CENTER)
+    row.add(FlatSwitch(value, tip, onChange), BorderLayout.EAST)
+    return row
+}
+
+/** Picture-element tile: on = white tile/black glyph, off = gray (Android parity). */
+class ElementTile(icon: String, label: String, initial: Boolean,
+                  private val onChange: (Boolean) -> Unit) : JComponent() {
+    var on = initial; private set
+    private var f = if (initial) 1f else 0f
+    private var press = 0f
+    private var anim: Anim? = null; private var pressAnim: Anim? = null
+    private val icon = icon; private val label = label
+    init {
+        isOpaque = false; toolTipText = label
+        cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+        preferredSize = Dimension(96, 68); maximumSize = Dimension(Int.MAX_VALUE, 68)
+        addMouseListener(object : MouseAdapter() {
+            override fun mousePressed(e: MouseEvent) = animPress(1f)
+            override fun mouseReleased(e: MouseEvent) {
+                animPress(0f)
+                if (contains(e.point)) set(!on, fire = true)
+            }
+            override fun mouseExited(e: MouseEvent) = animPress(0f)
+        })
+    }
+    private fun animPress(to: Float) {
+        pressAnim?.cancel(); val from = press
+        pressAnim = Anim(if (to > press) 110 else 260,
+            if (to > press) ::easeOut else ::easeOvershoot) { press = from + (to - from) * it; repaint() }
+    }
+    fun set(v: Boolean, fire: Boolean) {
+        on = v; anim?.cancel(); val from = f; val to = if (v) 1f else 0f
+        anim = Anim(320, ::easeOvershoot) { f = from + (to - from) * it; repaint() }
+        if (fire) onChange(v)
+    }
+    override fun paintComponent(g: Graphics) {
+        val g2 = g as Graphics2D; g2.aa()
+        val shrink = press * 3f
+        val fill = lerpColor(Pal.inset, Pal.primary, f.coerceIn(0f, 1f))
+        g2.roundFill(shrink, shrink, width - shrink * 2, height - shrink * 2, 18f, fill)
+        val fg = lerpColor(Pal.muted, Pal.onPrimary, f.coerceIn(0f, 1f))
+        g2.color = fg
+        g2.font = uiFont(20f, true)
+        var fm = g2.fontMetrics
+        g2.drawString(icon, (width - fm.stringWidth(icon)) / 2, height / 2 - 2)
+        g2.font = uiFont(13f, true); fm = g2.fontMetrics
+        g2.drawString(label, (width - fm.stringWidth(label)) / 2, height / 2 + 22)
+    }
+}
+
+fun elementTiles(items: List<Triple<String, String, Pair<Boolean, (Boolean) -> Unit>>>): JPanel {
+    val grid = JPanel(GridLayout(0, 4, 8, 8)).apply {
+        isOpaque = false; alignmentX = Component.LEFT_ALIGNMENT
+        maximumSize = Dimension(Int.MAX_VALUE, Int.MAX_VALUE)
+    }
+    items.forEach { (icon, label, state) -> grid.add(ElementTile(icon, label, state.first, state.second)) }
+    return grid
+}
+
+/** Inline animated slider (desktop): label + track + rolling value. */
+class SliderRow(label: String, value: Float, private val min: Float, private val maxV: Float,
+                private val fmt: (Float) -> String, tip: String = "",
+                private val onChange: (Float) -> Unit) : JPanel(BorderLayout(12, 0)) {
+    var value = value.coerceIn(min, maxV); private set
+    private var shown = this.value
+    private var anim: Anim? = null
+    private val valueLabel = flatLabel(fmt(this.value), 13.5f, true, true)
+    private val track = object : JComponent() {
+        init {
+            isOpaque = false; cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+            preferredSize = Dimension(180, 36)
+            val ma = object : MouseAdapter() {
+                override fun mousePressed(e: MouseEvent) = drag(e)
+                override fun mouseDragged(e: MouseEvent) = drag(e)
+                fun drag(e: MouseEvent) {
+                    val f = ((e.x - 12f) / max(1f, width - 24f)).coerceIn(0f, 1f)
+                    setValue(min + f * (maxV - min), fire = true, animate = false)
+                }
+            }
+            addMouseListener(ma); addMouseMotionListener(ma)
+        }
+        override fun paintComponent(g: Graphics) {
+            val g2 = g as Graphics2D; g2.aa()
+            val f = ((shown - min) / (maxV - min)).coerceIn(0f, 1f)
+            val cy = height / 2f
+            g2.roundFill(12f, cy - 3f, width - 24f, 6f, 3f, Pal.insetHover)
+            g2.roundFill(12f, cy - 3f, (width - 24f) * f, 6f, 3f, Pal.rose)
+            val tx = 12f + (width - 24f) * f
+            g2.color = Color.WHITE
+            g2.fill(java.awt.geom.Ellipse2D.Float(tx - 11f, cy - 11f, 22f, 22f))
+        }
+    }
+    init {
+        isOpaque = false; alignmentX = Component.LEFT_ALIGNMENT
+        maximumSize = Dimension(Int.MAX_VALUE, 44); toolTipText = tip.ifEmpty { null }
+        add(flatLabel(label, 14.5f).apply { preferredSize = Dimension(86, 36) }, BorderLayout.WEST)
+        add(track, BorderLayout.CENTER)
+        valueLabel.preferredSize = Dimension(64, 36)
+        valueLabel.horizontalAlignment = SwingConstants.RIGHT
+        add(valueLabel, BorderLayout.EAST)
+    }
+    fun setValue(v: Float, fire: Boolean, animate: Boolean = true) {
+        value = v.coerceIn(min, maxV)
+        if (animate) {
+            anim?.cancel(); val from = shown
+            anim = Anim(300) {
+                shown = from + (value - from) * it
+                valueLabel.text = fmt(shown); track.repaint()
+            }
+        } else {
+            shown = value; valueLabel.text = fmt(shown); track.repaint()
+        }
+        if (fire) onChange(value)
+    }
+}
+
+/** Accordion section card: header + animated expand/collapse in place. */
+class Section(val key: String, icon: String, title: String, summary: String,
+              startOpen: Boolean, private val onToggle: (Section, Boolean) -> Unit) : CardPanel() {
+    val body = JPanel().apply {
+        layout = BoxLayout(this, BoxLayout.Y_AXIS); isOpaque = false
+        alignmentX = Component.LEFT_ALIGNMENT
+    }
+    var open = startOpen; private set
+    private var chevAngle = if (startOpen) 90f else 0f
+    private var anim: Anim? = null
+    val summaryLabel = flatLabel(summary, 12.5f, false, true)
+    private val chevron = object : JComponent() {
+        init { isOpaque = false; preferredSize = Dimension(26, 34) }
+        override fun paintComponent(g: Graphics) {
+            val g2 = g as Graphics2D; g2.aa()
+            g2.translate(width / 2.0, height / 2.0)
+            g2.rotate(Math.toRadians(chevAngle.toDouble()))
+            g2.font = uiFont(22f); g2.color = Pal.muted
+            val fm = g2.fontMetrics
+            g2.drawString("›", -fm.stringWidth("›") / 2, fm.ascent / 2 - 2)
+        }
+    }
+    init {
+        val head = JPanel(BorderLayout(8, 0)).apply {
+            isOpaque = false; alignmentX = Component.LEFT_ALIGNMENT
+            maximumSize = Dimension(Int.MAX_VALUE, 44)
+            cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+            toolTipText = "展开/折叠"
+        }
+        val left = JPanel(FlowLayout(FlowLayout.LEFT, 8, 4)).apply { isOpaque = false }
+        left.add(flatLabel(icon, 19f, true))
+        val num = title.substringBefore(" ·").trim()
+        val name = title.substringAfter("·", title).trim()
+        if (num.length == 1 && num[0].isDigit()) left.add(flatLabel(num, 13f, true, true))
+        left.add(flatLabel(name, 17f, true))
+        head.add(left, BorderLayout.WEST)
+        val right = JPanel(FlowLayout(FlowLayout.RIGHT, 4, 4)).apply { isOpaque = false }
+        right.add(summaryLabel); right.add(chevron)
+        head.add(right, BorderLayout.EAST)
+        head.addMouseListener(object : MouseAdapter() {
+            override fun mouseClicked(e: MouseEvent) = setOpen(!open, notify = true)
+        })
+        add(head)
+        add(body)
+        body.isVisible = startOpen
+    }
+    fun setSummary(s: String) { summaryLabel.text = s }
+    fun setOpen(target: Boolean, notify: Boolean) {
+        if (open == target) return
+        open = target
+        anim?.cancel()
+        val fromAngle = chevAngle; val toAngle = if (target) 90f else 0f
+        if (target) {
+            body.isVisible = true
+            body.maximumSize = Dimension(Int.MAX_VALUE, 0)
+            body.preferredSize = Dimension(10, 0)
+            revalidate()
+            val targetH = body.getPreferredSize().height // measured below via layout
+            val natural = measureBody()
+            anim = Anim(360, ::easeOvershoot) { f ->
+                chevAngle = fromAngle + (toAngle - fromAngle) * f; chevron.repaint()
+                val h = (natural * f.coerceIn(0f, 1f)).roundToInt()
+                body.preferredSize = Dimension(10, h)
+                body.maximumSize = Dimension(Int.MAX_VALUE, h)
+                revalidate(); repaint()
+            }
+            // settle to natural size after animation
+            Timer(380, null).apply {
+                isRepeats = false
+                addActionListener {
+                    if (open) {
+                        body.preferredSize = null
+                        body.maximumSize = Dimension(Int.MAX_VALUE, Int.MAX_VALUE)
+                        revalidate(); repaint()
+                    }
+                }
+                start()
+            }
+        } else {
+            val startH = body.height.coerceAtLeast(measureBody())
+            anim = Anim(300) { f ->
+                chevAngle = fromAngle + (toAngle - fromAngle) * f; chevron.repaint()
+                val h = (startH * (1f - f.coerceIn(0f, 1f))).roundToInt()
+                body.preferredSize = Dimension(10, h)
+                body.maximumSize = Dimension(Int.MAX_VALUE, h)
+                revalidate(); repaint()
+            }
+            Timer(320, null).apply {
+                isRepeats = false
+                addActionListener {
+                    if (!open) {
+                        body.isVisible = false
+                        body.preferredSize = null
+                        body.maximumSize = Dimension(Int.MAX_VALUE, Int.MAX_VALUE)
+                        revalidate(); repaint()
+                    }
+                }
+                start()
+            }
+        }
+        if (notify) onToggle(this, target)
+    }
+    private fun measureBody(): Int {
+        val w = (width - 40).coerceAtLeast(200)
+        body.setSize(w, 10000)
+        var h = 0
+        for (c in body.components) {
+            val ps = c.preferredSize
+            h += ps.height
+        }
+        return h.coerceAtLeast(40)
+    }
+}
+
+/** Picker entry row: icon + label + current value + chevron (Android parity). */
+class PickerEntry(icon: String, label: String, value: String, tip: String = "",
+                  private val onOpen: (PickerEntry) -> Unit) : JPanel(BorderLayout(10, 0)) {
+    val valueLabel = flatLabel(value, 14f, false, true)
+    private var hover = 0f; private var anim: Anim? = null
+    init {
+        isOpaque = false; alignmentX = Component.LEFT_ALIGNMENT
+        maximumSize = Dimension(Int.MAX_VALUE, 58); preferredSize = Dimension(320, 58)
+        cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+        toolTipText = tip.ifEmpty { label }
+        val iconLbl = flatLabel(icon, 15f, true).apply {
+            horizontalAlignment = SwingConstants.CENTER
+            preferredSize = Dimension(38, 38)
+        }
+        add(iconLbl, BorderLayout.WEST)
+        add(flatLabel(label, 15f), BorderLayout.CENTER)
+        val right = JPanel(FlowLayout(FlowLayout.RIGHT, 6, 8)).apply { isOpaque = false }
+        right.add(valueLabel); right.add(flatLabel("›", 22f, false, true))
+        add(right, BorderLayout.EAST)
+        addMouseListener(object : MouseAdapter() {
+            override fun mouseEntered(e: MouseEvent) = animHover(1f)
+            override fun mouseExited(e: MouseEvent) = animHover(0f)
+            override fun mouseClicked(e: MouseEvent) = onOpen(this@PickerEntry)
+        })
+    }
+    private fun animHover(to: Float) {
+        anim?.cancel(); val from = hover
+        anim = Anim(180) { hover = from + (to - from) * it; repaint() }
+    }
+    override fun paintComponent(g: Graphics) {
+        val g2 = g as Graphics2D; g2.aa()
+        if (hover > 0.01f) g2.roundFill(0f, 2f, width.toFloat(), height - 4f, 16f,
+            lerpColor(Pal.card, Pal.inset, hover))
+        super.paintComponent(g)
+    }
+}
+
+fun rowOf(vararg comps: Component, gap: Int = 8): JPanel =
+    object : JPanel(FlowLayout(FlowLayout.LEFT, gap, 4)) {
+        override fun getMaximumSize() = Dimension(Int.MAX_VALUE, preferredSize.height)
+    }.apply {
+        isOpaque = false; alignmentX = Component.LEFT_ALIGNMENT
+        comps.forEach { add(it) }
+    }
+fun colOf(vararg comps: Component): JPanel = object : JPanel() {
+    override fun getMaximumSize() = Dimension(Int.MAX_VALUE, preferredSize.height)
+}.apply {
+    layout = BoxLayout(this, BoxLayout.Y_AXIS); isOpaque = false
+    alignmentX = Component.LEFT_ALIGNMENT
+    comps.forEach { add(it) }
+}
+
+/** Scroll content that always tracks viewport width (no right-edge clipping). */
+open class ScrollablePanel : JPanel(), Scrollable {
+    override fun getPreferredScrollableViewportSize(): Dimension = preferredSize
+    override fun getScrollableUnitIncrement(r: Rectangle, o: Int, d: Int) = 22
+    override fun getScrollableBlockIncrement(r: Rectangle, o: Int, d: Int) = 220
+    override fun getScrollableTracksViewportWidth() = true
+    override fun getScrollableTracksViewportHeight() = false
+}
+fun scrollOf(content: JComponent): JScrollPane = JScrollPane(content).apply {
+    border = null; isOpaque = false; viewport.isOpaque = true
+    viewport.background = Pal.bg
+    horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_NEVER
+    verticalScrollBar.unitIncrement = 22
+    verticalScrollBar.preferredSize = Dimension(8, 0)
+}
+
+// ---------- Android template / font catalogues (verbatim) ----------
+val templateCats = listOf(
+    "经典" to listOf(Triple("▧", "大封面", 0), Triple("◉", "黑胶", 1), Triple("◎", "居中", 2)),
+    "Folia" to listOf(
+        Triple("浮", "浮名", 3), Triple("流", "流光", 4), Triple("泡", "群唱", 5),
+        Triple("散", "心象", 6), Triple("阶", "云阶", 7), Triple("齿", "时计", 8),
+        Triple("彩", "凝彩", 9), Triple("籁", "商籁", 10), Triple("火", "花火", 11)),
+    "Apple Music" to listOf(Triple("▧", "模糊封面", 12)),
+    "动态排版" to listOf(
+        Triple("巨", "巨字", 13), Triple("⌨", "打字机", 14), Triple("霓", "霓虹", 15),
+        Triple("B", "Brat", 17), Triple("墙", "文字墙", 18), Triple("记", "备忘录", 19)),
+    "氛围手绘" to listOf(
+        Triple("码", "代码雨", 20), Triple("粉", "粉笔", 21), Triple("蜡", "蜡笔", 22)),
+    "频谱" to listOf(Triple("≋", "频谱黑胶", 16), Triple("环", "频谱环", 23)),
+    "热门" to listOf(Triple("▶", "播放器卡", 24), Triple("∞", "Canvas 循环", 25))
+    // AI MV (26) is NOT a template: it has its own tab.
+)
+data class FontOpt(val label: String, val id: Int, val sample: String)
+val fontCats = listOf(
+    "中文" to listOf(
+        FontOpt("黑体", 0, "歌词 Aa"), FontOpt("宋体", 1, "歌词 Aa"),
+        FontOpt("等宽", 2, "歌词 Aa"), FontOpt("圆体", 3, "歌词 Aa"),
+        FontOpt("手写", 4, "歌词 Aa"), FontOpt("窄体", 5, "歌词 Aa")),
+    "English" to listOf(
+        FontOpt("Sans", 10, "Lyrics Aa"), FontOpt("Serif", 11, "Lyrics Aa"),
+        FontOpt("Mono", 12, "Lyrics Aa"), FontOpt("Rounded", 13, "Lyrics Aa"),
+        FontOpt("Cursive", 14, "Lyrics Aa"), FontOpt("Condensed", 15, "Lyrics Aa")),
+    "日本語" to listOf(
+        FontOpt("ゴシック", 20, "歌詞あア"), FontOpt("明朝", 21, "歌詞あア"),
+        FontOpt("丸ゴシック", 22, "歌詞あア"), FontOpt("等幅", 23, "歌詞あア")),
+    "한국어" to listOf(
+        FontOpt("고딕", 30, "가사 Aa"), FontOpt("명조", 31, "가사 Aa"),
+        FontOpt("둥근고딕", 32, "가사 Aa"), FontOpt("고정폭", 33, "가사 Aa"))
+)
+val footagePresets = listOf("夜景霓虹", "海边日落", "雨天街道", "山野公路",
+    "复古胶片", "黑白极简", "森林晨雾", "城市天台")
+val tabNames = listOf("生成", "歌单", "封面", "AI MV", "我的设置")
+val tabIcons = listOf("♪", "☰", "▧", "▶", "⚙")
+
+/** Waveform canvas: envelope bars or lyric timeline, click/drag seek. */
+class WaveCanvas(private val app: App) : JComponent() {
+    init {
+        isOpaque = false; cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+        toolTipText = "点击/拖动跳转"
+        preferredSize = Dimension(400, 76); maximumSize = Dimension(Int.MAX_VALUE, 76)
+        alignmentX = Component.LEFT_ALIGNMENT
+        val ma = object : MouseAdapter() {
+            override fun mousePressed(e: MouseEvent) = seek(e)
+            override fun mouseDragged(e: MouseEvent) = seek(e)
+            fun seek(e: MouseEvent) {
+                val dur = app.previewDuration()
+                if (dur > 0) app.seekTo((e.x.toDouble() / max(1, width) * dur).coerceIn(0.0, dur))
+            }
+        }
+        addMouseListener(ma); addMouseMotionListener(ma)
+    }
+    override fun paintComponent(g: Graphics) {
+        val g2 = g as Graphics2D; g2.aa()
+        g2.roundFill(0f, 0f, width.toFloat(), height.toFloat(), 14f, Pal.inset)
+        val dur = app.previewDuration()
+        if (dur <= 0) {
+            g2.font = uiFont(13f); g2.color = Pal.muted
+            g2.drawString("生成歌曲后可直接预览，点击进度跳转", 16, height / 2 + 5)
+            return
+        }
+        val playT = app.now(); val frac = (playT / dur).coerceIn(0.0, 1.0)
+        val env = app.env
+        if (env == null || env.isEmpty()) {
+            val cy = height / 2f
+            g2.roundFill(12f, cy - 2f, width - 24f, 4f, 2f, Pal.insetHover)
+            g2.roundFill(12f, cy - 2f, (width - 24f) * frac.toFloat(), 4f, 2f, Pal.rose)
+            g2.color = Color(Pal.rose.red, Pal.rose.green, Pal.rose.blue, 150)
+            for (c in app.song.cues) {
+                val x = 12f + (width - 24f) * ((c.t + app.offset) / dur).toFloat()
+                g2.fillRect(x.toInt(), (cy - 8).toInt(), 2, 16)
+            }
+            val px = 12f + (width - 24f) * frac.toFloat()
+            g2.color = Pal.text
+            g2.fill(java.awt.geom.Ellipse2D.Float(px - 7f, cy - 7f, 14f, 14f))
+            g2.color = Pal.rose
+            g2.fill(java.awt.geom.Ellipse2D.Float(px - 3f, cy - 3f, 6f, 6f))
+            return
+        }
+        val step = 6f; val barW = 3.5f
+        val n = (width / step).toInt().coerceAtLeast(1)
+        for (i in 0 until n) {
+            val idx = (i.toFloat() / n * env.size).toInt().coerceIn(0, env.size - 1)
+            val h = max(4f, env[idx] * height * 1.7f)
+            val x = i * step + (step - barW) / 2
+            g2.color = if (i.toFloat() / n <= frac) Pal.rose
+                else Color(Pal.text.red, Pal.text.green, Pal.text.blue, 105)
+            g2.fill(RoundRectangle2D.Float(x, (height - h) / 2, barW, h, barW, barW))
+        }
+        g2.color = Color(Pal.rose.red, Pal.rose.green, Pal.rose.blue, 170)
+        for (c in app.song.cues) {
+            val x = ((c.t + app.offset) / dur * width).toFloat()
+            g2.fillRect(x.toInt(), (height * 0.14f).toInt(), 1, (height * 0.72f).toInt())
+        }
+        val px = (frac * width).toFloat()
+        g2.color = Pal.text; g2.fillRect(px.toInt() - 1, 0, 3, height)
+    }
+}
+
+/** Pinned center preview: rounded frame, crossfade on template/font switch,
+ *  embedded progress overlay, wheel seek, right-click menu, drag & drop. */
+class PreviewPanel(private val app: App) : JPanel() {
+    private var oldImg: BufferedImage? = null
+    private var oldAlpha = 0f
+    private var fadeAnim: Anim? = null
+    private var progressAlpha = 0f
+    private var progressTimer: Timer? = null
+    var scrubbing = false
+    init {
+        isOpaque = false; isFocusable = true
+        toolTipText = "点击播放/暂停 · 滚轮快退快进 · 右键菜单 · 拖入音频/歌词/封面"
+        addMouseListener(object : MouseAdapter() {
+            override fun mouseClicked(e: MouseEvent) {
+                requestFocusInWindow()
+                if (SwingUtilities.isLeftMouseButton(e) && !inProgress(e)) app.togglePlay()
+                showProgress()
+            }
+            override fun mousePressed(e: MouseEvent) {
+                if (e.isPopupTrigger) popup(e)
+                else if (inProgress(e)) { scrubbing = true; scrub(e) }
+            }
+            override fun mouseReleased(e: MouseEvent) {
+                if (e.isPopupTrigger) popup(e)
+                if (scrubbing) { scrubbing = false; showProgress() }
+            }
+            override fun mouseEntered(e: MouseEvent) = showProgress()
+        })
+        addMouseMotionListener(object : MouseMotionAdapter() {
+            override fun mouseDragged(e: MouseEvent) { if (scrubbing) scrub(e) }
+            override fun mouseMoved(e: MouseEvent) = showProgress()
+        })
+        addMouseWheelListener { e -> app.seekTo(app.now() - e.wheelRotation * 2.0); showProgress() }
+        transferHandler = app.fileDropHandler()
+    }
+    private fun frameRect(): Rectangle {
+        val (rw, rh) = when (app.style.aspect) { 1 -> 9 to 16; 2 -> 1 to 1; else -> 16 to 9 }
+        val availW = width - 48; val availH = height - 40
+        var w = availW; var h = w * rh / rw
+        if (h > availH) { h = availH; w = h * rw / rh }
+        return Rectangle((width - w) / 2, (height - h) / 2, w.coerceAtLeast(2), h.coerceAtLeast(2))
+    }
+    private fun inProgress(e: MouseEvent): Boolean {
+        val r = frameRect()
+        return e.y > r.y + r.height - 34 && e.x in r.x..(r.x + r.width)
+    }
+    private fun scrub(e: MouseEvent) {
+        val r = frameRect(); val dur = app.previewDuration()
+        if (dur > 0) app.seekTo(((e.x - r.x).toDouble() / r.width * dur).coerceIn(0.0, dur))
+    }
+    fun showProgress() {
+        progressTimer?.stop()
+        val from = progressAlpha
+        Anim(240, ::easeOvershoot) { progressAlpha = from + (1f - from) * it; repaint() }
+        progressTimer = Timer(2600, null).apply {
+            isRepeats = false
+            addActionListener {
+                if (!scrubbing) {
+                    val f0 = progressAlpha
+                    Anim(300) { progressAlpha = f0 * (1f - it); repaint() }
+                }
+            }
+            start()
+        }
+    }
+    /** Crossfade old frame out over the new one — no flash, no rebuild. */
+    fun transition() {
+        val r = frameRect()
+        if (r.width > 4 && r.height > 4) {
+            oldImg = renderFrame(r.width, r.height)
+            oldAlpha = 1f
+            fadeAnim?.cancel()
+            // draw new underneath on next paint; fade old out
+            repaint()
+            fadeAnim = Anim(320) { f ->
+                oldAlpha = 1f - f
+                if (f >= 1f) oldImg = null
+                repaint()
+            }
+        } else repaint()
+    }
+    fun renderFrame(w: Int, h: Int): BufferedImage {
+        val img = BufferedImage(w.coerceAtLeast(2), h.coerceAtLeast(2), BufferedImage.TYPE_INT_RGB)
+        val g = img.createGraphics()
+        drawFrame(g, img.width, img.height, app.song, app.now(), app.offset,
+            app.effectiveStyle(), app.spectrumAt(app.now()), 1f)
+        g.dispose()
+        return img
+    }
+    override fun paintComponent(g: Graphics) {
+        super.paintComponent(g)
+        val g2 = g as Graphics2D; g2.aa()
+        g2.color = Pal.bg; g2.fillRect(0, 0, width, height)
+        if (width < 60 || height < 60) return
+        val r = frameRect()
+        val img = renderFrame(r.width, r.height)
+        val clip = g2.clip
+        g2.clip = RoundRectangle2D.Float(r.x.toFloat(), r.y.toFloat(),
+            r.width.toFloat(), r.height.toFloat(), 28f, 28f)
+        g2.drawImage(img, r.x, r.y, null)
+        oldImg?.let { old ->
+            val oldComp = g2.composite
+            g2.composite = AlphaComposite.getInstance(AlphaComposite.SRC_OVER, oldAlpha.coerceIn(0f, 1f))
+            g2.drawImage(old, r.x, r.y, r.width, r.height, null)
+            g2.composite = oldComp
+        }
+        // embedded progress overlay
+        if (progressAlpha > 0.02f) {
+            val dur = app.previewDuration()
+            val frac = if (dur > 0) (app.now() / dur).coerceIn(0.0, 1.0) else 0.0
+            val py = r.y + r.height - 22f
+            val px = r.x + 18f; val pw = r.width - 36f
+            val a = (progressAlpha * 255).roundToInt().coerceIn(0, 255)
+            g2.roundFill(px, py, pw, 5f, 2.5f, Color(255, 255, 255, a * 70 / 255))
+            g2.roundFill(px, py, pw * frac.toFloat(), 5f, 2.5f,
+                Color(Pal.rose.red, Pal.rose.green, Pal.rose.blue, a))
+            val tx = px + pw * frac.toFloat()
+            g2.color = Color(255, 255, 255, a)
+            g2.fill(java.awt.geom.Ellipse2D.Float(tx - 6f, py - 3.5f, 12f, 12f))
+            g2.font = uiFont(12f, true)
+            val timeStr = "${app.fmtTime(app.now())} / ${app.fmtTime(dur)}"
+            g2.color = Color(255, 255, 255, a)
+            g2.drawString(timeStr, px, py - 10f)
+        }
+        g2.clip = clip
+    }
+    private fun popup(e: MouseEvent) {
+        val menu = JPopupMenu()
+        fun item(s: String, action: () -> Unit) =
+            JMenuItem(s).apply { addActionListener { action() } }
+        menu.add(item("播放/暂停 (空格)") { app.togglePlay() })
+        menu.add(item("打开音频 (Ctrl+O)") { app.pickAudio() })
+        menu.add(item("换封面图") { app.pickCover() })
+        menu.addSeparator()
+        menu.add(item("导出视频 (Ctrl+E)") { app.exportVideo() })
+        menu.add(item("保存封面 PNG") { app.saveCover(1280, 800, "cover-1280x800") })
+        menu.add(item("素材来源") { app.showCredits() })
+        menu.show(this, e.x, e.y)
+    }
+}
+
+/** Left nav rail with sliding selection pill. */
+class NavRail(private val app: App) : JPanel() {
+    private var pillY = 0f
+    private var anim: Anim? = null
+    private val items = mutableListOf<JComponent>()
+    init {
+        layout = null; isOpaque = false
+        preferredSize = Dimension(204, 600)
+        tabNames.forEachIndexed { i, name ->
+            val item = object : JComponent() {
+                var hover = 0f
+                init {
+                    isOpaque = false
+                    cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+                    toolTipText = "$name (Ctrl+${i + 1})"
+                    addMouseListener(object : MouseAdapter() {
+                        override fun mouseClicked(e: MouseEvent) = app.switchTab(i)
+                        override fun mouseEntered(e: MouseEvent) { hover = 1f; repaint() }
+                        override fun mouseExited(e: MouseEvent) { hover = 0f; repaint() }
+                    })
+                }
+                override fun paintComponent(g: Graphics) {
+                    val g2 = g as Graphics2D; g2.aa()
+                    val sel = app.tab == i
+                    if (hover > 0f && !sel) g2.roundFill(0f, 0f, width.toFloat(), height.toFloat(),
+                        18f, Pal.inset)
+                    g2.font = uiFont(19f, true)
+                    g2.color = if (sel) Pal.onPrimary else Pal.text
+                    g2.drawString(tabIcons[i], 20, height / 2 + 7)
+                    g2.font = uiFont(15.5f, true)
+                    g2.drawString(name, 56, height / 2 + 6)
+                }
+            }
+            items.add(item); add(item)
+        }
+    }
+    override fun doLayout() {
+        val top = 118; val h = 56; val gap = 8
+        items.forEachIndexed { i, c -> c.setBounds(16, top + i * (h + gap), width - 32, h) }
+        if (anim == null) pillY = (top + app.tab * (h + gap)).toFloat()
+    }
+    fun animatePill() {
+        val top = 118; val h = 56; val gap = 8
+        val target = (top + app.tab * (h + gap)).toFloat()
+        anim?.cancel(); val from = pillY
+        anim = Anim(380, ::easeOvershoot) { f ->
+            pillY = from + (target - from) * f; repaint()
+            items.forEach { it.repaint() }
+        }
+    }
+    override fun paintComponent(g: Graphics) {
+        super.paintComponent(g)
+        val g2 = g as Graphics2D; g2.aa()
+        g2.color = Pal.bg; g2.fillRect(0, 0, width, height)
+        g2.font = uiFont(11.5f, true); g2.color = Pal.muted
+        g2.drawString("hANDs#dB", 24, 40)
+        g2.font = uiFont(26f, true); g2.color = Pal.text
+        g2.drawString(tabNames[app.tab], 24, 78)
+        g2.font = uiFont(12f); g2.color = Pal.muted
+        g2.drawString("桌面版 $VERSION", 24, 100)
+        // sliding pill behind selected item
+        g2.roundFill(16f, pillY, (width - 32).toFloat(), 56f, 18f, Pal.primary)
+        // version footer
+        g2.font = uiFont(11.5f); g2.color = Pal.muted
+        g2.drawString("Ctrl+1..5 切页 · F1 快捷键", 24, height - 24)
+    }
+}
 
 class App {
     var song = Song()
     var style = DStyle()
-    var aiMv = false
+    var tab = 0
     var offset = 0.0
     var audioFile: File? = null
+    var audioName = ""
     var env: FloatArray? = null
     var res = 1440; var fps = 60
-    var vTier = 1; var aKbps = 320
+    var videoBitrateTier = 1; var audioBitrateKbps = 320
+    var normalize = true; var fade = true
+    var fadeInSec = 1f; var fadeOutSec = 1.5f
+    var expLenSec = 0; var expStartSec = 0f
+    var accordionExclusive = true
+    var previewAutoplay = true
+    var linkText = ""
+    var transSource = "—"
+    var collapsed = mutableSetOf("s2", "s3", "s4") // only 歌曲 open by default
+    var tapMode = false; var tapIdx = 0
+    var coverTitles = ""; var coverBatch = 0
+    var playlistName = ""; var playlistTracks: List<PlaylistTrack> = emptyList()
+    var playlistLink = ""
+    val playlistThumbs = HashMap<String, BufferedImage>()
+    var spotifyClientId = ""
     var aiBase = ""; var aiModel = ""; var aiKey = ""; var rememberKey = false
+    var settingsPage: String? = null
 
     private var clip: Clip? = null
-    private var playing = false
+    var playing = false; private set
     var previewClock = 0.0
     private var lastTick = System.currentTimeMillis()
-    @Volatile private var exporting = false
+    @Volatile var exporting = false
     @Volatile private var exportProc: Process? = null
-    private var shownMbps = 0.0; private var shownMbMin = 0.0
+    private var footageLoadingKey = ""
 
+    lateinit var rootPanel: JPanel
+    lateinit var nav: NavRail
+    lateinit var preview: PreviewPanel
+    lateinit var centerHost: JPanel
+    lateinit var controlHost: JPanel
     lateinit var statusLabel: JLabel
-    lateinit var preview: JPanel
-    lateinit var seek: JSlider
-    lateinit var timeLabel: JLabel
-    lateinit var linkField: JTextField
-    lateinit var estimateLabel: JLabel
-    lateinit var progress: JProgressBar
-    lateinit var templateCombo: JComboBox<String>
-    lateinit var footagePanel: JPanel
-    lateinit var copyArea: JTextArea
-    lateinit var audioBtn: JButton
-    lateinit var removeAudioBtn: JButton
+    var statusBarRef: JPanel? = null
+    var playBtn: FlatButton? = null
+    var timeLabel: JLabel? = null
+    var wave: WaveCanvas? = null
+    var linkFieldRef: FlatField? = null
+    var coverPreviewRef: JComponent? = null
+    val sections = mutableMapOf<String, Section>()
+    var estimateLabel: JLabel? = null
+    var exportProgress: JProgressBar? = null
+    var exportBtnRef: FlatButton? = null
+    private var shownMbps = 0.0; private var shownMbMin = 0.0
+    private var estAnim: Anim? = null
+
     val propsFile = File(System.getProperty("user.home"), ".hands-db-desktop.properties")
     val cacheDir = File(System.getProperty("user.home"), ".cache/hands-db-desktop")
 
     fun aiConfig() = AiConfig(aiBase, aiModel, aiKey)
-    fun effectiveStyle() = if (aiMv) style.copy(template = 26) else style
-    fun status(msg: String) { SwingUtilities.invokeLater { statusLabel.text = msg } }
-    fun duration() = if (song.duration > 0) song.duration
-        else (song.cues.lastOrNull()?.t ?: 0.0) + 4
+    val aiMv get() = tab == 3
+    fun effectiveStyle(): DStyle = if (tab == 3) style.copy(template = 26) else style
+    fun templateName() = templateCats.flatMap { it.second }
+        .firstOrNull { it.third == style.template }?.second ?: "大封面"
+    fun fontName() = fontCats.flatMap { it.second }
+        .firstOrNull { it.id == style.fontFamily }?.label ?: "黑体"
+    fun status(msg: String) {
+        SwingUtilities.invokeLater { if (::statusLabel.isInitialized) statusLabel.text = msg }
+    }
+    fun previewDuration(): Double = when {
+        song.duration > 0 -> song.duration
+        song.cues.isNotEmpty() -> song.cues.last().t + 12.0
+        else -> 0.0
+    }
+    fun fmtTime(t: Double): String {
+        val sec = t.toInt().coerceAtLeast(0); return "%d:%02d".format(sec / 60, sec % 60)
+    }
     fun now(): Double {
         val c = clip
         return if (c != null && (playing || c.microsecondPosition > 0))
             c.microsecondPosition / 1e6 else previewClock
     }
+    private val spectrumBuf = FloatArray(64)
+    fun spectrumAt(t: Double): FloatArray? {
+        val e = env ?: return null
+        val c = (t * 100).toInt()
+        for (i in 0 until 64) spectrumBuf[i] = (e.getOrElse(c - 32 + i) { 0f }) * 2.2f
+        return spectrumBuf
+    }
+    fun updatePreview() { if (::preview.isInitialized) preview.repaint() }
+    fun transitionPreview() { if (::preview.isInitialized) preview.transition() }
 
-    // ---------- persistence ----------
+    // ---------- persistence (all settings, properties file) ----------
     fun loadProps() {
         if (!propsFile.exists()) return
-        val p = Properties(); propsFile.inputStream().use { p.load(it) }
-        style.template = p.getProperty("template", "0").toIntOrNull() ?: 0
-        style.vertical = p.getProperty("vertical", "false").toBoolean()
-        style.showTrans = p.getProperty("showTrans", "true").toBoolean()
-        style.showSpectrum = p.getProperty("showSpectrum", "true").toBoolean()
-        style.karaoke = p.getProperty("karaoke", "false").toBoolean()
-        style.watermark = p.getProperty("watermark", "@hANDs_dB")
-        style.fontFamily = p.getProperty("fontFamily", "0").toIntOrNull() ?: 0
-        style.footageStyle = p.getProperty("footageStyle", "")
-        res = p.getProperty("res", "1440").toIntOrNull() ?: 1440
-        fps = p.getProperty("fps", "60").toIntOrNull() ?: 60
-        vTier = p.getProperty("vTier", "1").toIntOrNull() ?: 1
-        aKbps = p.getProperty("aKbps", "320").toIntOrNull() ?: 320
-        aiBase = p.getProperty("aiBase", ""); aiModel = p.getProperty("aiModel", "")
-        rememberKey = p.getProperty("rememberKey", "false").toBoolean()
-        if (rememberKey) aiKey = p.getProperty("aiKey", "")
+        try {
+            val p = Properties(); propsFile.inputStream().use { p.load(it) }
+            fun i(k: String, d: Int) = p.getProperty(k)?.toIntOrNull() ?: d
+            fun f(k: String, d: Float) = p.getProperty(k)?.toFloatOrNull() ?: d
+            fun b(k: String, d: Boolean) = p.getProperty(k)?.toBooleanStrictOrNull() ?: d
+            fun s(k: String, d: String) = p.getProperty(k) ?: d
+            Pal.appearance = i("appearanceMode", 1).coerceIn(0, 2)
+            Pal.radius = i("uiRadius", 20).coerceIn(12, 36)
+            Pal.fontScale = f("uiFontScale", 1f).coerceIn(0.85f, 1.2f)
+            res = i("res", 1440); fps = i("fps", 60)
+            videoBitrateTier = i("videoBitrateTier", 1).coerceIn(0, 3)
+            audioBitrateKbps = i("audioBitrateKbps", 320)
+            accordionExclusive = b("accordionExclusive", true)
+            normalize = b("normalize", true); fade = b("fade", true)
+            fadeInSec = f("fadeInSec", 1f); fadeOutSec = f("fadeOutSec", 1.5f)
+            expLenSec = i("expLenSec", 0); expStartSec = f("expStartSec", 0f)
+            previewAutoplay = b("previewAutoplay", true)
+            spotifyClientId = s("spotifyClientId", "")
+            aiBase = s("aiBaseUrl", ""); aiModel = s("aiModel", "")
+            rememberKey = b("rememberKey", false)
+            if (rememberKey) aiKey = s("aiKey", "")
+            linkText = s("linkText", ""); playlistLink = s("playlistLink", "")
+            style = style.copy(
+                template = i("template", 0).takeIf { it in 0..25 } ?: 0,
+                layout = i("layout", 0), aspect = i("aspect", 0),
+                vertical = i("aspect", 0) == 1,
+                align = i("align", 0), transFirst = b("transFirst", false),
+                blur = f("blur", 55f), darken = f("darken", 0.45f),
+                fontScale = f("fontScale", 1f),
+                showTrans = b("showTrans", true), karaoke = b("karaoke", true),
+                showSpectrum = b("showSpectrum", true),
+                showTonearm = b("showTonearm", false),
+                liquefy = b("liquefy", false), grain = b("grain", false),
+                watermark = s("watermark", "@hANDs_dB"), hook = s("hook", ""),
+                fontFamily = i("fontFamily", 0), coverLayout = i("coverLayout", 0),
+                footageStyle = s("footageStyle", ""))
+            coverBatch = style.coverLayout
+        } catch (_: Exception) {}
     }
     fun saveProps() {
         val p = Properties()
-        p.setProperty("template", style.template.toString())
-        p.setProperty("vertical", style.vertical.toString())
-        p.setProperty("showTrans", style.showTrans.toString())
-        p.setProperty("showSpectrum", style.showSpectrum.toString())
-        p.setProperty("karaoke", style.karaoke.toString())
-        p.setProperty("watermark", style.watermark)
-        p.setProperty("fontFamily", style.fontFamily.toString())
-        p.setProperty("footageStyle", style.footageStyle)
-        p.setProperty("res", res.toString()); p.setProperty("fps", fps.toString())
-        p.setProperty("vTier", vTier.toString()); p.setProperty("aKbps", aKbps.toString())
-        p.setProperty("aiBase", aiBase); p.setProperty("aiModel", aiModel)
-        p.setProperty("rememberKey", rememberKey.toString())
-        if (rememberKey) p.setProperty("aiKey", aiKey)
-        try { propsFile.outputStream().use { p.store(it, "hANDs#dB desktop") } } catch (_: Exception) {}
+        fun put(k: String, v: Any) = p.setProperty(k, v.toString())
+        put("appearanceMode", Pal.appearance); put("uiRadius", Pal.radius)
+        put("uiFontScale", Pal.fontScale)
+        put("res", res); put("fps", fps)
+        put("videoBitrateTier", videoBitrateTier); put("audioBitrateKbps", audioBitrateKbps)
+        put("accordionExclusive", accordionExclusive)
+        put("normalize", normalize); put("fade", fade)
+        put("fadeInSec", fadeInSec); put("fadeOutSec", fadeOutSec)
+        put("expLenSec", expLenSec); put("expStartSec", expStartSec)
+        put("previewAutoplay", previewAutoplay)
+        put("spotifyClientId", spotifyClientId)
+        put("aiBaseUrl", aiBase); put("aiModel", aiModel)
+        put("rememberKey", rememberKey)
+        if (rememberKey) put("aiKey", aiKey)
+        put("linkText", linkText); put("playlistLink", playlistLink)
+        put("template", style.template); put("layout", style.layout)
+        put("aspect", style.aspect); put("align", style.align)
+        put("transFirst", style.transFirst); put("blur", style.blur)
+        put("darken", style.darken); put("fontScale", style.fontScale)
+        put("showTrans", style.showTrans); put("karaoke", style.karaoke)
+        put("showSpectrum", style.showSpectrum); put("showTonearm", style.showTonearm)
+        put("liquefy", style.liquefy); put("grain", style.grain)
+        put("watermark", style.watermark); put("hook", style.hook)
+        put("fontFamily", style.fontFamily); put("coverLayout", style.coverLayout)
+        put("footageStyle", style.footageStyle)
+        try { propsFile.outputStream().use { p.store(it, "hANDs#dB desktop $VERSION") } }
+        catch (_: Exception) {}
     }
 
-    // ---------- small UI helpers ----------
-    private fun label(s: String, bold: Boolean = false, size: Int = 13): JLabel =
-        JLabel(s).apply {
-            foreground = if (bold) TXT else MUTED
-            font = Font("SansSerif", if (bold) Font.BOLD else Font.PLAIN, size)
-            alignmentX = Component.LEFT_ALIGNMENT
-        }
-    private fun field(hint: String, value: String = ""): JTextField =
-        JTextField(value).apply {
-            background = FIELD; foreground = TXT; caretColor = TXT
-            border = BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(Color(60, 60, 64)),
-                EmptyBorder(7, 10, 7, 10))
-            toolTipText = hint; maximumSize = Dimension(Int.MAX_VALUE, 38)
-            alignmentX = Component.LEFT_ALIGNMENT
-        }
-    private fun button(s: String, primary: Boolean = false, tip: String = "",
-                       action: () -> Unit): JButton =
-        JButton(s).apply {
-            background = if (primary) ACCENT else FIELD
-            foreground = Color.WHITE; isFocusPainted = true
-            border = EmptyBorder(8, 14, 8, 14); toolTipText = tip
-            cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
-            addActionListener { action() }
-        }
-    private fun combo(items: Array<String>, sel: Int, action: (Int) -> Unit): JComboBox<String> =
-        JComboBox(items).apply {
-            selectedIndex = sel; background = FIELD; foreground = TXT
-            preferredSize = Dimension(176, 36)
-            maximumSize = Dimension(Int.MAX_VALUE, 36)
-            alignmentX = Component.LEFT_ALIGNMENT
-            addActionListener { action(selectedIndex) }
-        }
-    private fun check(s: String, sel: Boolean, action: (Boolean) -> Unit): JCheckBox =
-        JCheckBox(s, sel).apply {
-            foreground = TXT; background = CARD; isFocusPainted = true
-            addActionListener { action(isSelected) }
-        }
-    private fun card(title: String): JPanel = JPanel().apply {
-        layout = BoxLayout(this, BoxLayout.Y_AXIS)
-        background = CARD; border = EmptyBorder(14, 14, 14, 14)
-        alignmentX = Component.LEFT_ALIGNMENT
-        add(label(title, bold = true, size = 15)); add(Box.createVerticalStrut(10))
-    }
-    private fun row(vararg comps: Component): JPanel = JPanel(FlowLayout(FlowLayout.LEFT, 8, 4)).apply {
-        background = CARD; alignmentX = Component.LEFT_ALIGNMENT
-        comps.forEach { add(it) }
-    }
-
-    fun estimateMbps(): Double {
-        val (w, h) = exportSize()
-        val tierMul = doubleArrayOf(0.55, 1.0, 1.5, 2.2)[vTier]
-        return w.toDouble() * h * fps * 0.12 / 1e6 * tierMul
-    }
-    fun exportSize(): Pair<Int, Int> = if (style.vertical)
-        (res * 9 / 16) to res else (res * 16 / 9) to res
-
-    /** In-place animated estimate roll (nonlinear ease-out), no UI rebuild. */
-    fun refreshEstimate() {
-        val targetMbps = estimateMbps()
-        val targetMbMin = (targetMbps + aKbps / 1000.0) * 60 / 8
-        val fromMbps = shownMbps; val fromMbMin = shownMbMin
-        val start = System.currentTimeMillis()
-        Timer(16, null).apply {
-            addActionListener {
-                val t = ((System.currentTimeMillis() - start) / 380.0).coerceIn(0.0, 1.0)
-                val e = 1 - (1 - t).pow(3)
-                shownMbps = fromMbps + (targetMbps - fromMbps) * e
-                shownMbMin = fromMbMin + (targetMbMin - fromMbMin) * e
-                estimateLabel.text = "预计 %.1f Mbps · 约 %.0f MB/分钟".format(shownMbps, shownMbMin)
-                if (t >= 1.0) stop()
+    // ---------- playback ----------
+    fun togglePlay() {
+        if (song.title.isEmpty()) { status("先生成歌曲"); return }
+        val c = clip
+        if (c != null) {
+            if (playing) { c.stop(); playing = false }
+            else {
+                if (c.microsecondPosition >= c.microsecondLength - 100_000) c.microsecondPosition = 0
+                c.start(); playing = true
             }
-            start()
+        } else {
+            if (!playing && previewClock >= previewDuration() - 0.1) previewClock = 0.0
+            playing = !playing
+        }
+        refreshPlayUi(); updatePreview()
+    }
+    fun seekTo(sec: Double) {
+        val t = sec.coerceIn(0.0, previewDuration().coerceAtLeast(0.0))
+        previewClock = t
+        clip?.microsecondPosition = (t * 1e6).toLong()
+        refreshPlayUi(); updatePreview(); wave?.repaint()
+    }
+    fun refreshPlayUi() {
+        playBtn?.label = if (playing) "⏸ 暂停" else "▶ 预览"
+        timeLabel?.text = "${fmtTime(now())} / ${fmtTime(previewDuration())}"
+    }
+    fun fileDropHandler(): TransferHandler = object : TransferHandler() {
+        override fun canImport(s: TransferSupport) =
+            s.isDataFlavorSupported(DataFlavor.javaFileListFlavor)
+        override fun importData(s: TransferSupport): Boolean {
+            @Suppress("UNCHECKED_CAST")
+            val files = s.transferable.getTransferData(DataFlavor.javaFileListFlavor) as List<File>
+            files.firstOrNull()?.let { dropFile(it) }
+            return true
+        }
+    }
+    fun dropFile(file: File) {
+        when (file.extension.lowercase()) {
+            "mp3", "wav", "flac", "m4a", "aac", "ogg", "opus" -> openAudio(file)
+            "lrc", "srt", "txt" -> importLyricsFile(file, translation = false)
+            "jpg", "jpeg", "png", "webp", "bmp" -> thread {
+                val img = try { ImageIO.read(file) } catch (e: Exception) { null }
+                SwingUtilities.invokeLater {
+                    if (img != null) { song.cover = img; status("封面已更换"); transitionPreview() }
+                    else status("封面读取失败")
+                }
+            }
+            "json" -> importDraftFile(file)
+            else -> status("不支持拖入这种文件：${file.name}")
+        }
+    }
+    fun pickAudio() {
+        val chooser = JFileChooser().apply { dialogTitle = "打开本地音频" }
+        if (chooser.showOpenDialog(preview) == JFileChooser.APPROVE_OPTION)
+            openAudio(chooser.selectedFile)
+    }
+    fun pickCover() {
+        val chooser = JFileChooser().apply { dialogTitle = "换封面图" }
+        if (chooser.showOpenDialog(preview) == JFileChooser.APPROVE_OPTION)
+            dropFile(chooser.selectedFile)
+    }
+    fun removeAudio() {
+        clip?.close(); clip = null; audioFile = null; audioName = ""
+        env = null; playing = false
+        status("音频已移除")
+        rebuildControl()
+    }
+    fun openAudio(file: File) {
+        audioFile = file; audioName = file.name
+        status("解码音频中…")
+        thread {
+            val dur = Ffmpeg.durationSec(file)
+            val wav = File(cacheDir.apply { mkdirs() }, "preview.wav")
+            val ok = Ffmpeg.decodeToWav(file, wav)
+            SwingUtilities.invokeLater {
+                if (ok) {
+                    env = Ffmpeg.envelope(wav)
+                    if (dur > 0) song.duration = dur
+                    try {
+                        clip?.close()
+                        clip = AudioSystem.getClip().apply {
+                            open(AudioSystem.getAudioInputStream(wav))
+                            microsecondPosition = (previewClock.coerceIn(0.0, previewDuration()) * 1e6).toLong()
+                        }
+                    } catch (e: Exception) { clip = null }
+                    // Android parity: audio load opens 对齐, closes the rest.
+                    collapsed.addAll(listOf("s1", "s3", "s4")); collapsed.remove("s2")
+                    status("音频已载入 $audioName ${"%.0f".format(previewDuration())}s，预览带声音，可在第 2 步对齐")
+                    rebuildControl()
+                } else status("音频解码失败（ffmpeg 没找到，便携包已内置，检查 ffmpeg 文件夹）")
+                updatePreview()
+            }
         }
     }
 
-    // ---------- actions ----------
+    // ---------- generate (link or search candidates) ----------
     fun applySong(s: Song) {
-        song = s; previewClock = 0.0
-        style.footageImages = emptyList(); style.footageCredits = emptyList()
-        status("已生成：${s.artist}《${s.title}》· ${s.cues.size} 行歌词" +
-            if (s.cues.any { it.zh.isNotBlank() }) " · 带翻译" else "")
-        preview.repaint()
-        if (aiMv) ensureFootage()
+        song = s
+        style = style.copy(footageImages = emptyList(), footageCredits = emptyList())
+        previewClock = max(0.0, (s.cues.firstOrNull()?.t ?: 0.0) - 2.0)
+        clip?.microsecondPosition = (previewClock * 1e6).toLong()
+        playing = previewAutoplay && s.title.isNotEmpty()
+        if (playing) clip?.start()
+        // Generate never closes 歌曲.
+        collapsed.addAll(listOf("s2", "s3", "s4")); collapsed.remove("s1")
+        transSource = transCoverage(s)
+        status("已生成：${s.title} - ${s.artist}，歌词 ${s.cues.size} 行 · $transSource")
+        rebuildControl(); transitionPreview(); refreshPlayUi()
+        if (tab == 3) ensureRealFootage()
     }
     fun generate() {
-        val input = linkField.text.trim()
+        val input = (linkFieldRef?.text ?: linkText).trim()
+        linkText = input; saveProps()
         if (input.isEmpty()) { status("先粘贴歌曲链接，或输入「歌名 歌手」"); return }
         val isLink = input.contains("http") || input.contains(".com") ||
             input.contains("163cn.tv") || input.contains("youtu.be")
-        status(if (isLink) "解析中…" else "搜索中…")
+        status(if (isLink) "生成中…" else "搜索中…")
         thread {
             try {
                 if (isLink) {
@@ -214,167 +1247,276 @@ class App {
                                     val s = if (candidates.size == 1)
                                         songFromCandidate(candidates[0]) else fetchSong(input)
                                     SwingUtilities.invokeLater { applySong(s) }
-                                } catch (e: Exception) { status("解析失败：${e.message}") }
+                                } catch (e: Exception) { status("生成失败：${e.message}") }
                             }
                         } else showCandidatePicker(candidates)
                     }
                 }
-            } catch (e: Exception) { status("解析失败：${e.message}") }
+            } catch (e: Exception) { status("生成失败：${e.message}") }
         }
     }
-    /** All search candidates in a scrolling picker: cover thumbnail +
-     *  title + 歌手1,歌手2_《专辑》. */
-    fun showCandidatePicker(candidates: List<Candidate>) {
-        val icons = HashMap<Int, ImageIcon>()
-        val list = JList(candidates.toTypedArray())
-        list.cellRenderer = object : DefaultListCellRenderer() {
-            override fun getListCellRendererComponent(
-                l: JList<*>, value: Any, index: Int, sel: Boolean, focus: Boolean
-            ): Component {
-                val c = value as Candidate
-                val lbl = super.getListCellRendererComponent(l, value, index, sel, focus) as JLabel
-                lbl.text = "<html><b>${c.title}</b><br><font color='#a0a0a5'>${candidateSub(c)}</font></html>"
-                lbl.border = EmptyBorder(6, 8, 6, 8)
-                val icon = icons[index]
-                if (icon != null) lbl.icon = icon
-                else if (c.coverUrl.isNotEmpty()) {
-                    icons[index] = ImageIcon(BufferedImage(48, 48, BufferedImage.TYPE_INT_RGB))
-                    thread {
-                        val img = loadImage(c.coverUrl.replace("3000x3000", "200x200"))
-                        if (img != null) SwingUtilities.invokeLater {
-                            icons[index] = ImageIcon(img.getScaledInstance(48, 48, Image.SCALE_SMOOTH))
-                            list.repaint()
-                        }
+    /** Secondary picker dialog (non-modal, preview stays live behind it). */
+    fun pickerDialog(title: String, build: (JPanel, () -> Unit) -> Unit): JDialog {
+        val dlg = JDialog(null as Frame?, title, false)
+        val sheet = CardPanel()
+        val head = JPanel(BorderLayout()).apply { isOpaque = false; alignmentX = Component.LEFT_ALIGNMENT }
+        head.add(flatLabel(title, 18f, true), BorderLayout.WEST)
+        head.add(SmallButton("完成", "关闭") { dlg.dispose() }, BorderLayout.EAST)
+        sheet.add(head); sheet.gap(8)
+        val inner = ScrollablePanel().apply {
+            layout = BoxLayout(this, BoxLayout.Y_AXIS); isOpaque = false
+            alignmentX = Component.LEFT_ALIGNMENT
+        }
+        build(inner) { dlg.dispose() }
+        sheet.add(scrollOf(inner).apply { preferredSize = Dimension(520, 480) })
+        val wrap = JPanel(BorderLayout()).apply {
+            background = Pal.bg; border = EmptyBorder(14, 14, 14, 14); add(sheet)
+        }
+        dlg.contentPane = wrap
+        dlg.pack(); dlg.setLocationRelativeTo(preview)
+        dlg.isVisible = true
+        return dlg
+    }
+    /** Picker row with animated hover/selected fill; returns repaint lambda. */
+    fun pickerRow(parent: JPanel, icon: String, label: String, sub: String = "",
+                  thumb: BufferedImage? = null, selected: () -> Boolean,
+                  onSelect: () -> Unit): () -> Unit {
+        var hover = 0f
+        val row = object : JPanel(BorderLayout(12, 0)) {
+            override fun paintComponent(g: Graphics) {
+                val g2 = g as Graphics2D; g2.aa()
+                val fill = when {
+                    selected() -> Pal.primary
+                    hover > 0.01f -> lerpColor(Pal.inset, Pal.insetHover, hover)
+                    else -> Pal.inset
+                }
+                g2.roundFill(0f, 0f, width.toFloat(), height.toFloat(), 18f, fill)
+                super.paintComponent(g)
+            }
+        }.apply {
+            isOpaque = false; alignmentX = Component.LEFT_ALIGNMENT
+            maximumSize = Dimension(Int.MAX_VALUE, 64); preferredSize = Dimension(480, 64)
+            border = EmptyBorder(8, 14, 8, 14)
+            cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+        }
+        val fg = { if (selected()) Pal.onPrimary else Pal.text }
+        if (thumb != null || icon.isEmpty()) {
+            val thumbLbl = object : JComponent() {
+                var img: BufferedImage? = thumb
+                init { preferredSize = Dimension(48, 48); isOpaque = false }
+                override fun paintComponent(g: Graphics) {
+                    val g2 = g as Graphics2D; g2.aa()
+                    g2.roundFill(0f, 0f, width.toFloat(), height.toFloat(), 10f, Pal.insetHover)
+                    img?.let {
+                        val clip = g2.clip
+                        g2.clip = RoundRectangle2D.Float(0f, 0f, width.toFloat(), height.toFloat(), 10f, 10f)
+                        g2.drawImage(it, 0, 0, width, height, null)
+                        g2.clip = clip
                     }
                 }
-                return lbl
             }
+            thumbLbl.name = "thumb"
+            row.add(thumbLbl, BorderLayout.WEST)
+        } else {
+            row.add(flatLabel(icon, 16f, true).apply {
+                foreground = fg(); preferredSize = Dimension(34, 40)
+                horizontalAlignment = SwingConstants.CENTER
+            }, BorderLayout.WEST)
         }
-        val dlg = JDialog(null as Frame?, "选择歌曲 · ${candidates.size} 个结果", true)
-        dlg.layout = BorderLayout()
-        dlg.add(JScrollPane(list), BorderLayout.CENTER)
-        fun pick() {
-            val c = list.selectedValue ?: return
-            dlg.dispose(); status("生成中…")
-            thread {
-                try {
-                    val s = songFromCandidate(c)
-                    SwingUtilities.invokeLater { applySong(s) }
-                } catch (e: Exception) { status("解析失败：${e.message}") }
+        val texts = colOf(
+            flatLabel(label, 15f, true).apply { foreground = fg() },
+            if (sub.isNotEmpty()) flatLabel(sub, 12.5f, false, true).apply {
+                foreground = if (selected()) Pal.onPrimary else Pal.muted
+            } else Box.createVerticalStrut(0))
+        row.add(texts, BorderLayout.CENTER)
+        row.add(flatLabel(if (selected()) "✓" else "", 16f, true).apply {
+            foreground = fg(); name = "check"
+        }, BorderLayout.EAST)
+        var anim: Anim? = null
+        row.addMouseListener(object : MouseAdapter() {
+            override fun mouseEntered(e: MouseEvent) {
+                anim?.cancel(); val from = hover
+                anim = Anim(160) { hover = from + (1f - from) * it; row.repaint() }
             }
-        }
-        list.addMouseListener(object : MouseAdapter() {
-            override fun mouseClicked(e: MouseEvent) { if (e.clickCount == 2) pick() }
+            override fun mouseExited(e: MouseEvent) {
+                anim?.cancel(); val from = hover
+                anim = Anim(200) { hover = from * (1f - it); row.repaint() }
+            }
+            override fun mouseClicked(e: MouseEvent) = onSelect()
         })
-        dlg.add(button("生成选中歌曲", primary = true) { pick() }, BorderLayout.SOUTH)
-        dlg.setSize(560, 560); dlg.setLocationRelativeTo(preview); dlg.isVisible = true
-    }
-    fun removeAudio() {
-        clip?.close(); clip = null; audioFile = null; env = null; playing = false
-        audioBtn.text = "打开音频"; removeAudioBtn.isVisible = false
-        status("音频已移除"); preview.repaint()
-    }
-    fun openAudio(file: File) {
-        audioFile = file
-        SwingUtilities.invokeLater {
-            audioBtn.text = "替换音频 · ${file.name}"
-            removeAudioBtn.isVisible = true
+        parent.add(row); parent.add(Box.createVerticalStrut(6))
+        return {
+            // repaint in place: colors + check, no rebuild
+            fun recolor(c: Component) {
+                if (c is JLabel) c.foreground = fg()
+                if (c is Container) c.components.forEach { recolor(it) }
+            }
+            recolor(row)
+            (row.components.firstOrNull { it.name == "check" } as? JLabel)?.text =
+                if (selected()) "✓" else ""
+            row.repaint()
         }
-        status("音频：${file.name}（解码中…）")
-        thread {
-            val dur = Ffmpeg.durationSec(file)
-            val wav = File(cacheDir.apply { mkdirs() }, "preview.wav")
-            val ok = Ffmpeg.decodeToWav(file, wav)
-            SwingUtilities.invokeLater {
-                if (dur > 0) song.duration = dur
-                if (ok) {
-                    env = Ffmpeg.envelope(wav)
-                    try {
-                        clip?.close()
-                        clip = AudioSystem.getClip().apply {
-                            open(AudioSystem.getAudioInputStream(wav))
+    }
+    fun showCandidatePicker(candidates: List<Candidate>) {
+        pickerDialog("选择歌曲 · ${candidates.size} 个结果") { box, close ->
+            candidates.forEach { cand ->
+                val paints = pickerRow(box, "", cand.title, candidateSub(cand),
+                    selected = { false }) {
+                    close(); status("生成中…")
+                    thread {
+                        try {
+                            val s = songFromCandidate(cand)
+                            SwingUtilities.invokeLater { applySong(s) }
+                        } catch (e: Exception) { status("生成失败：${e.message}") }
+                    }
+                }
+                // async cover thumbnail into the row just added
+                if (cand.coverUrl.isNotEmpty()) thread {
+                    val img = loadImage(cand.coverUrl.replace("3000x3000", "200x200"))
+                    if (img != null) SwingUtilities.invokeLater {
+                        fun findThumb(c: Component): JComponent? {
+                            if (c.name == "thumb") return c as JComponent
+                            if (c is Container) for (ch in c.components) findThumb(ch)?.let { return it }
+                            return null
                         }
-                    } catch (e: Exception) { clip = null }
-                    status("音频已载入：${file.name} · ${"%.0f".format(duration())}s")
-                } else status("音频解码失败（ffmpeg 没找到（便携包已内置，检查 ffmpeg 文件夹））：${file.name}")
-                preview.repaint()
+                        // last row added is the second-to-last child (row + strut)
+                        val rowComp = box.components.getOrNull(box.componentCount - 2)
+                        val thumb = rowComp?.let { findThumb(it) }
+                        if (thumb != null) {
+                            try {
+                                val field = thumb.javaClass.getDeclaredField("img")
+                                field.isAccessible = true; field.set(thumb, img)
+                            } catch (_: Exception) {}
+                            thumb.repaint()
+                        }
+                        paints()
+                    }
+                }
             }
         }
     }
-    fun togglePlay() {
-        val c = clip
-        if (c != null) {
-            if (playing) { c.stop(); playing = false }
-            else {
-                if (c.microsecondPosition >= c.microsecondLength - 100_000) c.microsecondPosition = 0
-                c.start(); playing = true
-            }
-        } else playing = !playing
-        status(if (playing) "播放中（空格暂停，←/→ 快退快进）" else "已暂停")
-    }
-    fun seekTo(sec: Double) {
-        val t = sec.coerceIn(0.0, duration())
-        previewClock = t
-        clip?.microsecondPosition = (t * 1e6).toLong()
-        preview.repaint()
-    }
-    fun ensureFootage() {
-        if (song.title.isEmpty()) { status("先生成一首歌"); return }
-        if (style.footageImages.isNotEmpty()) return
-        status("找实景素材中…")
-        thread {
-            val list = realFootageImages(song, cacheDir, aiConfig(), style.footageStyle) {
-                status(it)
-            }
-            SwingUtilities.invokeLater {
-                style.footageImages = list.map { it.img }
-                style.footageCredits = list.map { it.credit }
-                status(if (list.isEmpty()) "实景素材没找到，换个风格或稍后再试"
-                    else "实景素材 ${list.size} 段已就绪，来源见「素材来源」")
-                preview.repaint()
+    fun showTemplatePicker(entry: PickerEntry) {
+        pickerDialog("视频模板") { box, _ ->
+            val paints = mutableListOf<() -> Unit>()
+            for ((cat, items) in templateCats) {
+                box.add(fieldLabel(cat))
+                for ((icon, label, id) in items) {
+                    paints += pickerRow(box, icon, label, selected = { style.template == id }) {
+                        if (style.template == id) return@pickerRow
+                        style = style.copy(template = id); saveProps()
+                        entry.valueLabel.text = templateName()
+                        paints.forEach { it() }
+                        transitionPreview()
+                        status("模板：$label")
+                    }
+                }
             }
         }
     }
-    fun applyFootageStyle(newStyle: String) {
-        style.footageStyle = newStyle
-        style.footageImages = emptyList(); style.footageCredits = emptyList()
-        saveProps()
-        status(if (newStyle.isEmpty()) "素材风格：按歌词自动" else "素材风格：$newStyle")
-        preview.repaint()
-        if (song.title.isNotEmpty()) ensureFootage()
-    }
-    fun showCredits() {
-        val text = if (style.footageCredits.isEmpty()) "还没有素材，先找实景素材"
-            else style.footageCredits.joinToString("\n\n") +
-                "\n\n发布时请保留署名（CC BY 要求）。"
-        val area = JTextArea(text, 12, 60).apply { lineWrap = true; wrapStyleWord = true }
-        val copy = button("复制署名") {
-            Toolkit.getDefaultToolkit().systemClipboard
-                .setContents(StringSelection(text), null)
-            status("署名已复制")
+    fun showFontPicker(entry: PickerEntry) {
+        pickerDialog("歌词字体") { box, _ ->
+            val paints = mutableListOf<() -> Unit>()
+            for ((cat, items) in fontCats) {
+                box.add(fieldLabel(cat))
+                for (opt in items) {
+                    paints += pickerRow(box, "Aa", opt.label, opt.sample,
+                        selected = { style.fontFamily == opt.id }) {
+                        if (style.fontFamily == opt.id) return@pickerRow
+                        style = style.copy(fontFamily = opt.id); saveProps()
+                        entry.valueLabel.text = fontName()
+                        paints.forEach { it() }
+                        transitionPreview()
+                        status("字体：${opt.label}")
+                    }
+                }
+            }
         }
-        val panel = JPanel(BorderLayout(0, 8)).apply {
-            add(JScrollPane(area), BorderLayout.CENTER); add(copy, BorderLayout.SOUTH)
-        }
-        JOptionPane.showMessageDialog(preview, panel, "素材来源", JOptionPane.PLAIN_MESSAGE)
     }
 
-    /** AI command window: MV production commands only (same whitelist as Android). */
-    fun runMvCommand(raw: String) {
-        val cmd = raw.trim(); if (cmd.isEmpty()) return
-        val presets = listOf("夜景霓虹", "海边日落", "雨天街道", "山野公路",
-            "复古胶片", "黑白极简", "森林晨雾", "城市天台")
-        when {
-            cmd.contains("导出") || cmd.contains("生成视频") -> exportVideo()
-            cmd.contains("播放") || cmd.contains("暂停") -> togglePlay()
-            cmd.contains("换一批") || cmd.contains("换素材") || cmd.contains("重新找") -> {
-                style.footageImages = emptyList(); style.footageCredits = emptyList()
-                ensureFootage(); status("指令：换一批实景素材")
+    // ---------- AI MV real footage ----------
+    fun ensureRealFootage() {
+        if (song.title.isEmpty() || style.footageImages.isNotEmpty()) return
+        val key = song.title + "|" + song.artist + "|" + style.footageStyle
+        if (footageLoadingKey == key) return
+        footageLoadingKey = key
+        status("AI MV：按歌词情绪找实景素材…")
+        thread {
+            val footage = try {
+                realFootageImages(song, cacheDir, aiConfig(), style.footageStyle) { status(it) }
+            } catch (e: Exception) { emptyList() }
+            SwingUtilities.invokeLater {
+                footageLoadingKey = ""
+                if (footage.isNotEmpty()) {
+                    style = style.copy(footageImages = footage.map { it.img },
+                        footageCredits = footage.map { it.credit })
+                    status("实景素材就绪（${footage.size} 段，已缓存；来源见导出栏「素材来源」）")
+                    transitionPreview()
+                    if (tab == 3) rebuildControl()
+                } else status("实景素材没找到，先用专辑融化背景")
             }
-            cmd.contains("找素材") || cmd.contains("实景") -> ensureFootage()
+        }
+    }
+    fun clearFootageCache() {
+        try {
+            val keyBase = (song.title + "|" + song.artist + "|" + style.footageStyle)
+                .hashCode().toUInt().toString(16)
+            val dir = File(cacheDir, "real-footage")
+            for (i in 0 until 4) {
+                File(dir, "$keyBase-$i.jpg").delete(); File(dir, "$keyBase-$i.txt").delete()
+            }
+        } catch (_: Exception) {}
+    }
+    fun applyFootageStyle(newStyle: String) {
+        style = style.copy(footageStyle = newStyle,
+            footageImages = emptyList(), footageCredits = emptyList())
+        saveProps()
+        status(if (newStyle.isEmpty()) "素材风格：按歌词自动" else "素材风格：$newStyle")
+        transitionPreview()
+        if (tab == 3) rebuildControl()
+        if (song.title.isNotEmpty()) ensureRealFootage()
+    }
+    fun showCredits() {
+        val credits = style.footageCredits
+        val text = if (credits.isEmpty())
+            "还没有实景素材。切到「AI MV」页后会自动按歌词找素材。"
+        else credits.mapIndexed { i, c -> "${i + 1}. $c" }.joinToString("\n\n") +
+            "\n\n素材为真实图片/视频帧，来自 Wikimedia Commons / Openverse 的 CC0、" +
+            "Public domain 或 CC BY 授权；发布时请保留署名。"
+        pickerDialog("素材来源") { box, _ ->
+            val area = JTextArea(text, 14, 52).apply {
+                lineWrap = true; wrapStyleWord = true; isEditable = false
+                background = Pal.inset; foreground = Pal.text; font = uiFont(13f)
+                border = EmptyBorder(12, 14, 12, 14)
+            }
+            box.add(scrollOf(area).apply { preferredSize = Dimension(540, 340) })
+            box.add(Box.createVerticalStrut(10))
+            box.add(FlatButton("复制署名", true) {
+                Toolkit.getDefaultToolkit().systemClipboard
+                    .setContents(StringSelection(text), null)
+                status("署名已复制")
+            })
+        }
+    }
+    /** AI command window: MV production commands ONLY (Android whitelist port). */
+    fun runMvCommand(raw: String) {
+        val cmd = raw.trim()
+        if (cmd.isEmpty()) return
+        fun done(msg: String) {
+            saveProps(); transitionPreview(); status("指令：$msg")
+            if (tab == 3) rebuildControl()
+        }
+        when {
+            cmd.contains("导出") || cmd.contains("生成视频") -> { status("指令：导出"); exportVideo() }
+            cmd.contains("播放") || cmd.contains("暂停") -> { togglePlay(); done("播放/暂停") }
+            cmd.contains("换一批") || cmd.contains("换素材") || cmd.contains("重新找") -> {
+                clearFootageCache()
+                style = style.copy(footageImages = emptyList(), footageCredits = emptyList())
+                ensureRealFootage(); done("换一批实景素材")
+            }
+            cmd.contains("找素材") || cmd.contains("实景") -> { ensureRealFootage(); done("找实景素材") }
             cmd.contains("来源") || cmd.contains("署名") -> showCredits()
-            presets.any { cmd.contains(it) || cmd.contains(it.take(2)) } ->
-                applyFootageStyle(presets.first { cmd.contains(it) || cmd.contains(it.take(2)) })
+            footagePresets.any { cmd.contains(it) || cmd.contains(it.take(2)) } ->
+                applyFootageStyle(footagePresets.first { cmd.contains(it) || cmd.contains(it.take(2)) })
             cmd.contains("风格") -> {
                 val custom = cmd.substringBefore("风格").trim()
                     .removePrefix("换").removePrefix("用").removePrefix("要").trim()
@@ -382,41 +1524,41 @@ class App {
                 else status("指令：说清风格，如「老城区黄昏风格」")
             }
             cmd.contains("字幕大") || cmd.contains("歌词大") || cmd.contains("字大") -> {
-                style.fontScale = (style.fontScale + 0.1f).coerceAtMost(1.5f)
-                preview.repaint(); status("指令：歌词字号加大")
+                style = style.copy(fontScale = (style.fontScale + 0.1f).coerceAtMost(1.5f))
+                done("歌词字号加大")
             }
             cmd.contains("字幕小") || cmd.contains("歌词小") || cmd.contains("字小") -> {
-                style.fontScale = (style.fontScale - 0.1f).coerceAtLeast(0.7f)
-                preview.repaint(); status("指令：歌词字号减小")
+                style = style.copy(fontScale = (style.fontScale - 0.1f).coerceAtLeast(0.7f))
+                done("歌词字号减小")
             }
             cmd.contains("频谱") -> {
-                style.showSpectrum = !cmd.contains("关"); saveProps(); preview.repaint()
-                status("指令：频谱${if (style.showSpectrum) "开" else "关"}")
+                style = style.copy(showSpectrum = !cmd.contains("关"))
+                done("频谱${if (style.showSpectrum) "开" else "关"}")
             }
             cmd.contains("翻译") -> {
-                style.showTrans = !cmd.contains("关"); saveProps(); preview.repaint()
-                status("指令：翻译${if (style.showTrans) "开" else "关"}")
+                style = style.copy(showTrans = !cmd.contains("关"))
+                done("翻译${if (style.showTrans) "开" else "关"}")
             }
             cmd.contains("逐字") -> {
-                style.karaoke = !cmd.contains("关"); saveProps(); preview.repaint()
-                status("指令：逐字${if (style.karaoke) "开" else "关"}")
+                style = style.copy(karaoke = !cmd.contains("关"))
+                done("逐字${if (style.karaoke) "开" else "关"}")
             }
             cmd.contains("竖屏") -> {
-                style.vertical = true; res = 1920; fps = 60; saveProps()
-                refreshEstimate(); preview.repaint(); status("指令：竖屏 9:16")
+                style = style.copy(aspect = 1, vertical = true); res = 1080; fps = 60
+                done("竖屏 9:16")
             }
             cmd.contains("横屏") -> {
-                style.vertical = false; res = 1440; fps = 60; saveProps()
-                refreshEstimate(); preview.repaint(); status("指令：横屏 2K60")
+                style = style.copy(aspect = 0, vertical = false); res = 1440; fps = 60
+                done("横屏 2K60")
             }
             cmd.contains("水印") -> {
-                style.watermark = cmd.substringAfter("水印").trim()
+                val wm = cmd.substringAfter("水印").trim()
                     .removePrefix("改成").removePrefix("换成").trim()
-                saveProps(); preview.repaint(); status("指令：水印 ${style.watermark}")
+                style = style.copy(watermark = wm); done("水印 ${wm.ifEmpty { "（关）" }}")
             }
-            cmd.contains("提前") -> { offset -= 0.2; preview.repaint(); status("指令：歌词提前 0.2s") }
+            cmd.contains("提前") -> { offset -= 0.2; done("歌词提前 0.2s（偏移 ${"%.2f".format(offset)}s）") }
             cmd.contains("延后") || cmd.contains("推迟") -> {
-                offset += 0.2; preview.repaint(); status("指令：歌词延后 0.2s")
+                offset += 0.2; done("歌词延后 0.2s（偏移 ${"%.2f".format(offset)}s）")
             }
             aiConfig().valid -> {
                 status("指令理解中…")
@@ -451,78 +1593,299 @@ class App {
         }
     }
 
+    // ---------- align / lyrics (ported from Android Audio.kt / Core.kt) ----------
+    /** Waveform align: duration ratio/shift + onset snap on the envelope. */
+    fun alignCuesEnv(): String {
+        val cues = song.cues
+        if (cues.isEmpty()) return "没有歌词"
+        val e = env ?: return "先上传音频"
+        val audioDur = previewDuration()
+        val lastCue = cues.last().t + 4
+        var msg = ""
+        if (lastCue > 10) {
+            val ratio = audioDur / lastCue
+            when {
+                ratio in 0.97..1.03 -> {}
+                ratio in 0.6..1.6 && abs(audioDur - lastCue) > 25 -> {
+                    cues.forEach { it.t *= ratio }; msg = "按时长比例缩放"
+                }
+                abs(audioDur - lastCue) in 1.0..25.0 -> {
+                    val shift = (audioDur - lastCue).coerceIn(-12.0, 12.0)
+                    if (cues.first().t + shift >= 0) {
+                        cues.forEach { it.t += shift }; msg = "整体平移 ${"%.1f".format(shift)}s"
+                    }
+                }
+            }
+        }
+        var snapped = 0
+        for (c in cues) {
+            val center = (c.t * 100).toInt()
+            var best = -1; var bestScore = 0f
+            for (i in max(2, center - 120)..min(e.size - 3, center + 120)) {
+                val score = (e[i] + e[i + 1]) - (e[i - 1] + e[i - 2])
+                if (score > bestScore) { bestScore = score; best = i }
+            }
+            if (best >= 0 && bestScore > 0.02f) {
+                val delta = (best / 100.0 - c.t).coerceIn(-0.8, 0.8)
+                if (abs(delta) > 0.03) { c.t = max(0.0, c.t + delta * 0.7); snapped++ }
+            }
+        }
+        cues.sortBy { it.t }; buildWords(cues)
+        return "波形对齐完成${if (msg.isNotEmpty()) "（$msg）" else ""}，吸附 $snapped 句"
+    }
+    fun mergeTranslation(imported: List<Cue>): Int {
+        var n = 0
+        for (imp in imported) {
+            val txt = imp.zh.ifEmpty { imp.en }
+            if (txt.isEmpty()) continue
+            val near = song.cues.minByOrNull { abs(it.t - imp.t) }
+            if (near != null && abs(near.t - imp.t) <= 1.5) { near.zh = txt; n++ }
+        }
+        if (n == 0 && imported.isNotEmpty()) {
+            song.cues.forEachIndexed { i, c ->
+                imported.getOrNull(i)?.let { c.zh = it.zh.ifEmpty { it.en }; n++ }
+            }
+        }
+        return n
+    }
+    fun importLyricsFile(file: File, translation: Boolean) {
+        thread {
+            try {
+                val text = file.readText()
+                SwingUtilities.invokeLater {
+                    if (translation) {
+                        val imp = importLyrics(text, previewDuration())
+                        val n = mergeTranslation(imp)
+                        transSource = "导入翻译 · " + transCoverage(song)
+                        status("翻译已合并 $n 行 · ${transCoverage(song)}")
+                    } else {
+                        song.cues = importLyrics(text, previewDuration())
+                        transSource = "导入歌词 · " + transCoverage(song)
+                        status("歌词已导入 ${song.cues.size} 行")
+                    }
+                    rebuildControl(); updatePreview()
+                }
+            } catch (e: Exception) { status("导入失败：${e.message}") }
+        }
+    }
+    fun pickLyricsFile(translation: Boolean) {
+        val chooser = JFileChooser().apply {
+            dialogTitle = if (translation) "导入翻译文件" else "导入歌词文件"
+        }
+        if (chooser.showOpenDialog(preview) == JFileChooser.APPROVE_OPTION)
+            importLyricsFile(chooser.selectedFile, translation)
+    }
+    fun saveTextFile(text: String, name: String) {
+        val chooser = JFileChooser().apply {
+            selectedFile = File(name); dialogTitle = "保存 $name"
+        }
+        if (chooser.showSaveDialog(preview) != JFileChooser.APPROVE_OPTION) return
+        thread {
+            try {
+                chooser.selectedFile.writeText(text)
+                status("${chooser.selectedFile.name} 已保存")
+            } catch (e: Exception) { status("保存失败：${e.message}") }
+        }
+    }
+    /** Per-cue editor dialog: editable table (time / 原文 / 翻译) + nudge. */
+    fun showLyricEditor() {
+        if (song.cues.isEmpty()) { status("没有歌词"); return }
+        pickerDialog("逐句微调 / 编辑歌词") { box, close ->
+            val cols = arrayOf("时间(s)", "原文", "翻译")
+            val data = song.cues.map { arrayOf<Any>("%.2f".format(it.t), it.en, it.zh) }
+                .toTypedArray()
+            val model = object : javax.swing.table.DefaultTableModel(data, cols) {
+                override fun isCellEditable(r: Int, c: Int) = true
+            }
+            val table = JTable(model).apply {
+                font = uiFont(13.5f); rowHeight = 30
+                background = Pal.inset; foreground = Pal.text
+                selectionBackground = Pal.rose; selectionForeground = Color.WHITE
+                gridColor = Pal.card
+                columnModel.getColumn(0).preferredWidth = 80
+                columnModel.getColumn(1).preferredWidth = 260
+                columnModel.getColumn(2).preferredWidth = 220
+            }
+            val idx = song.cues.indexOfLast { it.t <= now() + offset }.coerceAtLeast(0)
+            table.setRowSelectionInterval(idx, idx)
+            box.add(scrollOf(table).apply { preferredSize = Dimension(580, 380) })
+            box.add(Box.createVerticalStrut(10))
+            val nudgeRow = rowOf()
+            for ((label, d) in listOf("-0.5s" to -0.5, "-0.1s" to -0.1, "+0.1s" to 0.1, "+0.5s" to 0.5)) {
+                nudgeRow.add(SmallButton(label) {
+                    val r = table.selectedRow
+                    if (r >= 0) {
+                        val t = (model.getValueAt(r, 0).toString().toDoubleOrNull() ?: 0.0) + d
+                        model.setValueAt("%.2f".format(max(0.0, t)), r, 0)
+                    }
+                })
+            }
+            box.add(nudgeRow)
+            box.add(Box.createVerticalStrut(8))
+            box.add(FlatButton("保存歌词", true) {
+                if (table.isEditing) table.cellEditor.stopCellEditing()
+                val newCues = mutableListOf<Cue>()
+                for (r in 0 until model.rowCount) {
+                    val t = model.getValueAt(r, 0).toString().toDoubleOrNull() ?: continue
+                    newCues.add(Cue(t, model.getValueAt(r, 1).toString(),
+                        model.getValueAt(r, 2).toString()))
+                }
+                newCues.sortBy { it.t }
+                song.cues = newCues; buildWords(song.cues)
+                transSource = transCoverage(song)
+                status("歌词已更新 · $transSource")
+                close(); rebuildControl(); updatePreview()
+            })
+        }
+    }
+
+    // ---------- export ----------
+    fun resLabel() = listOf("720p", "1080p", "2K", "4K")[
+        listOf(720, 1080, 1440, 2160).indexOf(res).coerceAtLeast(0)]
+    fun videoBitrateLabel() = listOf("流畅", "主流", "高码率", "极致")[videoBitrateTier.coerceIn(0, 3)]
+    fun exportSize(): Pair<Int, Int> = when (style.aspect) {
+        1 -> (res * 9 / 16) to (res * 16 / 9) // vertical: res is the short-side tier
+        2 -> (res * 2 / 3) to (res * 2 / 3)
+        else -> (res * 16 / 9) to res
+    }
+    fun estVideoMbps(): Double {
+        val (w, h) = when (style.aspect) {
+            1 -> (res * 9 / 16) to (res * 16 / 9)
+            2 -> (res * 2 / 3) to (res * 2 / 3)
+            else -> (res * 16 / 9) to res
+        }
+        val mainstream = (w.toDouble() * h * fps * 0.12).coerceIn(2_800_000.0, 60_000_000.0)
+        return mainstream * listOf(0.6, 1.0, 1.6, 2.5)[videoBitrateTier.coerceIn(0, 3)] / 1_000_000.0
+    }
+    fun estText(mbps: Double, mbMin: Double) =
+        "当前约 ${"%.1f".format(mbps)} Mbps · 约 ${"%.0f".format(mbMin)} MB/分钟。主流为平台推荐档，默认。"
+    /** Estimate numbers roll to new values in place (nonlinear), no rebuild. */
+    fun refreshEstimate() {
+        sections["s4"]?.setSummary("${resLabel()} ${fps}fps · ${videoBitrateLabel()}码率")
+        val lbl = estimateLabel ?: return
+        val targetMbps = estVideoMbps()
+        val targetMbMin = targetMbps * 60 / 8 + audioBitrateKbps * 60 / 8000.0
+        estAnim?.cancel()
+        val fromMbps = shownMbps; val fromMbMin = shownMbMin
+        estAnim = Anim(380) { f ->
+            shownMbps = fromMbps + (targetMbps - fromMbps) * f
+            shownMbMin = fromMbMin + (targetMbMin - fromMbMin) * f
+            lbl.text = estText(shownMbps, shownMbMin)
+        }
+    }
     fun exportVideo() {
         if (exporting) { status("正在导出，先取消再来"); return }
-        if (song.title.isEmpty()) { status("先生成一首歌"); return }
-        val audio = audioFile
-        if (audio == null) { status("先打开本地音频（Ctrl+O 或拖进来），链接只生成画面和歌词"); return }
-        if (!Ffmpeg.available()) { status("没找到 ffmpeg（便携包已内置，检查 ffmpeg 文件夹）"); return }
+        if (song.title.isEmpty()) { status("先生成歌曲，再导出"); return }
+        if (!Ffmpeg.available()) {
+            status("没找到 ffmpeg（便携包已内置，检查 ffmpeg 文件夹）"); return
+        }
         val chooser = JFileChooser().apply {
             selectedFile = File("${song.artist} - ${song.title}.mp4")
             dialogTitle = "导出视频"
         }
         if (chooser.showSaveDialog(preview) != JFileChooser.APPROVE_OPTION) return
         val out = chooser.selectedFile
-        val (w, h) = exportSize()
-        val dur = duration()
-        val mbps = estimateMbps()
+        val (w0, h0) = exportSize()
+        val w = w0 - w0 % 2; val h = h0 - h0 % 2
+        val fullDur = previewDuration().coerceAtLeast(1.0)
+        val start = expStartSec.toDouble().coerceIn(0.0, max(0.0, fullDur - 1))
+        val len = if (expLenSec > 0) min(expLenSec.toDouble(), fullDur - start)
+                  else fullDur - start
+        val mbps = estVideoMbps()
+        val audio = audioFile
+        val st = effectiveStyle()
+        val songSnap = song; val offSnap = offset; val envSnap = env
         exporting = true
-        progress.isVisible = true; progress.value = 0
-        status("导出中 ${w}×$h ${fps}fps · ${"%.1f".format(mbps)} Mbps…")
+        playing = false; clip?.stop(); refreshPlayUi()
+        SwingUtilities.invokeLater {
+            exportProgress?.isVisible = true; exportProgress?.value = 0
+            exportBtnRef?.label = "取消导出"
+        }
+        status("导出中 ${w}×$h ${fps}fps · ${"%.1f".format(mbps)} Mbps" +
+            if (audio == null) "（无声）" else "")
         thread {
             try {
-                val cmd = listOf(Ffmpeg.bin("ffmpeg"), "-y", "-v", "error",
-                    "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", "${w}x$h", "-r", fps.toString(),
-                    "-i", "-",
-                    "-i", audio.absolutePath,
-                    "-map", "0:v", "-map", "1:a",
+                val cmd = mutableListOf(Ffmpeg.bin("ffmpeg"), "-y", "-v", "error",
+                    "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", "${w}x$h",
+                    "-r", fps.toString(), "-i", "-")
+                if (audio != null) {
+                    cmd += listOf("-ss", start.toString(), "-i", audio.absolutePath)
+                } else {
+                    cmd += listOf("-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100")
+                }
+                val af = mutableListOf<String>()
+                if (normalize && audio != null) af += "loudnorm=I=-14:TP=-1.5:LRA=11"
+                if (fade) {
+                    if (fadeInSec > 0) af += "afade=t=in:st=0:d=$fadeInSec"
+                    if (fadeOutSec > 0) af += "afade=t=out:st=${max(0.0, len - fadeOutSec)}:d=$fadeOutSec"
+                }
+                cmd += listOf("-map", "0:v", "-map", "1:a",
                     "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "medium",
                     "-b:v", "${(mbps * 1000).roundToInt()}k",
                     "-maxrate", "${(mbps * 1200).roundToInt()}k",
                     "-bufsize", "${(mbps * 2000).roundToInt()}k",
-                    "-c:a", "aac", "-b:a", "${aKbps}k",
-                    "-af", "afade=t=in:st=0:d=0.8,afade=t=out:st=${max(0.0, dur - 1.2)}:d=1.2",
-                    "-t", dur.toString(), "-movflags", "+faststart",
-                    out.absolutePath)
+                    "-c:a", "aac", "-b:a", "${audioBitrateKbps}k")
+                if (af.isNotEmpty()) cmd += listOf("-af", af.joinToString(","))
+                cmd += listOf("-t", len.toString(), "-movflags", "+faststart", out.absolutePath)
                 val proc = ProcessBuilder(cmd).redirectErrorStream(true).start()
                 exportProc = proc
+                thread { // drain stderr so ffmpeg never blocks on a full pipe
+                    try { proc.inputStream.readBytes() } catch (_: Exception) {}
+                }
                 val frame = BufferedImage(w, h, BufferedImage.TYPE_3BYTE_BGR)
-                val total = (dur * fps).roundToInt()
-                val bytes = ByteArray(w * h * 3)
+                val total = (len * fps).roundToInt().coerceAtLeast(1)
                 proc.outputStream.buffered(1 shl 20).use { os ->
                     for (i in 0 until total) {
                         if (!exporting) break
-                        val t = i.toDouble() / fps
+                        val t = start + i.toDouble() / fps
+                        val local = i.toDouble() / fps
+                        val fadeAlpha = if (fade) min(
+                            if (fadeInSec > 0) local / fadeInSec else 1.0,
+                            if (fadeOutSec > 0) (len - local) / fadeOutSec else 1.0)
+                            .coerceIn(0.0, 1.0) else 1.0
                         val g = frame.createGraphics()
-                        val fade = min(1.0, min(t / 0.8, (dur - t) / 1.2)).coerceIn(0.0, 1.0)
-                        drawFrame(g, w, h, song, t, offset, effectiveStyle(), env, fade.toFloat())
+                        drawFrame(g, w, h, songSnap, t, offSnap, st,
+                            spectrumAtExport(envSnap, t), fadeAlpha.toFloat())
                         g.dispose()
                         val data = (frame.raster.dataBuffer as java.awt.image.DataBufferByte).data
-                        System.arraycopy(data, 0, bytes, 0, bytes.size)
-                        os.write(bytes)
-                        if (i % fps == 0) SwingUtilities.invokeLater {
-                            progress.value = (i * 100 / max(1, total))
-                            status("导出中 ${i * 100 / max(1, total)}% · ${w}×$h ${fps}fps")
+                        os.write(data)
+                        if (i % fps == 0 || i == total - 1) {
+                            val pct = (i * 100 / total).coerceIn(0, 100)
+                            SwingUtilities.invokeLater {
+                                exportProgress?.value = pct
+                                status("导出中 $pct% · ${w}×$h ${fps}fps")
+                            }
                         }
                     }
                 }
                 val code = proc.waitFor()
                 SwingUtilities.invokeLater {
-                    progress.isVisible = false
-                    status(if (code == 0 && out.exists())
+                    exportProgress?.isVisible = false
+                    exportBtnRef?.label = "⤓  生成视频并保存"
+                    status(if (code == 0 && out.exists() && exporting)
                         "导出完成：${out.absolutePath}（${out.length() / 1024 / 1024} MB）"
                         else "导出失败或已取消（ffmpeg 退出码 $code）")
                 }
             } catch (e: Exception) {
                 SwingUtilities.invokeLater {
-                    progress.isVisible = false; status("导出失败：${e.message}")
+                    exportProgress?.isVisible = false
+                    exportBtnRef?.label = "⤓  生成视频并保存"
+                    status("导出失败：${e.message}")
                 }
             } finally { exporting = false; exportProc = null }
         }
     }
+    private fun spectrumAtExport(e: FloatArray?, t: Double): FloatArray? {
+        if (e == null) return null
+        val buf = FloatArray(64); val c = (t * 100).toInt()
+        for (i in 0 until 64) buf[i] = (e.getOrElse(c - 32 + i) { 0f }) * 2.2f
+        return buf
+    }
     fun cancelExport() {
         exporting = false
         exportProc?.destroy()
+        exportProgress?.isVisible = false
+        exportBtnRef?.label = "⤓  生成视频并保存"
         status("已取消导出")
     }
     fun saveCover(w: Int, h: Int, name: String) {
@@ -531,423 +1894,1217 @@ class App {
             selectedFile = File("${song.title}-$name.png"); dialogTitle = "保存封面"
         }
         if (chooser.showSaveDialog(preview) != JFileChooser.APPROVE_OPTION) return
-        thread {
-            ImageIO.write(drawCover(song, w, h, style), "png", chooser.selectedFile)
-            status("封面已保存：${chooser.selectedFile.absolutePath}")
-        }
-    }
-    fun aiCopy() {
-        if (song.title.isEmpty()) { status("先生成一首歌"); return }
-        status("AI 文案生成中…")
+        val st = if (h > w) style.copy(vertical = true) else style
         thread {
             try {
-                val copy = pollinationsCopy(song, aiConfig())
-                SwingUtilities.invokeLater {
-                    copyArea.text = copy; status("文案已生成（带曲风介绍）")
-                }
-            } catch (e: Exception) { status("文案失败：${e.message}") }
+                ImageIO.write(drawCover(song, w, h, st), "png", chooser.selectedFile)
+                status("封面已保存：${chooser.selectedFile.absolutePath}")
+            } catch (e: Exception) { status("封面保存失败：${e.message}") }
         }
     }
+
+    // ---------- cover copy (ported from Android) ----------
+    fun defaultTitles(): String {
+        val cue = song.cues.filter { it.en.isNotBlank() }.maxByOrNull { it.en.length }
+        val cueText = cue?.zh?.takeIf { it.isNotBlank() } ?: cue?.en ?: ""
+        val hooks = listOf(
+            if (cueText.length in 4..28) cueText else "把日子调成静音，只留一首歌的时间",
+            "把日子调成静音，只留一首歌的时间",
+            "深夜单曲循环，越听越上头",
+            "开口就上头，听完这一首")
+        val hook = hooks[coverBatch % hooks.size]
+        val albumText = if (song.album.isNotBlank()) "，收在专辑《${song.album}》里" else ""
+        val artistTag = song.artist.replace(Regex("""[^\p{L}\p{N}]"""), "")
+        val para2 = if (cueText.isNotBlank())
+            "歌词里那句「$cueText」最抓人。剩下的不用多说，交给旋律自己讲完。"
+        else "把日子调成静音，只留一首歌的时间。听完这一遍，再决定要不要单曲循环。"
+        return listOf(
+            "「$hook」| ${song.artist}《${song.title}》", "",
+            "《${song.title}》是 ${song.artist} 的一首歌$albumText。不用想太多，戴上耳机，完整听一遍。", "",
+            para2, "",
+            listOf("#$artistTag", "#宝藏歌曲", "#小众音乐", "#深夜歌单", "#单曲循环")
+                .filter { it.length > 1 }.joinToString(" ")
+        ).joinToString("\n")
+    }
+    fun pollinationsBg(): BufferedImage? {
+        val prompt = "minimal liquid glass abstract background, gaussian blur soft color halos, " +
+            "pure black base with rose pink and deep indigo glow, translucent glass, generous negative space, " +
+            "song mood: ${song.title} ${song.artist}, no text, no letters, no watermark, no people, no clutter, no collage"
+        return loadImage("https://image.pollinations.ai/prompt/${enc(prompt)}" +
+            "?width=1280&height=800&nologo=true&seed=${(Math.random() * 99999).toInt()}")
+    }
+    fun copyText(s: String, msg: String) {
+        Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(s), null)
+        status(msg)
+    }
+
+    // ---------- playlist ----------
     fun importPlaylist() {
-        val input = JOptionPane.showInputDialog(preview,
-            "粘贴公开歌单链接（网易云 / QQ / Spotify）", "导入歌单", JOptionPane.PLAIN_MESSAGE)
-            ?: return
-        status("歌单导入中…")
+        val input = playlistLink.trim()
+        if (input.isEmpty()) { status("先粘贴公开歌单链接"); return }
+        saveProps()
+        status("导入歌单中…")
         thread {
             try {
                 val (name, tracks) = fetchPlaylist(input)
-                SwingUtilities.invokeLater {
-                    val list = JList(tracks.map { "${it.title} — ${it.artist}" }.toTypedArray())
-                    val dlg = JDialog(null as Frame?, "歌单：$name（${tracks.size} 首）", true)
-                    dlg.layout = BorderLayout()
-                    dlg.add(JScrollPane(list), BorderLayout.CENTER)
-                    dlg.add(button("生成选中歌曲", primary = true) {
-                        val i = list.selectedIndex
-                        if (i >= 0) {
-                            linkField.text = "${tracks[i].title} ${tracks[i].artist}"
-                            dlg.dispose(); generate()
-                        }
-                    }, BorderLayout.SOUTH)
-                    dlg.setSize(520, 480); dlg.setLocationRelativeTo(preview); dlg.isVisible = true
+                for (tr in tracks.take(60)) {
+                    if (tr.coverUrl.isNotEmpty() && !playlistThumbs.containsKey(tr.coverUrl))
+                        loadImage(tr.coverUrl)?.let { playlistThumbs[tr.coverUrl] = it }
                 }
-            } catch (e: Exception) { status("歌单导入失败：${e.message}") }
+                SwingUtilities.invokeLater {
+                    playlistName = name; playlistTracks = tracks
+                    status("已导入 $name · ${tracks.size} 首，点一首生成")
+                    rebuildAll()
+                }
+            } catch (e: Exception) { status("导入失败：${e.message}") }
         }
     }
-    fun aiSettings() {
-        val baseF = field("https://api.openai.com/v1", aiBase)
-        val modelF = field("gpt-4o-mini", aiModel)
-        val keyF = JPasswordField(aiKey).apply {
-            background = FIELD; foreground = TXT
-            border = BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(Color(60, 60, 64)), EmptyBorder(7, 10, 7, 10))
+    fun generateFromTrack(tr: PlaylistTrack) {
+        status("生成中：${tr.title}")
+        thread {
+            try {
+                val s = fetchSong("${tr.title} ${tr.artist}".trim())
+                SwingUtilities.invokeLater {
+                    tab = 0; nav.animatePill()
+                    applySong(s)
+                    rebuildAll()
+                }
+            } catch (e: Exception) { status("生成失败：${e.message}") }
         }
-        val remember = JCheckBox("记住 Key（明文存本机配置文件，默认不存）", rememberKey)
-            .apply { foreground = TXT; background = CARD }
-        val panel = JPanel().apply {
-            layout = BoxLayout(this, BoxLayout.Y_AXIS); background = CARD
-            border = EmptyBorder(12, 12, 12, 12)
-            add(label("自定义 OpenAI 兼容接口，只用于歌词分析与文案，绝不生成图片。留空用免费接口。"))
-            add(Box.createVerticalStrut(8)); add(label("Base URL", bold = true)); add(baseF)
-            add(Box.createVerticalStrut(6)); add(label("模型", bold = true)); add(modelF)
-            add(Box.createVerticalStrut(6)); add(label("API Key", bold = true)); add(keyF)
-            add(Box.createVerticalStrut(6)); add(remember)
+    }
+
+    // ---------- draft JSON (manual, same shape as Android) ----------
+    fun draftToJson(): String {
+        val sb = StringBuilder()
+        fun q(s: String) = "\"${jsonEsc(s)}\""
+        sb.append("{\n")
+        sb.append("  \"title\": ${q(song.title)}, \"artist\": ${q(song.artist)}, ")
+        sb.append("\"album\": ${q(song.album)}, \"coverUrl\": ${q(song.coverUrl)},\n")
+        sb.append("  \"duration\": ${song.duration}, \"res\": $res, \"fps\": $fps, ")
+        sb.append("\"offset\": $offset, \"palette\": \"黑玫红\",\n")
+        sb.append("  \"style\": {")
+        sb.append("\"showTrans\": ${style.showTrans}, \"showSpectrum\": ${style.showSpectrum}, ")
+        sb.append("\"showTonearm\": ${style.showTonearm}, \"liquefy\": ${style.liquefy}, ")
+        sb.append("\"grain\": ${style.grain}, \"watermark\": ${q(style.watermark)}, ")
+        sb.append("\"hook\": ${q(style.hook)}, \"blur\": ${style.blur}, ")
+        sb.append("\"darken\": ${style.darken}, \"fontScale\": ${style.fontScale}, ")
+        sb.append("\"vertical\": ${style.vertical}, \"layout\": ${style.layout}, ")
+        sb.append("\"align\": ${style.align}, \"transFirst\": ${style.transFirst}, ")
+        sb.append("\"aspect\": ${style.aspect}, \"karaoke\": ${style.karaoke}, ")
+        sb.append("\"template\": ${style.template}, \"fontFamily\": ${style.fontFamily}},\n")
+        sb.append("  \"cues\": [")
+        sb.append(song.cues.joinToString(", ") {
+            "{\"t\": ${it.t}, \"en\": ${q(it.en)}, \"zh\": ${q(it.zh)}}"
+        })
+        sb.append("]\n}")
+        return sb.toString()
+    }
+    fun importDraftFile(file: File) {
+        thread {
+            try {
+                val root = Json.parse(file.readText()).asObj()
+                    ?: throw Exception("不是草稿 JSON")
+                val s = Song(
+                    title = root.optString("title"), artist = root.optString("artist"),
+                    coverUrl = root.optString("coverUrl"), album = root.optString("album"),
+                    duration = root.optDouble("duration"))
+                root.get("cues").asArr()?.forEach { item ->
+                    val o = item.asObj() ?: return@forEach
+                    s.cues.add(Cue(o.optDouble("t"), o.optString("en"), o.optString("zh")))
+                }
+                buildWords(s.cues)
+                if (s.coverUrl.isNotEmpty()) s.cover = loadCover(s.coverUrl)
+                val st = root.get("style").asObj()
+                SwingUtilities.invokeLater {
+                    song = s
+                    res = root.optDouble("res", 1440.0).toInt()
+                    fps = root.optDouble("fps", 60.0).toInt()
+                    offset = root.optDouble("offset")
+                    if (st != null) style = style.copy(
+                        showTrans = st["showTrans"] as? Boolean ?: true,
+                        showSpectrum = st["showSpectrum"] as? Boolean ?: true,
+                        showTonearm = st["showTonearm"] as? Boolean ?: false,
+                        liquefy = st["liquefy"] as? Boolean ?: false,
+                        grain = st["grain"] as? Boolean ?: false,
+                        watermark = st.optString("watermark").ifEmpty { "@hANDs_dB" },
+                        hook = st.optString("hook"),
+                        blur = st.optDouble("blur", 55.0).toFloat(),
+                        darken = st.optDouble("darken", 0.45).toFloat(),
+                        fontScale = st.optDouble("fontScale", 1.0).toFloat(),
+                        vertical = st["vertical"] as? Boolean ?: false,
+                        layout = st.optDouble("layout").toInt(),
+                        align = st.optDouble("align").toInt(),
+                        transFirst = st["transFirst"] as? Boolean ?: false,
+                        aspect = st.optDouble("aspect").toInt(),
+                        karaoke = st["karaoke"] as? Boolean ?: false,
+                        template = st.optDouble("template").toInt().takeIf { it in 0..25 } ?: 0,
+                        fontFamily = st.optDouble("fontFamily").toInt())
+                    transSource = transCoverage(song)
+                    saveProps()
+                    status("草稿已导入：${song.title}")
+                    rebuildAll(); transitionPreview()
+                }
+            } catch (e: Exception) { status("草稿导入失败：${e.message}") }
         }
-        val r = JOptionPane.showConfirmDialog(preview, panel, "AI 接口设置",
-            JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE)
-        if (r == JOptionPane.OK_OPTION) {
-            aiBase = baseF.text.trim(); aiModel = modelF.text.trim()
-            aiKey = String(keyF.password).trim(); rememberKey = remember.isSelected
-            saveProps()
-            status(if (aiConfig().valid) "AI 接口已保存：$aiModel" else "AI 接口未填全，仍用免费接口")
-        }
+    }
+    fun restoreDefaults() {
+        song = Song(); style = DStyle(); res = 1440; fps = 60
+        videoBitrateTier = 1; audioBitrateKbps = 320; offset = 0.0
+        normalize = true; fade = true; fadeInSec = 1f; fadeOutSec = 1.5f
+        expLenSec = 0; expStartSec = 0f
+        coverTitles = ""; coverBatch = 0; transSource = "—"
+        collapsed = mutableSetOf("s2", "s3", "s4")
+        previewClock = 0.0; playing = false
+        saveProps()
+        status("已恢复默认：2K60 大封面 翻译+频谱 水印 @hANDs_dB")
+        rebuildAll(); transitionPreview()
     }
 
     // ---------- layout ----------
-    fun buildMainPanel(): JPanel {
+    fun buildRoot(): JPanel {
         loadProps()
-        val root = JPanel(BorderLayout())
-        root.background = BG
-
-        // preview (center)
-        preview = object : JPanel() {
-            override fun paintComponent(g: Graphics) {
-                super.paintComponent(g)
-                val g2 = g as Graphics2D
-                g2.color = BG; g2.fillRect(0, 0, width, height)
-                val (ew, eh) = exportSize()
-                val scale = min(width.toDouble() / ew, height.toDouble() / eh)
-                val pw = (ew * scale).roundToInt(); val ph = (eh * scale).roundToInt()
-                val x = (width - pw) / 2; val y = (height - ph) / 2
-                val img = BufferedImage(pw.coerceAtLeast(2), ph.coerceAtLeast(2),
-                    BufferedImage.TYPE_INT_RGB)
-                val ig = img.createGraphics()
-                drawFrame(ig, img.width, img.height, song, now(), offset, effectiveStyle(), env)
-                ig.dispose()
-                g2.drawImage(img, x, y, null)
-            }
-        }.apply {
-            background = BG; isFocusable = true
-            toolTipText = "点击播放/暂停 · 滚轮快退快进 · 右键菜单 · 拖入音频/歌词文件"
-            addMouseListener(object : MouseAdapter() {
-                override fun mouseClicked(e: MouseEvent) {
-                    requestFocusInWindow()
-                    if (SwingUtilities.isLeftMouseButton(e)) togglePlay()
-                }
-                override fun mousePressed(e: MouseEvent) { if (e.isPopupTrigger) popup(e) }
-                override fun mouseReleased(e: MouseEvent) { if (e.isPopupTrigger) popup(e) }
-                fun popup(e: MouseEvent) {
-                    JPopupMenu().apply {
-                        add(JMenuItem("播放/暂停 (空格)").apply { addActionListener { togglePlay() } })
-                        add(JMenuItem("打开音频 (Ctrl+O)").apply { addActionListener { pickAudio() } })
-                        add(JMenuItem("导出视频 (Ctrl+E)").apply { addActionListener { exportVideo() } })
-                        add(JMenuItem("素材来源").apply { addActionListener { showCredits() } })
-                        show(e.component, e.x, e.y)
-                    }
-                }
-            })
-            addMouseWheelListener { e -> seekTo(now() - e.wheelRotation * 2.0) }
-            transferHandler = object : TransferHandler() {
-                override fun canImport(s: TransferSupport) =
-                    s.isDataFlavorSupported(DataFlavor.javaFileListFlavor)
-                override fun importData(s: TransferSupport): Boolean {
-                    @Suppress("UNCHECKED_CAST")
-                    val files = s.transferable.getTransferData(DataFlavor.javaFileListFlavor)
-                        as List<File>
-                    files.firstOrNull()?.let { dropFile(it) }
-                    return true
-                }
-            }
+        rootPanel = JPanel(BorderLayout()).apply { background = Pal.bg }
+        nav = NavRail(this)
+        rootPanel.add(nav, BorderLayout.WEST)
+        preview = PreviewPanel(this)
+        centerHost = JPanel(BorderLayout()).apply { background = Pal.bg }
+        controlHost = JPanel(BorderLayout()).apply {
+            background = Pal.bg; preferredSize = Dimension(472, 800)
         }
-        seek = JSlider(0, 1000, 0).apply {
-            background = BG; toolTipText = "拖动进度"
-            addChangeListener {
-                if (valueIsAdjusting) seekTo(duration() * value / 1000.0)
-            }
-        }
-        timeLabel = label("0:00 / 0:00")
-        val transport = JPanel(BorderLayout(10, 0)).apply {
-            background = BG; border = EmptyBorder(6, 12, 6, 12)
-            add(button("▶ / ❚❚", tip = "播放/暂停（空格）") { togglePlay() }, BorderLayout.WEST)
-            add(seek, BorderLayout.CENTER); add(timeLabel, BorderLayout.EAST)
-        }
-        val center = JPanel(BorderLayout()).apply {
-            background = BG; add(preview, BorderLayout.CENTER)
-            add(transport, BorderLayout.SOUTH)
-        }
-
-        // controls (left)
-        val controls = JPanel().apply {
-            layout = BoxLayout(this, BoxLayout.Y_AXIS); background = BG
-            border = EmptyBorder(12, 12, 12, 12)
-        }
-        val titleRow = row(
-            JLabel("hANDs#dB").apply {
-                foreground = TXT; font = Font("SansSerif", Font.BOLD, 24)
-            },
-            label("桌面版 0.1.0"))
-        titleRow.background = BG
-        controls.add(titleRow); controls.add(Box.createVerticalStrut(8))
-
-        val modeRow = JPanel(FlowLayout(FlowLayout.LEFT, 8, 0)).apply { background = BG }
-        val genBtn = button("生成", primary = true) { setMode(false) }
-        val mvBtn = button("AI MV") { setMode(true) }
-        modeRow.add(genBtn); modeRow.add(mvBtn)
-        modeRow.alignmentX = Component.LEFT_ALIGNMENT
-        controls.add(modeRow); controls.add(Box.createVerticalStrut(10))
-        // keep references for mode styling
-        modeButtons = genBtn to mvBtn
-
-        val songCard = card("歌曲")
-        songCard.add(label("支持网易云 QQ Spotify Apple YouTube"))
-        linkField = field("粘贴网易云/QQ/Spotify/Apple/YouTube 链接，或输入「歌名 歌手」后回车")
-        linkField.addActionListener { generate() }
-        songCard.add(linkField); songCard.add(Box.createVerticalStrut(8))
-        audioBtn = button("打开音频", tip = "Ctrl+O，也可拖进窗口") { pickAudio() }
-        removeAudioBtn = button("✕", tip = "移除音频") { removeAudio() }
-        removeAudioBtn.isVisible = false
-        songCard.add(row(
-            button("生成", primary = true, tip = "回车") { generate() },
-            button("清空") { linkField.text = "" },
-            audioBtn, removeAudioBtn,
-            button("导入歌单") { importPlaylist() }))
-        controls.add(songCard); controls.add(Box.createVerticalStrut(10))
-
-        val layoutCard = card("版式与画面")
-        templateCombo = combo(arrayOf("经典大封面", "黑胶", "居中", "Apple Music"),
-            listOf(0, 1, 2, 12).indexOf(style.template).coerceAtLeast(0)) { i ->
-            style.template = listOf(0, 1, 2, 12)[i]; saveProps(); preview.repaint()
-        }
-        layoutCard.add(label("模板")); layoutCard.add(templateCombo)
-        layoutCard.add(Box.createVerticalStrut(6))
-        layoutCard.add(row(
-            button("横屏 · 2K60") {
-                style.vertical = false; res = 1440; fps = 60; saveProps()
-                refreshEstimate(); preview.repaint()
-            },
-            button("竖屏 · 9:16") {
-                style.vertical = true; res = 1920; fps = 60; saveProps()
-                refreshEstimate(); preview.repaint()
-            }))
-        layoutCard.add(row(
-            check("翻译", style.showTrans) { style.showTrans = it; saveProps(); preview.repaint() },
-            check("频谱", style.showSpectrum) { style.showSpectrum = it; saveProps(); preview.repaint() },
-            check("逐字", style.karaoke) { style.karaoke = it; saveProps(); preview.repaint() }))
-        layoutCard.add(label("歌词字体"))
-        layoutCard.add(combo(arrayOf("黑体", "宋体", "等宽", "圆体"), style.fontFamily) {
-            style.fontFamily = it; saveProps(); preview.repaint()
-        })
-        layoutCard.add(Box.createVerticalStrut(6))
-        layoutCard.add(label("水印 / 钩子文案"))
-        val wmField = field("水印", style.watermark)
-        wmField.addActionListener { style.watermark = wmField.text; saveProps(); preview.repaint() }
-        layoutCard.add(wmField)
-        val hookField = field("钩子文案（可空）", style.hook)
-        hookField.addActionListener { style.hook = hookField.text; saveProps(); preview.repaint() }
-        layoutCard.add(hookField)
-        layoutCard.add(Box.createVerticalStrut(6))
-        layoutCard.add(label("歌词偏移（秒，正数延后）"))
-        val offSpinner = JSpinner(SpinnerNumberModel(0.0, -5.0, 5.0, 0.1)).apply {
-            maximumSize = Dimension(140, 36); alignmentX = Component.LEFT_ALIGNMENT
-            addChangeListener { offset = (value as Number).toDouble(); preview.repaint() }
-        }
-        layoutCard.add(offSpinner)
-        controls.add(layoutCard); controls.add(Box.createVerticalStrut(10))
-
-        footagePanel = card("AI MV · 实景素材")
-        footagePanel.add(label("真实图片/视频混剪，按歌词和曲风找素材，绝不生成图片"))
-        val presets = arrayOf("按歌词自动", "夜景霓虹", "海边日落", "雨天街道",
-            "山野公路", "复古胶片", "黑白极简", "森林晨雾", "城市天台")
-        footagePanel.add(combo(presets,
-            presets.indexOf(style.footageStyle).coerceAtLeast(0)) { i ->
-            applyFootageStyle(if (i == 0) "" else presets[i])
-        })
-        val styleField = field("自定义风格，如：老城区黄昏 / desert road")
-        footagePanel.add(styleField)
-        footagePanel.add(row(
-            button("应用自定义风格") { applyFootageStyle(styleField.text.trim()) },
-            button("找实景素材") { ensureFootage() },
-            button("换一批") {
-                style.footageImages = emptyList(); style.footageCredits = emptyList()
-                ensureFootage()
-            },
-            button("素材来源") { showCredits() }))
-        footagePanel.add(Box.createVerticalStrut(6))
-        footagePanel.add(label("AI 指令（只认 MV 制作指令）", bold = true))
-        val cmdField = field("如：换海边素材 / 字幕大一点 / 横屏 / 导出")
-        cmdField.addActionListener { runMvCommand(cmdField.text); cmdField.text = "" }
-        footagePanel.add(cmdField)
-        footagePanel.add(row(button("执行指令", primary = true) {
-            runMvCommand(cmdField.text); cmdField.text = ""
-        }))
-        footagePanel.add(label("可说：换一批素材、夜景风格、复古一点、字幕大一点、关频谱、" +
-            "横屏/竖屏、水印 @xxx、歌词提前、素材来源、播放、导出"))
-        footagePanel.isVisible = false
-        controls.add(footagePanel); controls.add(Box.createVerticalStrut(10))
-
-        val exportCard = card("导出")
-        exportCard.add(label("画质 / 帧率"))
-        exportCard.add(row(
-            combo(arrayOf("720p", "1080p", "2K", "4K"),
-                listOf(720, 1080, 1440, 2160).indexOf(res).coerceAtLeast(0)) { i ->
-                res = listOf(720, 1080, 1440, 2160)[i]; saveProps(); refreshEstimate()
-            },
-            combo(arrayOf("30 fps", "60 fps"), if (fps == 60) 1 else 0) { i ->
-                fps = if (i == 1) 60 else 30; saveProps(); refreshEstimate()
-            }))
-        exportCard.add(label("视频码率 / 音频码率"))
-        exportCard.add(row(
-            combo(arrayOf("流畅", "主流", "高码率", "极致"), vTier) {
-                vTier = it; saveProps(); refreshEstimate()
-            },
-            combo(arrayOf("192k", "256k", "320k"),
-                listOf(192, 256, 320).indexOf(aKbps).coerceAtLeast(0)) { i ->
-                aKbps = listOf(192, 256, 320)[i]; saveProps(); refreshEstimate()
-            }))
-        estimateLabel = label("预计 — Mbps")
-        exportCard.add(estimateLabel)
-        progress = JProgressBar(0, 100).apply {
-            isVisible = false; maximumSize = Dimension(Int.MAX_VALUE, 14)
-            alignmentX = Component.LEFT_ALIGNMENT
-        }
-        exportCard.add(progress)
-        exportCard.add(row(
-            button("导出视频", primary = true, tip = "Ctrl+E") { exportVideo() },
-            button("取消") { cancelExport() }))
-        controls.add(exportCard); controls.add(Box.createVerticalStrut(10))
-
-        val coverCard = card("封面与文案")
-        coverCard.add(row(
-            button("保存横屏封面 1280×800") { saveCover(1280, 800, "cover-1280x800") },
-            button("保存竖屏封面 1080×1440") { saveCover(1080, 1440, "cover-1080x1440") },
-            button("保存竖屏封面 1080×1920") { saveCover(1080, 1920, "cover-1080x1920") }))
-        coverCard.add(row(
-            button("AI 生成文案（带曲风介绍）") { aiCopy() },
-            button("复制文案") {
-                Toolkit.getDefaultToolkit().systemClipboard
-                    .setContents(StringSelection(copyArea.text), null)
-                status("文案已复制")
-            },
-            button("AI 接口设置") { aiSettings() }))
-        copyArea = JTextArea(8, 30).apply {
-            background = FIELD; foreground = TXT; lineWrap = true; wrapStyleWord = true
-            border = EmptyBorder(8, 10, 8, 10)
-        }
-        coverCard.add(JScrollPane(copyArea).apply {
-            maximumSize = Dimension(Int.MAX_VALUE, 190)
-            alignmentX = Component.LEFT_ALIGNMENT
-        })
-        controls.add(coverCard)
-
-        val scroll = JScrollPane(controls).apply {
-            border = null; background = BG
-            horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_NEVER
-            verticalScrollBar.unitIncrement = 18
-            preferredSize = Dimension(430, 800)
-        }
-        val split = JSplitPane(JSplitPane.HORIZONTAL_SPLIT, scroll, center).apply {
-            dividerLocation = 440; background = BG; border = null
-        }
-        root.add(split, BorderLayout.CENTER)
-
-        statusLabel = label("粘贴链接生成，或拖入音频文件。快捷键：Ctrl+O 打开音频 · Ctrl+E 导出 · Ctrl+L 链接框 · 空格播放 · ←/→ 快退快进")
-        val statusBar = JPanel(BorderLayout()).apply {
-            background = CARD; border = EmptyBorder(6, 12, 6, 12)
+        rootPanel.add(centerHost, BorderLayout.CENTER)
+        rootPanel.add(controlHost, BorderLayout.EAST)
+        statusLabel = flatLabel(statusText(), 12.5f, false, true)
+        val statusBar = JPanel(BorderLayout(12, 0)).apply {
+            background = Pal.card; border = EmptyBorder(8, 16, 8, 16)
             add(statusLabel, BorderLayout.CENTER)
+            add(flatLabel("Ctrl+O 音频 · Ctrl+E 导出 · Ctrl+L 链接 · 空格播放",
+                11.5f, false, true), BorderLayout.EAST)
         }
-        root.add(statusBar, BorderLayout.SOUTH)
-
-        // shortcuts (window-wide, but Space/arrows only when not typing)
-        val im = root.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW)
-        val am = root.actionMap
-        fun bind(key: String, name: String, action: () -> Unit) {
-            im.put(KeyStroke.getKeyStroke(key), name)
-            am.put(name, object : AbstractAction() {
-                override fun actionPerformed(e: ActionEvent) { action() }
-            })
-        }
-        bind("ctrl O", "open") { pickAudio() }
-        bind("ctrl E", "export") { exportVideo() }
-        bind("ctrl L", "link") { linkField.requestFocusInWindow(); linkField.selectAll() }
-        bind("F1", "help") { showShortcuts() }
-        fun typing() = KeyboardFocusManager.getCurrentKeyboardFocusManager()
-            .focusOwner is JTextField || KeyboardFocusManager
-            .getCurrentKeyboardFocusManager().focusOwner is JTextArea
-        bind("SPACE", "play") { if (!typing()) togglePlay() }
-        bind("LEFT", "back") { if (!typing()) seekTo(now() - 5) }
-        bind("RIGHT", "fwd") { if (!typing()) seekTo(now() + 5) }
-
-        // playback ticker
+        statusBarRef = statusBar
+        rootPanel.add(statusBar, BorderLayout.SOUTH)
+        rootPanel.transferHandler = fileDropHandler()
+        installShortcuts(rootPanel)
+        rebuildAll(animate = false)
+        // playback ticker (~30fps preview while playing)
         Timer(33, null).apply {
             addActionListener {
                 val t = System.currentTimeMillis()
                 if (playing && clip == null) {
                     previewClock += (t - lastTick) / 1000.0
-                    if (previewClock >= duration()) { previewClock = duration(); playing = false }
+                    if (previewClock >= previewDuration()) {
+                        previewClock = previewDuration(); playing = false; refreshPlayUi()
+                    }
                 }
                 lastTick = t
-                val cur = now(); val dur = duration()
-                if (!seek.valueIsAdjusting && dur > 0)
-                    seek.value = (cur / dur * 1000).roundToInt().coerceIn(0, 1000)
-                timeLabel.text = "${fmt(cur)} / ${fmt(dur)}"
-                if (playing) preview.repaint()
+                if (playing) {
+                    updatePreview(); refreshPlayUi()
+                    wave?.repaint()
+                }
             }
             start()
         }
-        refreshEstimate()
-        return root
+        return rootPanel
     }
-    private var modeButtons: Pair<JButton, JButton>? = null
-    fun setMode(mv: Boolean) {
-        aiMv = mv
-        footagePanel.isVisible = mv
-        templateCombo.isEnabled = !mv
-        modeButtons?.let { (g, m) ->
-            g.background = if (mv) FIELD else ACCENT
-            m.background = if (mv) ACCENT else FIELD
+    fun statusText(): String = when {
+        song.title.isNotEmpty() ->
+            "${song.title} - ${song.artist} · 歌词 ${song.cues.size} 行 · $transSource"
+        tab == 2 -> "先在生成页生成歌曲，这里只做封面与标题"
+        tab == 1 -> "粘贴公开歌单链接，点一首直接生成"
+        tab == 3 -> "实景混剪：按歌词和曲风找真实素材，不生成图片"
+        else -> "粘贴链接生成，或拖入音频文件"
+    }
+    fun installShortcuts(root: JPanel) {
+        val im = root.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW)
+        val am = root.actionMap
+        fun bind(key: String, name: String, action: () -> Unit) {
+            im.put(KeyStroke.getKeyStroke(key), name)
+            am.put(name, object : AbstractAction() {
+                override fun actionPerformed(e: ActionEvent) = action()
+            })
         }
-        status(if (mv) "AI MV：实景混剪，按歌词和曲风找真实素材，不生成图片"
-            else "生成：粘贴链接一键生成歌词视频")
-        preview.repaint()
-        if (mv && song.title.isNotEmpty()) ensureFootage()
-    }
-    fun pickAudio() {
-        val chooser = JFileChooser().apply { dialogTitle = "打开本地音频" }
-        if (chooser.showOpenDialog(preview) == JFileChooser.APPROVE_OPTION)
-            openAudio(chooser.selectedFile)
-    }
-    fun dropFile(file: File) {
-        when (file.extension.lowercase()) {
-            "mp3", "wav", "flac", "m4a", "aac", "ogg", "opus" -> openAudio(file)
-            "lrc", "srt", "txt" -> thread {
-                try {
-                    val cues = importLyrics(file.readText(), duration())
-                    SwingUtilities.invokeLater {
-                        song.cues = cues.toMutableList()
-                        status("歌词已导入：${file.name} · ${cues.size} 行")
-                        preview.repaint()
-                    }
-                } catch (e: Exception) { status("歌词导入失败：${e.message}") }
+        bind("ctrl O", "open") { pickAudio() }
+        bind("ctrl E", "export") { exportVideo() }
+        bind("ctrl L", "link") {
+            if (tab != 0 && tab != 3) switchTab(0)
+            linkFieldRef?.requestFocusInWindow(); linkFieldRef?.selectAll()
+        }
+        for (i in 0..4) bind("ctrl ${i + 1}", "tab$i") { switchTab(i) }
+        bind("F1", "help") { showShortcuts() }
+        fun typing(): Boolean {
+            val fo = KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner
+            return fo is JTextField || fo is JTextArea || fo is JPasswordField
+        }
+        bind("SPACE", "play") { if (!typing()) togglePlay() }
+        bind("LEFT", "back") { if (!typing()) seekTo(now() - 5) }
+        bind("RIGHT", "fwd") { if (!typing()) seekTo(now() + 5) }
+        bind("UP", "prevCue") {
+            if (!typing()) {
+                val prev = song.cues.lastOrNull { it.t + offset < now() - 0.5 }
+                if (prev != null) seekTo(prev.t + offset)
             }
-            "jpg", "jpeg", "png", "webp" -> thread {
-                val img = try { ImageIO.read(file) } catch (e: Exception) { null }
-                SwingUtilities.invokeLater {
-                    if (img != null) { song.cover = img; status("封面已载入：${file.name}") }
-                    preview.repaint()
+        }
+        bind("DOWN", "nextCue") {
+            if (!typing()) {
+                val next = song.cues.firstOrNull { it.t + offset > now() + 0.1 }
+                if (next != null) seekTo(next.t + offset)
+            }
+        }
+    }
+    fun switchTab(i: Int) {
+        if (tab == i) return
+        tab = i
+        if (i != 4) settingsPage = null
+        nav.animatePill()
+        rebuildAll(animate = true)
+        status(statusText())
+        if (i == 3) ensureRealFootage()
+    }
+    /** Rebuild center+control for current tab with fade/slide; preview pinned. */
+    fun rebuildAll(animate: Boolean = true) {
+        rootPanel.background = Pal.bg
+        centerHost.background = Pal.bg
+        controlHost.background = Pal.bg
+        statusBarRef?.background = Pal.card
+        centerHost.removeAll()
+        centerHost.add(buildCenter(), BorderLayout.CENTER)
+        rebuildControl(animate)
+        centerHost.revalidate(); centerHost.repaint()
+        nav.repaint()
+        refreshPlayUi()
+    }
+    fun rebuildControl(animate: Boolean = true) {
+        val content = when (tab) {
+            0 -> buildFlow(aiMv = false)
+            1 -> buildPlaylistControl()
+            2 -> buildCoverControl()
+            3 -> buildFlow(aiMv = true)
+            else -> buildSettingsControl()
+        }
+        val scroll = scrollOf(content)
+        scroll.viewport.background = Pal.bg
+        controlHost.removeAll()
+        controlHost.add(scroll, BorderLayout.CENTER)
+        controlHost.revalidate(); controlHost.repaint()
+        if (animate) slideIn(content)
+        refreshEstimate()
+    }
+    /** Tab fade/slide: content slides in from the right, nonlinear. */
+    private fun slideIn(content: JComponent) {
+        val orig = content.border
+        Anim(340, ::easeOvershoot) { f ->
+            val dx = ((1f - f.coerceIn(0f, 1f)) * 26).roundToInt()
+            content.border = EmptyBorder(16, 16 + dx, 24, 16)
+            content.revalidate()
+        }
+        Timer(360, null).apply {
+            isRepeats = false
+            addActionListener { content.border = orig; content.revalidate() }
+            start()
+        }
+    }
+    fun buildCenter(): JComponent = when (tab) {
+        1 -> buildPlaylistCenter()
+        2 -> buildCoverCenter()
+        else -> {
+            // pinned preview + transport
+            val wrap = JPanel(BorderLayout()).apply { background = Pal.bg }
+            wrap.add(preview, BorderLayout.CENTER)
+            playBtn = FlatButton(if (playing) "⏸ 暂停" else "▶ 预览", true, "播放/暂停（空格）") {
+                togglePlay()
+            }
+            timeLabel = flatLabel("${fmtTime(now())} / ${fmtTime(previewDuration())}", 13f, true, true)
+            val transport = JPanel(BorderLayout(14, 0)).apply {
+                background = Pal.bg; border = EmptyBorder(4, 28, 14, 28)
+                add(playBtn, BorderLayout.WEST)
+                add(flatLabel("滚轮快退快进 · 点击画面播放/暂停 · 右键菜单", 12f, false, true),
+                    BorderLayout.CENTER)
+                add(timeLabel, BorderLayout.EAST)
+            }
+            wrap.add(transport, BorderLayout.SOUTH)
+            wrap
+        }
+    }
+    private fun controlColumn(): JPanel = ScrollablePanel().apply {
+        layout = BoxLayout(this, BoxLayout.Y_AXIS); background = Pal.bg
+        border = EmptyBorder(16, 16, 24, 16)
+    }
+    private fun section(key: String, icon: String, title: String, summary: String,
+                        body: (JPanel) -> Unit): Section {
+        val sec = Section(key, icon, title, summary, key !in collapsed) { s, opening ->
+            if (opening) {
+                collapsed.remove(key)
+                if (accordionExclusive) for (other in listOf("s1", "s2", "s3", "s4")) {
+                    if (other != key && other !in collapsed) {
+                        collapsed.add(other)
+                        sections[other]?.setOpen(false, notify = false)
+                    }
+                }
+            } else collapsed.add(key)
+        }
+        sections[key] = sec
+        body(sec.body)
+        return sec
+    }
+
+    // ---------- 生成 / AI MV flow (shared, Android order) ----------
+    fun buildFlow(aiMv: Boolean): JPanel {
+        val col = controlColumn()
+        // 1 · 歌曲
+        col.add(section("s1", "♪", "1 · 歌曲",
+            if (song.title.isEmpty()) "未生成" else song.title) { c ->
+            c.add(flatLabel("支持网易云 QQ Spotify Apple YouTube", 12.5f, false, true))
+            c.add(Box.createVerticalStrut(8))
+            val clearable = ClearableField("", linkText) { linkText = "" }
+            linkFieldRef = clearable.field
+            clearable.field.toolTipText = "粘贴链接，或输入「歌名 歌手」搜索（Ctrl+L）"
+            clearable.field.addActionListener { generate() }
+            c.add(clearable)
+            c.add(Box.createVerticalStrut(10))
+            c.add(FlatButton("♪  生成", true, "回车") { generate() })
+            c.add(Box.createVerticalStrut(8))
+            if (audioFile == null) {
+                c.add(FlatButton("⤒  上传本地音频", false, "Ctrl+O，也可拖进窗口") { pickAudio() })
+            } else {
+                val audioRow = JPanel(BorderLayout(8, 0)).apply {
+                    isOpaque = false; alignmentX = Component.LEFT_ALIGNMENT
+                    maximumSize = Dimension(Int.MAX_VALUE, 46)
+                }
+                audioRow.add(FlatButton("⤒  替换音频 · ${audioName.ifEmpty { "已载入" }}",
+                    false, "Ctrl+O") { pickAudio() }, BorderLayout.CENTER)
+                audioRow.add(FlatButton("✕", false, "移除音频") { removeAudio() },
+                    BorderLayout.EAST)
+                c.add(audioRow)
+            }
+            c.add(Box.createVerticalStrut(8))
+            c.add(FlatButton("▧  换封面图", false, "也可拖入图片") { pickCover() })
+            c.add(Box.createVerticalStrut(8))
+            c.add(wrapLabel("音频本地上传，不提供在线下载。${transCoverage(song)}", 12f))
+            if (song.title.isNotEmpty()) {
+                c.add(fieldLabel("歌名 / 歌手 / 专辑"))
+                val titleEt = FlatField("歌名", song.title)
+                val artistEt = FlatField("歌手", song.artist)
+                val albumEt = FlatField("专辑（可空）", song.album)
+                c.add(titleEt); c.add(Box.createVerticalStrut(8))
+                c.add(artistEt); c.add(Box.createVerticalStrut(8))
+                c.add(albumEt); c.add(Box.createVerticalStrut(8))
+                c.add(rowOf(SmallButton("应用歌名歌手专辑") {
+                    song.title = titleEt.text.trim()
+                    song.artist = artistEt.text.trim()
+                    song.album = albumEt.text.trim()
+                    status("已更新：${song.title} - ${song.artist}")
+                    rebuildControl(); transitionPreview()
+                }))
+            }
+        })
+        col.add(Box.createVerticalStrut(14))
+        // 2 · 对齐
+        col.add(section("s2", "◎", "2 · 对齐",
+            if (audioFile == null) "未上传音频" else "偏移 ${"%.2f".format(offset)}s") { c ->
+            val w = WaveCanvas(this); wave = w
+            c.add(w)
+            c.add(Box.createVerticalStrut(8))
+            c.add(rowOf(
+                SmallButton("波形对齐", "按波形起音吸附每句歌词") {
+                    if (audioFile == null) status("先上传音频")
+                    else {
+                        status(alignCuesEnv())
+                        rebuildControl(); updatePreview()
+                    }
+                },
+                SmallButton(if (tapMode) "退出点按" else "点按对齐", "播放时逐句点按") {
+                    tapMode = !tapMode; tapIdx = 0; rebuildControl()
+                }))
+            if (tapMode) {
+                val next = song.cues.getOrNull(tapIdx)
+                c.add(Box.createVerticalStrut(8))
+                c.add(flatLabel("点按对齐 ${tapIdx + 1}/${song.cues.size}：${next?.en ?: "完成"}",
+                    14f, true))
+                c.add(Box.createVerticalStrut(8))
+                c.add(FlatButton("这一句开始了", true, "空格播放，听到这句开头就点") {
+                    val cue = song.cues.getOrNull(tapIdx)
+                    if (cue != null) {
+                        cue.t = max(0.0, now() - 0.12); tapIdx++
+                        if (tapIdx >= song.cues.size) {
+                            song.cues.sortBy { it.t }; buildWords(song.cues)
+                            tapMode = false; status("点按对齐完成")
+                        }
+                        rebuildControl(); updatePreview()
+                    }
+                }.apply { preferredSize = Dimension(10, 64); maximumSize = Dimension(Int.MAX_VALUE, 64) })
+                c.add(rowOf(
+                    SmallButton("跳过") { tapIdx++; rebuildControl() },
+                    SmallButton("撤销") { tapIdx = max(0, tapIdx - 1); rebuildControl() },
+                    SmallButton("重来") { tapIdx = 0; rebuildControl() }))
+            }
+            c.add(Box.createVerticalStrut(6))
+            val offsetSlider = SliderRow("歌词偏移", offset.toFloat(), -3f, 3f,
+                { "%.2fs".format(it) }, "正数延后") { v ->
+                offset = v.toDouble(); updatePreview(); wave?.repaint()
+                sections["s2"]?.setSummary("偏移 ${"%.2f".format(offset)}s")
+            }
+            c.add(offsetSlider)
+            val fine = rowOf()
+            for ((label, d) in listOf("-0.5" to -0.5, "-0.1" to -0.1, "+0.1" to 0.1, "+0.5" to 0.5)) {
+                fine.add(SmallButton(label) {
+                    offset += d
+                    offsetSlider.setValue(offset.toFloat(), fire = false)
+                    status("偏移 ${"%.2f".format(offset)}s")
+                    sections["s2"]?.setSummary("偏移 ${"%.2f".format(offset)}s")
+                    updatePreview(); wave?.repaint()
+                })
+            }
+            fine.add(SmallButton("重新自动矫正") {
+                if (audioFile == null) status("先上传音频")
+                else {
+                    offset = 0.0; status(alignCuesEnv())
+                    rebuildControl(); updatePreview()
+                }
+            })
+            c.add(fine)
+            c.add(rowOf(
+                SmallButton("自动找翻译") {
+                    status("找翻译中…")
+                    thread {
+                        translateCues(song.cues)
+                        SwingUtilities.invokeLater {
+                            transSource = transCoverage(song); status(transSource)
+                            rebuildControl(); updatePreview()
+                        }
+                    }
+                },
+                SmallButton("重新机翻") {
+                    status("重新机翻中…")
+                    thread {
+                        song.cues.forEach { if (!mostlyHan(it.en)) it.zh = "" }
+                        translateCues(song.cues)
+                        SwingUtilities.invokeLater {
+                            transSource = transCoverage(song); status(transSource)
+                            rebuildControl(); updatePreview()
+                        }
+                    }
+                }))
+            c.add(Box.createVerticalStrut(8))
+            c.add(FlatButton("逐句微调 / 编辑歌词") { showLyricEditor() })
+            c.add(rowOf(
+                SmallButton("导入歌词文件", "LRC / SRT / 纯文本，也可拖入") { pickLyricsFile(false) },
+                SmallButton("导入翻译文件") { pickLyricsFile(true) },
+                SmallButton("导出 SRT") {
+                    saveTextFile(exportSRT(song.cues, offset),
+                        "${song.title.ifEmpty { "lyrics" }}.srt")
+                },
+                SmallButton("导出 LRC") {
+                    saveTextFile(exportLRC(song.cues, offset),
+                        "${song.title.ifEmpty { "lyrics" }}.lrc")
+                }))
+        })
+        col.add(Box.createVerticalStrut(14))
+        // 3 · 版式
+        col.add(section("s3", "▦", "3 · 版式", "") { c ->
+            c.add(fieldLabel("一键预设"))
+            c.add(Segmented(listOf("横屏 · 2K60", "竖屏 · 9:16"),
+                if (style.aspect == 1) 1 else 0) { i ->
+                if (i == 1) { style = style.copy(aspect = 1, vertical = true, layout = 0); res = 1080; fps = 60 }
+                else { style = style.copy(aspect = 0, vertical = false, layout = 0); res = 1440; fps = 60 }
+                saveProps(); rebuildControl(); transitionPreview(); refreshEstimate()
+            })
+            if (aiMv) {
+                c.add(fieldLabel("实景素材"))
+                c.add(wrapLabel("按歌词情绪和曲风找真实图片/视频素材（Wikimedia Commons / " +
+                    "Openverse 免费授权），AI 只负责分析关键词，绝不生成图片。当前 " +
+                    "${style.footageImages.size} 段" +
+                    if (style.footageCredits.isNotEmpty()) "，来源已标注。" else "。"))
+                c.add(rowOf(
+                    SmallButton("找实景素材") {
+                        if (song.title.isEmpty()) status("先在第 1 步生成歌曲")
+                        else ensureRealFootage()
+                    },
+                    SmallButton("换一批素材") {
+                        if (song.title.isEmpty()) status("先在第 1 步生成歌曲")
+                        else {
+                            clearFootageCache()
+                            style = style.copy(footageImages = emptyList(), footageCredits = emptyList())
+                            ensureRealFootage(); transitionPreview()
+                        }
+                    },
+                    SmallButton("素材来源") { showCredits() }))
+                c.add(fieldLabel("素材风格"))
+                val presetRow1 = rowOf(); val presetRow2 = rowOf()
+                footagePresets.forEachIndexed { idx, preset ->
+                    val btn = SmallButton(if (style.footageStyle == preset) "✓ $preset" else preset) {
+                        applyFootageStyle(preset)
+                    }
+                    if (idx < 4) presetRow1.add(btn) else presetRow2.add(btn)
+                }
+                c.add(presetRow1); c.add(presetRow2)
+                val styleEt = FlatField("自定义风格，如：老城区黄昏 / desert road",
+                    if (style.footageStyle in footagePresets) "" else style.footageStyle)
+                c.add(Box.createVerticalStrut(8)); c.add(styleEt)
+                c.add(rowOf(SmallButton("应用自定义风格") {
+                    applyFootageStyle(styleEt.text.trim())
+                }))
+                c.add(fieldLabel("AI 指令"))
+                val cmdEt = FlatField("只认 MV 制作指令，如：换海边素材 / 字幕大一点 / 导出", "")
+                cmdEt.addActionListener { runMvCommand(cmdEt.text); cmdEt.text = "" }
+                c.add(cmdEt); c.add(Box.createVerticalStrut(8))
+                c.add(FlatButton("执行指令", true) {
+                    runMvCommand(cmdEt.text); cmdEt.text = ""
+                })
+                c.add(Box.createVerticalStrut(8))
+                c.add(wrapLabel("可说：换一批素材、夜景风格、复古一点、字幕大一点、关频谱、" +
+                    "横屏/竖屏、水印 @xxx、歌词提前、素材来源、播放、导出。其他问题这里不回答。", 12f))
+            } else {
+                c.add(fieldLabel("版式"))
+                c.add(Segmented(listOf("大封面", "黑胶", "居中字幕"), style.layout) { i ->
+                    style = style.copy(layout = i); saveProps(); transitionPreview()
+                })
+                c.add(PickerEntry("▦", "视频模板", templateName(), "全部模板 0-25") {
+                    showTemplatePicker(it)
+                })
+            }
+            c.add(fieldLabel("画幅"))
+            c.add(Segmented(listOf("16:9", "9:16 竖屏", "1:1"), style.aspect) { i ->
+                style = style.copy(aspect = i, vertical = i == 1)
+                saveProps(); transitionPreview(); refreshEstimate()
+            })
+            c.add(PickerEntry("Aa", "歌词字体", fontName(), "中文 / English / 日本語 / 한국어") {
+                showFontPicker(it)
+            })
+            c.add(fieldLabel("对齐 / 翻译"))
+            c.add(Segmented(listOf("左对齐", "居中", "右对齐"), style.align) { i ->
+                style = style.copy(align = i); saveProps(); transitionPreview()
+            })
+            c.add(Box.createVerticalStrut(8))
+            c.add(Segmented(listOf("原文为主", "译文为主"), if (style.transFirst) 1 else 0) { i ->
+                style = style.copy(transFirst = i == 1); saveProps(); transitionPreview()
+            })
+            c.add(Box.createVerticalStrut(6))
+            c.add(SliderRow("背景模糊", style.blur, 0f, 120f, { "%.0f".format(it) }) { v ->
+                style = style.copy(blur = v); saveProps(); updatePreview()
+            })
+            c.add(SliderRow("背景压暗", style.darken, 0f, 0.9f, { "%.0f%%".format(it * 100) }) { v ->
+                style = style.copy(darken = v); saveProps(); updatePreview()
+            })
+            c.add(SliderRow("歌词字号", style.fontScale, 0.7f, 1.5f, { "%.0f%%".format(it * 100) }) { v ->
+                style = style.copy(fontScale = v); saveProps(); updatePreview()
+            })
+            c.add(fieldLabel("画面元素"))
+            c.add(elementTiles(listOf(
+                Triple("译", "翻译", style.showTrans to { v: Boolean ->
+                    style = style.copy(showTrans = v); saveProps(); updatePreview() }),
+                Triple("字", "逐字", style.karaoke to { v: Boolean ->
+                    style = style.copy(karaoke = v); saveProps(); updatePreview() }),
+                Triple("≋", "频谱", style.showSpectrum to { v: Boolean ->
+                    style = style.copy(showSpectrum = v); saveProps(); updatePreview() }),
+                Triple("◉", "唱臂", style.showTonearm to { v: Boolean ->
+                    style = style.copy(showTonearm = v); saveProps(); updatePreview() }),
+                Triple("◍", "液化", style.liquefy to { v: Boolean ->
+                    style = style.copy(liquefy = v); saveProps(); updatePreview() }),
+                Triple("✦", "胶片", style.grain to { v: Boolean ->
+                    style = style.copy(grain = v); saveProps(); updatePreview() }),
+                Triple("♫", "音量", normalize to { v: Boolean ->
+                    normalize = v; saveProps() }),
+                Triple("◐", "淡入淡出", fade to { v: Boolean ->
+                    fade = v; saveProps() })
+            )))
+            c.add(Box.createVerticalStrut(6))
+            c.add(SliderRow("片头淡入", fadeInSec, 0f, 3f, { "%.1f 秒".format(it) }) { v ->
+                fadeInSec = v; saveProps()
+            })
+            c.add(SliderRow("片尾淡出", fadeOutSec, 0f, 4f, { "%.1f 秒".format(it) }) { v ->
+                fadeOutSec = v; saveProps()
+            })
+            c.add(fieldLabel("水印 / 钩子文案"))
+            val wmEt = FlatField("水印", style.watermark)
+            val hookEt = FlatField("钩子文案", style.hook)
+            c.add(wmEt); c.add(Box.createVerticalStrut(8)); c.add(hookEt)
+            c.add(rowOf(SmallButton("应用水印与钩子") {
+                style = style.copy(watermark = wmEt.text, hook = hookEt.text)
+                saveProps(); transitionPreview(); status("水印与钩子已应用")
+            }))
+        })
+        col.add(Box.createVerticalStrut(14))
+        // 4 · 导出
+        col.add(section("s4", "⤓", "4 · 导出",
+            "${resLabel()} ${fps}fps · ${videoBitrateLabel()}码率") { c ->
+            c.add(wrapLabel(when {
+                song.title.isEmpty() -> "先在第 1 步生成歌曲，再回来导出。"
+                audioFile == null -> "还没有音频：可以先导出无声视频，或回第 1 步上传音频再导出带声音的。"
+                else -> "音频已就绪，导出带声音的完整视频。"
+            }, 13.5f, muted = false))
+            c.add(fieldLabel("画质 / 帧率"))
+            c.add(Segmented(listOf("720p", "1080p", "2K", "4K"),
+                listOf(720, 1080, 1440, 2160).indexOf(res).coerceAtLeast(0)) { i ->
+                res = listOf(720, 1080, 1440, 2160)[i]; saveProps(); refreshEstimate()
+            })
+            c.add(Box.createVerticalStrut(8))
+            c.add(Segmented(listOf("30fps", "60fps"), if (fps == 60) 1 else 0) { i ->
+                fps = if (i == 1) 60 else 30; saveProps(); refreshEstimate()
+            })
+            c.add(fieldLabel("视频码率"))
+            c.add(Segmented(listOf("流畅", "主流", "高码率", "极致"), videoBitrateTier) { i ->
+                videoBitrateTier = i; saveProps(); refreshEstimate()
+            })
+            c.add(Box.createVerticalStrut(8))
+            val est = flatLabel(estText(estVideoMbps(),
+                estVideoMbps() * 60 / 8 + audioBitrateKbps * 60 / 8000.0), 12f, false, true)
+            estimateLabel = est
+            shownMbps = estVideoMbps()
+            shownMbMin = shownMbps * 60 / 8 + audioBitrateKbps * 60 / 8000.0
+            c.add(est)
+            c.add(fieldLabel("音频码率"))
+            c.add(Segmented(listOf("192k", "256k", "320k"),
+                listOf(192, 256, 320).indexOf(audioBitrateKbps).coerceAtLeast(0)) { i ->
+                audioBitrateKbps = listOf(192, 256, 320)[i]; saveProps(); refreshEstimate()
+            })
+            c.add(fieldLabel("生成时长"))
+            c.add(Segmented(listOf("全曲", "15 秒", "30 秒", "60 秒"),
+                listOf(0, 15, 30, 60).indexOf(expLenSec).coerceAtLeast(0)) { i ->
+                expLenSec = listOf(0, 15, 30, 60)[i]; saveProps()
+            })
+            c.add(Box.createVerticalStrut(6))
+            c.add(SliderRow("从第几秒开始", expStartSec, 0f, 180f, { "%.0f 秒".format(it) }) { v ->
+                expStartSec = v; saveProps()
+            })
+            val prog = JProgressBar(0, 100).apply {
+                isVisible = exporting; maximumSize = Dimension(Int.MAX_VALUE, 10)
+                alignmentX = Component.LEFT_ALIGNMENT
+                foreground = Pal.rose; background = Pal.inset; isBorderPainted = false
+            }
+            exportProgress = prog
+            c.add(prog); c.add(Box.createVerticalStrut(8))
+            val expBtn = FlatButton(if (exporting) "取消导出" else "⤓  生成视频并保存",
+                true, "Ctrl+E") {
+                if (exporting) cancelExport() else exportVideo()
+            }
+            exportBtnRef = expBtn
+            c.add(expBtn)
+            c.add(Box.createVerticalStrut(8))
+            c.add(flatLabel("保存到你选择的文件夹。", 12f, false, true))
+            c.add(fieldLabel("其他导出"))
+            c.add(rowOf(
+                SmallButton("封面 PNG") { saveCover(1280, 800, "cover") },
+                SmallButton("双语 SRT") {
+                    saveTextFile(exportSRT(song.cues, offset),
+                        "${song.title.ifEmpty { "lyrics" }}.srt")
+                },
+                SmallButton("歌词 LRC") {
+                    saveTextFile(exportLRC(song.cues, offset),
+                        "${song.title.ifEmpty { "lyrics" }}.lrc")
+                },
+                SmallButton("素材来源") { showCredits() }))
+        })
+        return col
+    }
+
+    // ---------- 歌单 ----------
+    fun buildPlaylistControl(): JPanel {
+        val col = controlColumn()
+        val sp = CardPanel()
+        sp.add(flatLabel("Spotify", 17f, true)); sp.gap(8)
+        sp.add(wrapLabel("官方授权登录需要把回调地址 handsdb://spotify-callback 注册到" +
+            "系统里，桌面版还没法接这个回调，所以这里登录不了你的 Spotify 账号——" +
+            "先用下面的「导入公开歌单」，公开链接不用登录。Client ID 可以先填好存着，" +
+            "在 developer.spotify.com 建应用拿到。"))
+        sp.gap(8)
+        val cidEt = FlatField("Spotify Client ID", spotifyClientId)
+        sp.add(cidEt); sp.gap(8)
+        sp.add(rowOf(
+            SmallButton("保存 Client ID") {
+                spotifyClientId = cidEt.text.trim(); saveProps()
+                status(if (spotifyClientId.isEmpty()) "Client ID 已清空"
+                    else "Client ID 已保存（桌面版暂不能 OAuth 登录，用公开歌单导入）")
+            },
+            SmallButton("登录 Spotify") {
+                spotifyClientId = cidEt.text.trim(); saveProps()
+                status("桌面版暂不能接 Spotify OAuth 回调（handsdb:// 协议未注册），" +
+                    "请用公开歌单链接导入")
+            }))
+        col.add(sp); col.add(Box.createVerticalStrut(14))
+        val c = CardPanel()
+        c.add(flatLabel("导入公开歌单", 17f, true)); c.gap(8)
+        c.add(flatLabel("网易云 / QQ / Spotify 公开链接，不用登录。点一首直接生成。",
+            13f, false, true))
+        c.gap(8)
+        val clearable = ClearableField("歌单链接", playlistLink) { playlistLink = "" }
+        clearable.field.addActionListener {
+            playlistLink = clearable.field.text.trim(); importPlaylist()
+        }
+        c.add(clearable); c.gap(10)
+        c.add(FlatButton("导入歌单", true, "回车") {
+            playlistLink = clearable.field.text.trim(); importPlaylist()
+        })
+        col.add(c)
+        return col
+    }
+    fun buildPlaylistCenter(): JComponent {
+        val col = ScrollablePanel().apply {
+            layout = BoxLayout(this, BoxLayout.Y_AXIS); background = Pal.bg
+            border = EmptyBorder(20, 24, 24, 24)
+        }
+        if (playlistTracks.isEmpty()) {
+            val empty = CardPanel()
+            empty.add(flatLabel("还没有歌单", 20f, true)); empty.gap(8)
+            empty.add(wrapLabel("在右边粘贴网易云 / QQ / Spotify 公开歌单链接，导入后这里" +
+                "会出现封面、歌名和曲目列表，点一首直接生成。"))
+            col.add(empty)
+        } else {
+            val head = CardPanel()
+            val headRow = JPanel(BorderLayout(18, 0)).apply {
+                isOpaque = false; alignmentX = Component.LEFT_ALIGNMENT
+            }
+            val headCover = playlistTracks.firstOrNull()?.coverUrl
+                ?.let { playlistThumbs[it] }
+            headRow.add(JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply {
+                isOpaque = false; add(thumbComponent(headCover, 112))
+            }, BorderLayout.WEST)
+            val headCol = colOf(
+                flatLabel(playlistName, 26f, true),
+                Box.createVerticalStrut(6),
+                flatLabel("${playlistTracks.size} 首 · 点一首直接生成", 13f, false, true))
+            headRow.add(headCol, BorderLayout.CENTER)
+            head.add(headRow)
+            col.add(head); col.add(Box.createVerticalStrut(14))
+            val list = CardPanel()
+            playlistTracks.forEachIndexed { i, tr ->
+                list.add(trackRow(tr))
+                if (i < playlistTracks.size - 1) list.add(Box.createVerticalStrut(4))
+            }
+            col.add(list)
+        }
+        return scrollOf(col)
+    }
+    fun thumbComponent(img: BufferedImage?, size: Int): JComponent =
+        object : JComponent() {
+            init {
+                preferredSize = Dimension(size, size)
+                maximumSize = Dimension(size, size); isOpaque = false
+            }
+            override fun paintComponent(g: Graphics) {
+                val g2 = g as Graphics2D; g2.aa()
+                g2.roundFill(0f, 0f, width.toFloat(), height.toFloat(), 14f, Pal.inset)
+                img?.let {
+                    val clip = g2.clip
+                    g2.clip = RoundRectangle2D.Float(0f, 0f, width.toFloat(), height.toFloat(), 14f, 14f)
+                    g2.drawImage(it, 0, 0, width, height, null)
+                    g2.clip = clip
                 }
             }
-            else -> status("不支持拖入这种文件：${file.name}")
         }
+    fun trackRow(tr: PlaylistTrack): JComponent {
+        var hover = 0f; var anim: Anim? = null
+        val row = object : JPanel(BorderLayout(14, 0)) {
+            override fun paintComponent(g: Graphics) {
+                val g2 = g as Graphics2D; g2.aa()
+                if (hover > 0.01f) g2.roundFill(0f, 0f, width.toFloat(), height.toFloat(),
+                    16f, lerpColor(Pal.card, Pal.inset, hover))
+                super.paintComponent(g)
+            }
+        }.apply {
+            isOpaque = false; alignmentX = Component.LEFT_ALIGNMENT
+            maximumSize = Dimension(Int.MAX_VALUE, 68); preferredSize = Dimension(520, 68)
+            border = EmptyBorder(8, 10, 8, 10)
+            cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+            toolTipText = "生成《${tr.title}》"
+        }
+        row.add(thumbComponent(playlistThumbs[tr.coverUrl], 52), BorderLayout.WEST)
+        row.add(colOf(
+            flatLabel(tr.title, 15.5f, true),
+            if (tr.artist.isNotEmpty()) flatLabel(tr.artist, 12.5f, false, true)
+            else Box.createVerticalStrut(0)), BorderLayout.CENTER)
+        if (tr.duration > 0) row.add(flatLabel(fmtTime(tr.duration), 12.5f, false, true),
+            BorderLayout.EAST)
+        row.addMouseListener(object : MouseAdapter() {
+            override fun mouseEntered(e: MouseEvent) {
+                anim?.cancel(); val from = hover
+                anim = Anim(160) { hover = from + (1f - from) * it; row.repaint() }
+            }
+            override fun mouseExited(e: MouseEvent) {
+                anim?.cancel(); val from = hover
+                anim = Anim(200) { hover = from * (1f - it); row.repaint() }
+            }
+            override fun mouseClicked(e: MouseEvent) = generateFromTrack(tr)
+        })
+        return row
+    }
+
+    // ---------- 封面 ----------
+    fun buildCoverCenter(): JComponent {
+        val wrap = JPanel(BorderLayout()).apply { background = Pal.bg }
+        val coverView = object : JPanel() {
+            init {
+                isOpaque = false; toolTipText = "封面预览（只含歌词/翻译/歌名/歌手）"
+                transferHandler = fileDropHandler()
+            }
+            override fun paintComponent(g: Graphics) {
+                super.paintComponent(g)
+                val g2 = g as Graphics2D; g2.aa()
+                g2.color = Pal.bg; g2.fillRect(0, 0, width, height)
+                if (width < 80 || height < 80) return
+                val availW = width - 64; val availH = height - 64
+                var w = availW; var h = w * 800 / 1280
+                if (h > availH) { h = availH; w = h * 1280 / 800 }
+                val x = (width - w) / 2; val y = (height - h) / 2
+                val img = drawCover(song, 1280, 800, style)
+                val clip = g2.clip
+                g2.clip = RoundRectangle2D.Float(x.toFloat(), y.toFloat(),
+                    w.toFloat(), h.toFloat(), 24f, 24f)
+                g2.drawImage(img, x, y, w, h, null)
+                g2.clip = clip
+                if (song.title.isEmpty()) {
+                    g2.font = uiFont(14f); g2.color = Pal.muted
+                    val s = "还没有歌曲，先在生成页生成，再回来做封面。"
+                    g2.drawString(s, (width - g2.fontMetrics.stringWidth(s)) / 2, y + h + 30)
+                }
+            }
+        }
+        coverPreviewRef = coverView
+        wrap.add(coverView, BorderLayout.CENTER)
+        return wrap
+    }
+    fun buildCoverControl(): JPanel {
+        val col = controlColumn()
+        val sec = Section("cover", "▧", "封面与标题", "版式 ${style.coverLayout % 3 + 1}",
+            true) { _, _ -> }
+        val c = sec.body
+        val titlesArea = JTextArea(coverTitles.ifEmpty { "点生成封面 + 标题" }, 9, 30).apply {
+            lineWrap = true; wrapStyleWord = true; isEditable = true
+            background = Pal.inset; foreground = Pal.text; font = uiFont(14f)
+            border = EmptyBorder(12, 14, 12, 14)
+            alignmentX = Component.LEFT_ALIGNMENT
+        }
+        c.add(FlatButton("▧  生成封面 + 标题", true) {
+            coverTitles = defaultTitles(); titlesArea.text = coverTitles
+            coverPreviewRef?.repaint()
+            status("封面与标题已生成（封面只含歌词/翻译/歌名/歌手）")
+        })
+        c.add(rowOf(
+            SmallButton("换一批") {
+                coverBatch++; style = style.copy(coverLayout = coverBatch % 3)
+                saveProps()
+                coverTitles = defaultTitles(); titlesArea.text = coverTitles
+                sec.setSummary("版式 ${style.coverLayout % 3 + 1}")
+                coverPreviewRef?.repaint()
+            },
+            SmallButton("复制标题") {
+                copyText(titlesArea.text.lineSequence().firstOrNull() ?: "", "标题已复制")
+            },
+            SmallButton("复制标题+简介") { copyText(titlesArea.text, "已复制") }))
+        c.add(Box.createVerticalStrut(8))
+        c.add(scrollOf(titlesArea).apply {
+            preferredSize = Dimension(10, 210)
+            maximumSize = Dimension(Int.MAX_VALUE, 210)
+            alignmentX = Component.LEFT_ALIGNMENT
+        })
+        c.add(Box.createVerticalStrut(10))
+        c.add(FlatButton("AI 生成文案 + 背景", false, "文案带曲风介绍；背景为 AI 生成图") {
+            if (song.title.isEmpty()) { status("先生成一首歌"); return@FlatButton }
+            status("AI 生成中…")
+            thread {
+                try {
+                    val copy = pollinationsCopy(song, aiConfig())
+                    val bgImg = pollinationsBg()
+                    SwingUtilities.invokeLater {
+                        coverTitles = copy; titlesArea.text = copy
+                        if (bgImg != null) style = style.copy(aiBg = bgImg)
+                        coverPreviewRef?.repaint(); rebuildControl()
+                        status(if (bgImg != null) "AI 文案与液态玻璃背景已生成"
+                            else "AI 文案已生成，背景失败保留专辑融化")
+                    }
+                } catch (e: Exception) {
+                    SwingUtilities.invokeLater {
+                        coverTitles = defaultTitles(); titlesArea.text = coverTitles
+                        status("AI 失败，已用模板文案：${e.message}")
+                    }
+                }
+            }
+        })
+        c.add(Box.createVerticalStrut(8))
+        c.add(FlatButton("只换 AI 背景") {
+            if (song.title.isEmpty()) { status("先生成一首歌"); return@FlatButton }
+            status("AI 背景生成中…")
+            thread {
+                val bgImg = pollinationsBg()
+                SwingUtilities.invokeLater {
+                    if (bgImg != null) {
+                        style = style.copy(aiBg = bgImg); status("AI 背景已换")
+                    } else status("AI 背景失败，保留专辑融化背景")
+                    coverPreviewRef?.repaint(); rebuildControl()
+                }
+            }
+        })
+        if (style.aiBg != null) {
+            c.add(rowOf(SmallButton("恢复专辑融化背景") {
+                style = style.copy(aiBg = null)
+                coverPreviewRef?.repaint(); rebuildControl()
+            }))
+        }
+        c.add(Box.createVerticalStrut(10))
+        c.add(FlatButton("保存横屏封面 1280×800") { saveCover(1280, 800, "cover-1280x800") })
+        c.add(Box.createVerticalStrut(8))
+        c.add(FlatButton("保存竖屏封面 1080×1440") { saveCover(1080, 1440, "cover-1080x1440") })
+        c.add(Box.createVerticalStrut(8))
+        c.add(FlatButton("保存竖屏封面 1080×1920") { saveCover(1080, 1920, "cover-1080x1920") })
+        col.add(sec)
+        return col
+    }
+
+    // ---------- 我的设置 (grouped rows -> subpages, Android structure) ----------
+    fun settingsRow(parent: JPanel, icon: String, label: String, value: String,
+                    page: String) {
+        val entry = PickerEntry(icon, label, value) {
+            settingsPage = page; rebuildControl()
+        }
+        parent.add(entry)
+    }
+    fun subHeader(col: JPanel, title: String) {
+        val head = JPanel(BorderLayout(12, 0)).apply {
+            isOpaque = false; alignmentX = Component.LEFT_ALIGNMENT
+            maximumSize = Dimension(Int.MAX_VALUE, 48)
+        }
+        head.add(SmallButton("‹", "返回") {
+            settingsPage = null; rebuildControl()
+        }, BorderLayout.WEST)
+        head.add(flatLabel(title, 22f, true), BorderLayout.CENTER)
+        col.add(head); col.add(Box.createVerticalStrut(14))
+    }
+    fun buildSettingsControl(): JPanel {
+        val col = controlColumn()
+        when (settingsPage) {
+            null -> {
+                val g1 = CardPanel()
+                settingsRow(g1, "◐", "外观",
+                    listOf("跟随系统", "深色", "浅色")[Pal.appearance.coerceIn(0, 2)], "appearance")
+                settingsRow(g1, "⤓", "导出规格",
+                    "${resLabel()} ${fps}fps · ${videoBitrateLabel()}", "export")
+                col.add(g1); col.add(Box.createVerticalStrut(14))
+                val g2 = CardPanel()
+                settingsRow(g2, "◉", "预览与折叠",
+                    if (accordionExclusive) "折叠互斥开" else "折叠互斥关", "preview")
+                settingsRow(g2, "▤", "草稿", if (song.title.isEmpty()) "无" else song.title, "draft")
+                settingsRow(g2, "✦", "AI 接口",
+                    if (aiConfig().valid) aiModel else "免费接口", "ai")
+                settingsRow(g2, "ⓘ", "关于", VERSION, "about")
+                col.add(g2)
+            }
+            "appearance" -> {
+                subHeader(col, "外观")
+                val c = CardPanel()
+                c.add(fieldLabel("外观模式"))
+                c.add(Segmented(listOf("跟随系统", "深色", "浅色"), Pal.appearance) { i ->
+                    Pal.appearance = i; saveProps()
+                    rebuildAll()
+                    status("外观：${listOf("跟随系统", "深色", "浅色")[i]}")
+                })
+                c.gap(8)
+                c.add(wrapLabel("深色为纯黑底。界面只有黑、白、灰和一个强调色。"))
+                c.add(SliderRow("圆角", Pal.radius.toFloat(), 12f, 36f,
+                    { "%.0f".format(it) }) { v ->
+                    Pal.radius = v.roundToInt(); saveProps(); rootPanel.repaint()
+                })
+                c.add(SliderRow("界面字号", Pal.fontScale, 0.85f, 1.2f,
+                    { "%.0f%%".format(it * 100) }) { v ->
+                    Pal.fontScale = v; saveProps()
+                })
+                c.gap(8)
+                c.add(rowOf(SmallButton("应用字号") { rebuildAll() }))
+                col.add(c)
+            }
+            "export" -> {
+                subHeader(col, "导出规格")
+                val c = CardPanel()
+                c.add(fieldLabel("画幅"))
+                c.add(Segmented(listOf("16:9", "9:16 竖屏", "1:1"), style.aspect) { i ->
+                    style = style.copy(aspect = i, vertical = i == 1)
+                    saveProps(); transitionPreview(); refreshEstimate()
+                })
+                c.add(fieldLabel("分辨率"))
+                c.add(Segmented(listOf("720p", "1080p", "2K", "4K"),
+                    listOf(720, 1080, 1440, 2160).indexOf(res).coerceAtLeast(0)) { i ->
+                    res = listOf(720, 1080, 1440, 2160)[i]; saveProps(); refreshEstimate()
+                })
+                c.add(fieldLabel("帧率"))
+                c.add(Segmented(listOf("30fps", "60fps"), if (fps == 60) 1 else 0) { i ->
+                    fps = if (i == 1) 60 else 30; saveProps(); refreshEstimate()
+                })
+                c.add(fieldLabel("视频码率"))
+                c.add(Segmented(listOf("流畅", "主流", "高码率", "极致"), videoBitrateTier) { i ->
+                    videoBitrateTier = i; saveProps(); refreshEstimate()
+                })
+                c.add(fieldLabel("音频码率"))
+                c.add(Segmented(listOf("192k", "256k", "320k"),
+                    listOf(192, 256, 320).indexOf(audioBitrateKbps).coerceAtLeast(0)) { i ->
+                    audioBitrateKbps = listOf(192, 256, 320)[i]; saveProps(); refreshEstimate()
+                })
+                c.gap(6)
+                c.add(switchRow("音量标准化", normalize) { v -> normalize = v; saveProps() })
+                c.add(switchRow("片头片尾淡入淡出", fade) { v -> fade = v; saveProps() })
+                col.add(c)
+            }
+            "preview" -> {
+                subHeader(col, "预览与折叠")
+                val c = CardPanel()
+                c.add(switchRow("生成后自动预览", previewAutoplay) { v ->
+                    previewAutoplay = v; saveProps()
+                })
+                c.add(switchRow("折叠互斥（开一栏关其他）", accordionExclusive) { v ->
+                    accordionExclusive = v; saveProps()
+                })
+                c.gap(8)
+                c.add(wrapLabel("折叠互斥打开时，展开一栏会自动收起其他栏；" +
+                    "生成歌曲后「歌曲」栏保持展开。"))
+                col.add(c)
+            }
+            "ai" -> {
+                subHeader(col, "AI 接口")
+                val c = CardPanel()
+                c.add(wrapLabel("自定义 OpenAI 兼容接口，只用于歌词分析（实景素材关键词）和" +
+                    "标题文案，绝不生成图片；AI MV 素材永远是真实图片/视频。留空则用免费接口。" +
+                    "Key 只发给你填的地址。"))
+                c.add(fieldLabel("Base URL"))
+                val baseEt = FlatField("https://api.openai.com/v1", aiBase); c.add(baseEt)
+                c.add(fieldLabel("模型"))
+                val modelEt = FlatField("gpt-4o-mini", aiModel); c.add(modelEt)
+                c.add(fieldLabel("API Key"))
+                val keyEt = FlatPassword(
+                    if (aiKey.isNotEmpty()) "已保存（输入新 Key 可替换）" else "sk-…", "")
+                c.add(keyEt)
+                c.gap(8)
+                c.add(switchRow("记住 Key（明文存本机配置文件）", rememberKey,
+                    "默认不存；勾选后 Key 明文写进 ~/.hands-db-desktop.properties") { v ->
+                    rememberKey = v; saveProps()
+                    if (v) status("提醒：Key 会明文存本机配置文件，别把这个文件发给别人")
+                })
+                fun saveAi() {
+                    aiBase = baseEt.text.trim(); aiModel = modelEt.text.trim()
+                    val k = String(keyEt.password).trim()
+                    if (k.isNotEmpty()) aiKey = k
+                    saveProps()
+                }
+                c.gap(8)
+                c.add(FlatButton("保存 AI 接口", true) {
+                    saveAi()
+                    status(if (aiConfig().valid) "AI 接口已保存：$aiModel"
+                        else "已保存（信息不全，仍用免费接口）")
+                })
+                c.add(rowOf(
+                    SmallButton("测试连接") {
+                        saveAi()
+                        if (!aiConfig().valid) status("先填 Base URL、模型和 Key")
+                        else {
+                            status("AI 接口测试中…")
+                            thread {
+                                val r = try { aiChat(aiConfig(), "Reply with exactly: ok") }
+                                    catch (e: Exception) { "失败：${e.message}" }
+                                status("AI 接口测试：${r ?: "无回复"}")
+                            }
+                        }
+                    },
+                    SmallButton("清除 Key") {
+                        aiKey = ""; keyEt.text = ""; saveProps()
+                        status("AI Key 已清除，回到免费接口")
+                    }))
+                col.add(c)
+            }
+            "draft" -> {
+                subHeader(col, "草稿")
+                val c = CardPanel()
+                c.add(FlatButton("保存草稿文件", true) {
+                    saveTextFile(draftToJson(), "hands-db-draft.json")
+                })
+                c.gap(8)
+                c.add(FlatButton("导入草稿文件", false, "也可把 .json 拖进窗口") {
+                    val chooser = JFileChooser().apply { dialogTitle = "导入草稿文件" }
+                    if (chooser.showOpenDialog(preview) == JFileChooser.APPROVE_OPTION)
+                        importDraftFile(chooser.selectedFile)
+                })
+                c.gap(8)
+                c.add(FlatButton("清除草稿 / 恢复默认") { restoreDefaults() })
+                c.gap(8)
+                c.add(wrapLabel("草稿含歌曲、歌词、对齐、版式、水印；不含音频文件。设置会自动保存。"))
+                col.add(c)
+            }
+            else -> {
+                subHeader(col, "关于")
+                val c = CardPanel()
+                c.add(flatLabel("hANDs#dB", 20f, true)); c.gap(8)
+                c.add(wrapLabel("版本 $VERSION<br>桌面版与手机版同功能：粘贴链接生成歌词视频，" +
+                    "AI MV 用真实图片/视频混剪。<br>音频本地上传，不提供在线下载。<br>" +
+                    "默认纯黑底 · 2K 60fps · 大封面 · 翻译+频谱 · 水印 @hANDs_dB", 13.5f, false))
+                col.add(c)
+            }
+        }
+        return col
     }
     fun showShortcuts() {
-        JOptionPane.showMessageDialog(preview,
-            "Ctrl+O 打开音频\nCtrl+E 导出视频\nCtrl+L 聚焦链接框（回车生成）\n" +
-            "空格 播放/暂停\n← / → 快退/快进 5 秒\n滚轮在预览上快退快进\n" +
-            "拖放：音频、歌词（.lrc/.srt/.txt）、封面图直接拖进预览\nF1 本帮助",
-            "快捷键", JOptionPane.PLAIN_MESSAGE)
+        pickerDialog("快捷键") { box, _ ->
+            val lines = listOf(
+                "Ctrl+O  打开音频", "Ctrl+E  导出视频",
+                "Ctrl+L  聚焦链接框（回车生成）", "Ctrl+1..5  切换 生成/歌单/封面/AI MV/我的设置",
+                "空格  播放/暂停", "← / →  快退/快进 5 秒",
+                "↑ / ↓  上一句/下一句歌词", "滚轮在预览上快退快进",
+                "拖放：音频、歌词（.lrc/.srt/.txt）、封面图、草稿 .json 直接拖进窗口",
+                "右键预览：播放、打开音频、换封面、导出、素材来源", "F1  本帮助")
+            lines.forEach { box.add(flatLabel(it, 14f)); box.add(Box.createVerticalStrut(8)) }
+        }
     }
-    private fun fmt(sec: Double): String {
-        val s = sec.roundToInt().coerceAtLeast(0)
-        return "${s / 60}:${"%02d".format(s % 60)}"
+    fun buildMenuBar(frame: JFrame): JMenuBar {
+        val bar = JMenuBar().apply {
+            background = Pal.card; border = EmptyBorder(2, 6, 2, 6)
+        }
+        fun item(s: String, key: String? = null, action: () -> Unit) = JMenuItem(s).apply {
+            if (key != null) accelerator = KeyStroke.getKeyStroke(key)
+            addActionListener { action() }
+        }
+        bar.add(JMenu("文件").apply {
+            add(item("打开音频…", "ctrl O") { pickAudio() })
+            add(item("换封面图…") { pickCover() })
+            add(item("导入歌词文件…") { pickLyricsFile(false) })
+            add(item("导入翻译文件…") { pickLyricsFile(true) })
+            addSeparator()
+            add(item("导出视频…", "ctrl E") { exportVideo() })
+            add(item("保存横屏封面 1280×800") { saveCover(1280, 800, "cover-1280x800") })
+            add(item("保存竖屏封面 1080×1440") { saveCover(1080, 1440, "cover-1080x1440") })
+            add(item("保存竖屏封面 1080×1920") { saveCover(1080, 1920, "cover-1080x1920") })
+            addSeparator()
+            add(item("保存草稿文件…") { saveTextFile(draftToJson(), "hands-db-draft.json") })
+            add(item("导入草稿文件…") {
+                val chooser = JFileChooser().apply { dialogTitle = "导入草稿文件" }
+                if (chooser.showOpenDialog(frame) == JFileChooser.APPROVE_OPTION)
+                    importDraftFile(chooser.selectedFile)
+            })
+            addSeparator()
+            add(item("退出") { frame.dispose() })
+        })
+        bar.add(JMenu("播放").apply {
+            add(item("播放/暂停", "SPACE") { togglePlay() })
+            add(item("快退 5 秒", "LEFT") { seekTo(now() - 5) })
+            add(item("快进 5 秒", "RIGHT") { seekTo(now() + 5) })
+            add(item("上一句歌词", "UP") {
+                song.cues.lastOrNull { it.t + offset < now() - 0.5 }
+                    ?.let { seekTo(it.t + offset) }
+            })
+            add(item("下一句歌词", "DOWN") {
+                song.cues.firstOrNull { it.t + offset > now() + 0.1 }
+                    ?.let { seekTo(it.t + offset) }
+            })
+        })
+        bar.add(JMenu("视图").apply {
+            tabNames.forEachIndexed { i, name ->
+                add(item(name, "ctrl ${i + 1}") { switchTab(i) })
+            }
+            addSeparator()
+            add(item("外观：跟随系统") { Pal.appearance = 0; saveProps(); rebuildAll() })
+            add(item("外观：深色") { Pal.appearance = 1; saveProps(); rebuildAll() })
+            add(item("外观：浅色") { Pal.appearance = 2; saveProps(); rebuildAll() })
+        })
+        bar.add(JMenu("帮助").apply {
+            add(item("快捷键", "F1") { showShortcuts() })
+            add(item("素材来源") { showCredits() })
+            add(item("关于 hANDs#dB") {
+                tab = 4; settingsPage = "about"; nav.animatePill(); rebuildAll()
+            })
+        })
+        return bar
     }
 }
 
@@ -976,25 +3133,42 @@ fun main(args: Array<String>) {
     if (args.contains("--screenshot")) {
         System.setProperty("java.awt.headless", "true")
         val app = App()
-        val panel = app.buildMainPanel()
+        val panel = app.buildRoot()
         app.song = demoSong()
         app.previewClock = 5.0
-        panel.setSize(1360, 860)
-        panel.doLayout()
-        // deep layout so children get real bounds
+        app.transSource = transCoverage(app.song)
+        app.coverTitles = app.defaultTitles()
+        app.playlistName = "深夜迪斯科地下室"
+        app.playlistTracks = listOf(
+            PlaylistTrack("Silver Lines", "ANOTR", "demo1", 214.0),
+            PlaylistTrack("Bye Bye Disco", "张蔷", "demo2", 236.0),
+            PlaylistTrack("Blue Monday", "New Order", "demo3", 449.0),
+            PlaylistTrack("Midnight City", "M83", "demo4", 244.0))
+        app.song.cover?.let { cov ->
+            listOf("demo1", "demo2", "demo3", "demo4").forEach {
+                app.playlistThumbs[it] = cov
+            }
+        }
+        val outDir = File(args.getOrNull(args.indexOf("--screenshot") + 1) ?: ".")
+        outDir.mkdirs()
         fun layoutAll(c: Component) {
             if (c is Container) { c.doLayout(); c.components.forEach { layoutAll(it) } }
         }
-        layoutAll(panel)
-        val img = BufferedImage(1360, 860, BufferedImage.TYPE_INT_RGB)
-        val g = img.createGraphics()
-        panel.paint(g); g.dispose()
-        val outDir = File(args.getOrNull(args.indexOf("--screenshot") + 1) ?: ".")
-        outDir.mkdirs()
-        ImageIO.write(img, "png", File(outDir, "desktop-ui.png"))
+        for (i in tabNames.indices) {
+            app.tab = i
+            if (i != 4) app.settingsPage = null
+            app.rebuildAll(animate = false)
+            panel.setSize(1440, 900)
+            layoutAll(panel)
+            val img = BufferedImage(1440, 900, BufferedImage.TYPE_INT_RGB)
+            val g = img.createGraphics()
+            panel.paint(g); g.dispose()
+            ImageIO.write(img, "png", File(outDir, "desktop-tab-${tabNames[i]}.png"))
+            if (i == 0) ImageIO.write(img, "png", File(outDir, "desktop-ui.png"))
+        }
         val frame = BufferedImage(1280, 720, BufferedImage.TYPE_INT_RGB)
         val fg = frame.createGraphics()
-        drawFrame(fg, 1280, 720, app.song, 5.0, 0.0, app.style, null)
+        drawFrame(fg, 1280, 720, app.song, 5.0, 0.0, app.style, null, 1f)
         fg.dispose()
         ImageIO.write(frame, "png", File(outDir, "desktop-frame.png"))
         println("screenshots written to ${outDir.absolutePath}")
@@ -1004,56 +3178,14 @@ fun main(args: Array<String>) {
         try { UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName()) }
         catch (_: Exception) {}
         val app = App()
-        val frame = JFrame("hANDs#dB — 歌词视频生成器（桌面版 0.1.0）")
+        val frame = JFrame("hANDs#dB — 歌词视频生成器（桌面版 $VERSION）")
         frame.defaultCloseOperation = JFrame.EXIT_ON_CLOSE
-        frame.contentPane = app.buildMainPanel()
-        frame.jMenuBar = JMenuBar().apply {
-            add(JMenu("文件").apply {
-                add(JMenuItem("打开音频…").apply {
-                    accelerator = KeyStroke.getKeyStroke("ctrl O")
-                    addActionListener { app.pickAudio() }
-                })
-                add(JMenuItem("导入歌单…").apply { addActionListener { app.importPlaylist() } })
-                addSeparator()
-                add(JMenuItem("导出视频…").apply {
-                    accelerator = KeyStroke.getKeyStroke("ctrl E")
-                    addActionListener { app.exportVideo() }
-                })
-                add(JMenuItem("保存横屏封面").apply {
-                    addActionListener { app.saveCover(1280, 800, "cover-1280x800") }
-                })
-                add(JMenuItem("保存竖屏封面").apply {
-                    addActionListener { app.saveCover(1080, 1440, "cover-1080x1440") }
-                })
-                addSeparator()
-                add(JMenuItem("退出").apply { addActionListener { frame.dispose() } })
-            })
-            add(JMenu("视图").apply {
-                add(JMenuItem("生成模式").apply { addActionListener { app.setMode(false) } })
-                add(JMenuItem("AI MV 模式").apply { addActionListener { app.setMode(true) } })
-            })
-            add(JMenu("设置").apply {
-                add(JMenuItem("AI 接口…").apply { addActionListener { app.aiSettings() } })
-            })
-            add(JMenu("帮助").apply {
-                add(JMenuItem("快捷键").apply {
-                    accelerator = KeyStroke.getKeyStroke("F1")
-                    addActionListener { app.showShortcuts() }
-                })
-                add(JMenuItem("关于").apply {
-                    addActionListener {
-                        JOptionPane.showMessageDialog(frame,
-                            "hANDs#dB 桌面版 0.1.0\n粘贴歌曲链接，一键生成歌词视频。\n" +
-                            "AI MV 用真实图片/视频混剪，绝不生成图片。\n" +
-                            "导出ffmpeg 没找到（便携包已内置，检查 ffmpeg 文件夹）。",
-                            "关于", JOptionPane.PLAIN_MESSAGE)
-                    }
-                })
-            })
-        }
-        frame.setSize(1360, 860)
+        frame.contentPane = app.buildRoot()
+        frame.jMenuBar = app.buildMenuBar(frame)
+        frame.setSize(1440, 900)
+        frame.minimumSize = Dimension(1080, 680)
         frame.setLocationRelativeTo(null)
         frame.isVisible = true
-        app.linkField.requestFocusInWindow()
+        app.linkFieldRef?.requestFocusInWindow()
     }
 }
