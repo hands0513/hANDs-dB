@@ -25,7 +25,7 @@ import org.json.JSONObject
 object HotUpdate {
     const val MANIFEST_URL =
         "https://raw.githubusercontent.com/hands0513/hANDs-dB/main/hotupdate.json"
-    const val CURRENT_VERSION_CODE = 21
+    const val CURRENT_VERSION_CODE = 22
     const val FALLBACK_URL = "https://hands-community.go.altare.global/api/hotupdate"
 
     data class Manifest(
@@ -38,7 +38,13 @@ object HotUpdate {
         val apkVersionCode: Int = 0,
         val apkVersionName: String = "",
         val apkUrl: String = "",
-        val apkNotes: String = ""
+        val apkNotes: String = "",
+        val apkSize: Long = 0,
+        val apkSha256: String = "",
+        val desktopVersionName: String = "",
+        val desktopUrl: String = "",
+        val desktopSize: Long = 0,
+        val desktopSha256: String = ""
     )
 
     @Volatile var current: Manifest = Manifest()
@@ -82,7 +88,13 @@ object HotUpdate {
             apkVersionCode = apk?.optInt("versionCode", 0) ?: 0,
             apkVersionName = apk?.optString("versionName") ?: "",
             apkUrl = apk?.optString("url") ?: "",
-            apkNotes = apk?.optString("notes") ?: ""
+            apkNotes = apk?.optString("notes") ?: "",
+            apkSize = apk?.optLong("size", 0) ?: 0,
+            apkSha256 = apk?.optString("sha256") ?: "",
+            desktopVersionName = o.optJSONObject("desktop")?.optString("versionName") ?: "",
+            desktopUrl = o.optJSONObject("desktop")?.optString("url") ?: "",
+            desktopSize = o.optJSONObject("desktop")?.optLong("size", 0) ?: 0,
+            desktopSha256 = o.optJSONObject("desktop")?.optString("sha256") ?: ""
         )
     } catch (e: Exception) { null }
 

@@ -1,17 +1,42 @@
 {
-  "hotVersion": 2,
-  "announcement": "更新已开启：小组件云端下发，不用重装。更新入口在 设置 → 关于 → 更新。",
+  "hotVersion": 3,
+  "announcement": "更新已开启：小组件云端下发，不用重装；大版本在 设置→关于→更新 里直接下载安装。",
   "notes": [
-    "「热更新」改名「更新」，入口移到 设置 → 关于 里",
-    "每次推送更新都带更新内容，在关于页的更新区直接看",
-    "网页版补齐：四栏默认关闭、去掉平台字样、新增安全 9:16 不挡字画幅、背景模糊连续实时",
-    "安卓 / 桌面 / 网页三端对齐 0.1.5.6，默认值不变"
+    "更新推送安装包：关于→更新里点「下载并安装」，App 内下载、校验后直接拉起安装，不用再去浏览器找包",
+    "下载带进度条、可取消、断点续传；下完校验大小和 SHA-256，不符不安装",
+    "桌面版同样在更新区下载便携包到「下载」文件夹，校验后打开所在文件夹",
+    "网页版关于区加更新区，安卓/桌面安装包直链下载",
+    "安卓 / 桌面 / 网页三端对齐 0.1.5.7，默认值不变"
   ],
   "schemes": [
-    {"name": "更新·蜜桃", "dark": "#FFB4A2", "light": "#E85D3D"},
-    {"name": "更新·海盐", "dark": "#7FDBDA", "light": "#0E7C86"}
+    {
+      "name": "更新·蜜桃",
+      "dark": "#FFB4A2",
+      "light": "#E85D3D"
+    },
+    {
+      "name": "更新·海盐",
+      "dark": "#7FDBDA",
+      "light": "#0E7C86"
+    }
   ],
   "dailyThemes": [],
-  "flags": {"dailyChallenge": true, "inspirationDice": true},
-  "apk": {"versionCode": 21, "versionName": "0.1.5.6", "url": "https://github.com/hands0513/hANDs-dB/releases", "notes": "更新入口移到关于、更新带内容、网页版三端对齐"}
+  "flags": {
+    "dailyChallenge": true,
+    "inspirationDice": true
+  },
+  "apk": {
+    "versionCode": 21,
+    "versionName": "0.1.5.6",
+    "url": "https://github.com/hands0513/hANDs-dB/releases/download/v0.1.5.6/hANDs-dB-v0.1.5.6.apk",
+    "size": 47789939,
+    "sha256": "6ec1a4ef2753867ea4c22fe7afd6a473f8b40243f5a5637d3d3f6da6bb98a39b",
+    "notes": "更新入口移到关于、更新带内容、网页版三端对齐"
+  },
+  "desktop": {
+    "versionName": "0.1.5.6",
+    "url": "https://github.com/hands0513/hANDs-dB/releases/download/v0.1.5.6/hANDs-dB-desktop-v0.1.5.6-portable.zip",
+    "size": 133193469,
+    "sha256": "65dc53c83f74dfdcd9bc1c6476acb6e711035a050994cf6a31290e78c2085156"
+  }
 }

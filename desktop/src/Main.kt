@@ -29,7 +29,7 @@ import kotlin.math.*
 // align / merge-translation / draft JSON / default titles / MV commands are
 // ported from the Android sources.
 
-private const val VERSION = "0.1.5.6"
+private const val VERSION = "0.1.5.7"
 
 // ---------- palette (appearance: 0 follow system, 1 dark, 2 light) ----------
 object Pal {
@@ -1572,6 +1572,133 @@ class App {
     var hotVersion = 0
     var hotAnnouncement = ""
     var hotNotes = ""
+    var desktopNewVersion = ""
+    var desktopNewUrl = ""
+    var desktopNewSize = 0L
+    var desktopNewSha = ""
+    @Volatile var pkgDownloading = false
+    @Volatile var pkgCancel = false
+    @Volatile var pkgProgressText = ""
+    var pkgProgressLabel: JLabel? = null
+    var pkgDownloadedFile: File? = null
+
+    fun versionNewer(a: String, b: String): Boolean {
+        val pa = a.split(".").map { it.toIntOrNull() ?: 0 }
+        val pb = b.split(".").map { it.toIntOrNull() ?: 0 }
+        for (i in 0 until maxOf(pa.size, pb.size)) {
+            val x = pa.getOrElse(i) { 0 }; val y = pb.getOrElse(i) { 0 }
+            if (x != y) return x > y
+        }
+        return false
+    }
+
+    fun sha256Hex(f: File): String {
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        f.inputStream().use { ins ->
+            val buf = ByteArray(256 * 1024)
+            while (true) { val n = ins.read(buf); if (n < 0) break; md.update(buf, 0, n) }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    /** Download the desktop portable zip from our own GitHub Release into
+     *  the user's Downloads folder, with progress, cancel, Range resume and
+     *  size/SHA-256 verification. The running app never replaces itself. */
+    fun downloadDesktopPackage() {
+        if (pkgDownloading || desktopNewUrl.isEmpty()) return
+        val dir = File(System.getProperty("user.home"), "Downloads").apply { mkdirs() }
+        val dest = File(dir, "hANDs-dB-desktop-v$desktopNewVersion-portable.zip")
+        if (dest.exists() && (desktopNewSize <= 0L || dest.length() == desktopNewSize) &&
+            (desktopNewSha.isEmpty() || sha256Hex(dest).equals(desktopNewSha, true))) {
+            pkgDownloadedFile = dest
+            pkgProgressText = "安装包已在下载文件夹，校验通过"
+            status(pkgProgressText); rebuildControl(); return
+        }
+        pkgDownloading = true; pkgCancel = false
+        pkgProgressText = "开始下载…"
+        rebuildControl()
+        thread {
+            var err: String? = null
+            try {
+                val part = File(dir, dest.name + ".part")
+                var attempt = 0
+                while (true) {
+                    attempt++
+                    try {
+                        val have = if (part.exists()) part.length() else 0L
+                        val conn = (java.net.URL(desktopNewUrl).openConnection()
+                            as java.net.HttpURLConnection).apply {
+                            connectTimeout = 15000; readTimeout = 30000
+                            instanceFollowRedirects = true
+                            setRequestProperty("User-Agent", "hANDs-dB-updater")
+                            if (have > 0) setRequestProperty("Range", "bytes=$have-")
+                        }
+                        val code = conn.responseCode
+                        val resume = have > 0 && code == 206
+                        if (code != 200 && code != 206) {
+                            conn.disconnect()
+                            if (attempt < 3) { Thread.sleep(1500); continue }
+                            err = "下载失败（HTTP $code），稍后再试"; break
+                        }
+                        val total = when {
+                            desktopNewSize > 0 -> desktopNewSize
+                            conn.contentLengthLong > 0 ->
+                                (if (resume) have else 0L) + conn.contentLengthLong
+                            else -> -1L
+                        }
+                        var done = if (resume) have else 0L
+                        conn.inputStream.use { ins ->
+                            java.io.FileOutputStream(part, resume).use { out ->
+                                val buf = ByteArray(128 * 1024); var lastPct = -1
+                                while (true) {
+                                    if (pkgCancel) { err = "已取消下载（已下部分保留，下次续传）"; break }
+                                    val n = ins.read(buf); if (n < 0) break
+                                    out.write(buf, 0, n); done += n
+                                    val pct = if (total > 0) (done * 100 / total).toInt() else -1
+                                    if (pct != lastPct) {
+                                        lastPct = pct
+                                        pkgProgressText = if (total > 0)
+                                            "下载中 $pct%（${done / 1048576} / ${total / 1048576} MB）"
+                                        else "下载中 ${done / 1048576} MB"
+                                        SwingUtilities.invokeLater {
+                                            pkgProgressLabel?.text = pkgProgressText }
+                                    }
+                                }
+                            }
+                        }
+                        conn.disconnect()
+                        break
+                    } catch (e: Exception) {
+                        if (pkgCancel) { err = "已取消下载（已下部分保留，下次续传）"; break }
+                        if (attempt >= 3) { err = "下载失败（${e.message ?: "网络"}），点重试可断点续传"; break }
+                        Thread.sleep(1500)
+                    }
+                }
+                if (err == null) {
+                    val part = File(dir, dest.name + ".part")
+                    when {
+                        desktopNewSize > 0 && part.length() != desktopNewSize ->
+                            err = "下载不完整（${part.length()} / $desktopNewSize 字节），点重试续传"
+                        desktopNewSha.isNotEmpty() &&
+                            !sha256Hex(part).equals(desktopNewSha, true) -> {
+                            part.delete(); err = "校验失败（SHA-256 不符），已删除坏包，请重新下载"
+                        }
+                        else -> {
+                            if (dest.exists()) dest.delete()
+                            if (!part.renameTo(dest)) { part.copyTo(dest, true); part.delete() }
+                            pkgDownloadedFile = dest
+                            pkgProgressText = "下载完成，校验通过：${dest.absolutePath}（解压后运行新版 exe）"
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                err = "下载失败（${e.message ?: "网络"}）"
+            }
+            pkgDownloading = false
+            if (err != null) pkgProgressText = err!!
+            SwingUtilities.invokeLater { status(pkgProgressText); rebuildControl() }
+        }
+    }
     fun checkHotUpdate(force: Boolean = false) {
         thread {
             try {
@@ -1583,10 +1710,17 @@ class App {
                 val ann = o.optString("announcement")
                 val notesArr = o?.get("notes") as? List<*>
                 val notes = notesArr?.map { it.toString() }?.filter { it.isNotBlank() }?.joinToString("\n") { "· $it" } ?: o.optString("notes")
+                val desk = o?.get("desktop").asObj()
+                desktopNewVersion = desk.optString("versionName")
+                desktopNewUrl = desk.optString("url")
+                desktopNewSize = (desk?.get("size") as? Number)?.toLong() ?: 0L
+                desktopNewSha = desk.optString("sha256")
                 SwingUtilities.invokeLater {
                     val isNew = v > hotVersion
                     hotVersion = maxOf(hotVersion, v); hotAnnouncement = ann; hotNotes = notes
-                    if (isNew || force) status("更新已应用 v$hotVersion，不用重装" +
+                    if (desktopNewVersion.isNotEmpty() && versionNewer(desktopNewVersion, VERSION))
+                        status("有新版 $desktopNewVersion 可更新（设置→关于→更新里下载）")
+                    else if (isNew || force) status("更新已应用 v$hotVersion，不用重装" +
                         if (ann.isNotEmpty()) " · $ann" else "")
                     if (settingsPage == "about") rebuildControl()
                 }
@@ -3898,6 +4032,38 @@ class App {
                 }
                 if (hotAnnouncement.isNotEmpty()) { c.add(wrapLabel(hotAnnouncement)); c.gap(8) }
                 c.add(FlatButton("↻  检查更新", primary = true) { checkHotUpdate(force = true) })
+                if (desktopNewVersion.isNotEmpty() && versionNewer(desktopNewVersion, VERSION) &&
+                    desktopNewUrl.isNotEmpty()) {
+                    c.gap(8)
+                    c.add(flatLabel("新版 $desktopNewVersion：桌面便携包下载到「下载」文件夹，校验后解压运行新版。", 13.5f, true)); c.gap(6)
+                    val lbl = wrapLabel(pkgProgressText)
+                    pkgProgressLabel = lbl
+                    c.add(FlatButton(
+                        if (pkgDownloading) "下载中…" else "⤓  下载并更新 v$desktopNewVersion",
+                        primary = true) { downloadDesktopPackage() })
+                    if (pkgDownloading) {
+                        c.gap(6)
+                        c.add(FlatButton("取消下载") { pkgCancel = true })
+                    }
+                    if (pkgProgressText.isNotEmpty()) { c.gap(6); c.add(lbl) }
+                    pkgDownloadedFile?.let { f ->
+                        c.gap(6)
+                        c.add(FlatButton("打开所在文件夹") {
+                            try { Desktop.getDesktop().open(f.parentFile) }
+                            catch (e: Exception) { status("打不开文件夹：${f.parentFile.absolutePath}") }
+                        })
+                    }
+                } else if (!pkgDownloading) {
+                    c.gap(6); c.add(wrapLabel("安装包已是最新（$VERSION）。"))
+                    if (pkgProgressText.isNotEmpty()) { c.gap(4); c.add(wrapLabel(pkgProgressText)) }
+                    pkgDownloadedFile?.let { f ->
+                        c.gap(6)
+                        c.add(FlatButton("打开所在文件夹") {
+                            try { Desktop.getDesktop().open(f.parentFile) }
+                            catch (e: Exception) { status("打不开文件夹：${f.parentFile.absolutePath}") }
+                        })
+                    }
+                }
                 col.add(c)
             }
         }

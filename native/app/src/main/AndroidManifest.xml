@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.hands.db" android:versionCode="21" android:versionName="0.1.5.6">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.hands.db" android:versionCode="22" android:versionName="0.1.5.7">
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.VIBRATE"/>
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34"/>
     <application android:label="hANDs#dB" android:icon="@mipmap/ic_launcher"
         android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="true"
@@ -21,5 +22,8 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+            <provider android:name=".ApkProvider"
+            android:authorities="com.hands.db.apkprovider"
+            android:exported="false" android:grantUriPermissions="true"/>
     </application>
 </manifest>

@@ -4685,7 +4685,7 @@ class MainActivity : Activity() {
                 subHeader("关于")
                 val c = card(); content.addView(c)
                 c.addView(tv("hANDs#dB", 20f, true))
-                c.addView(tv("版本 0.1.5.6\nKotlin 原生，Whisper 本地对齐：tiny 内置，base/small 首次下载后离线。\n强制对齐 + 逐词时间戳，歌词语言自动识别。\n音频本地上传，不提供在线下载。\n默认纯黑底 · 2K 60fps · 大封面 · 翻译+频谱 · 水印 @hANDs_dB", 13.5f, a = 170))
+                c.addView(tv("版本 0.1.5.7\nKotlin 原生，Whisper 本地对齐：tiny 内置，base/small 首次下载后离线。\n强制对齐 + 逐词时间戳，歌词语言自动识别。\n音频本地上传，不提供在线下载。\n默认纯黑底 · 2K 60fps · 大封面 · 翻译+频谱 · 水印 @hANDs_dB", 13.5f, a = 170))
                 val m = HotUpdate.current
                 c.addView(tv("更新", 17f, true).apply {
                     layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(18) }
@@ -4712,13 +4712,90 @@ class MainActivity : Activity() {
                 c.addView(statusHot)
                 if (m.apkVersionCode > HotUpdate.CURRENT_VERSION_CODE && m.apkUrl.isNotEmpty()) {
                     c.addView(tv("新版 ${m.apkVersionName}：${m.apkNotes}", 13.5f, true))
-                    c.addView(btn("⤓  下载新版安装包") {
-                        try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(m.apkUrl))) }
-                        catch (e: Exception) { status("打不开下载链接") }
-                    })
-                } else c.addView(tv("安装包已是最新（0.1.5.6）。", 13f, a = 150))
+                    val dlStatus = tv(
+                        if (UpdateInstaller.downloading) UpdateInstaller.progressText else "", 13f, a = 170)
+                    val dlBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+                        max = 100
+                        progress = UpdateInstaller.progressPct.coerceAtLeast(0)
+                        visibility = if (UpdateInstaller.downloading) View.VISIBLE else View.GONE
+                        layoutParams = LinearLayout.LayoutParams(-1, dp(8)).apply { topMargin = dp(8) }
+                    }
+                    val dest = UpdateInstaller.apkFile(this, m.apkVersionName)
+                    val already = UpdateInstaller.verify(dest, m.apkSize, m.apkSha256)
+                    lateinit var dlBtn: Button
+                    lateinit var cancelBtn: Button
+                    fun refreshDlUi() {
+                        dlBar.visibility = if (UpdateInstaller.downloading) View.VISIBLE else View.GONE
+                        cancelBtn.visibility = if (UpdateInstaller.downloading) View.VISIBLE else View.GONE
+                        dlBtn.isEnabled = !UpdateInstaller.downloading
+                        dlBtn.text = when {
+                            UpdateInstaller.downloading -> "下载中…"
+                            UpdateInstaller.verify(dest, m.apkSize, m.apkSha256) ->
+                                "⤓  安装 v${m.apkVersionName}（已下载，校验通过）"
+                            else -> "⤓  下载并安装 v${m.apkVersionName}"
+                        }
+                    }
+                    dlBtn = btn(if (already) "⤓  安装 v${m.apkVersionName}（已下载，校验通过）"
+                                else "⤓  下载并安装 v${m.apkVersionName}", true) {
+                        if (UpdateInstaller.verify(dest, m.apkSize, m.apkSha256)) {
+                            launchInstaller(dest)
+                        } else if (!UpdateInstaller.downloading) {
+                            dlStatus.text = "开始下载…"; refreshDlUi()
+                            thread {
+                                val err = UpdateInstaller.download(m.apkUrl, dest, m.apkSize, m.apkSha256) { pct, text ->
+                                    runOnUiThread {
+                                        dlBar.progress = pct.coerceAtLeast(0); dlStatus.text = text
+                                    }
+                                }
+                                runOnUiThread {
+                                    if (err == null) {
+                                        dlStatus.text = "下载完成，校验通过，正在打开安装器…"
+                                        status("新版 ${m.apkVersionName} 已下载，确认安装即可覆盖升级")
+                                        launchInstaller(dest)
+                                    } else {
+                                        dlStatus.text = err; status(err)
+                                    }
+                                    refreshDlUi()
+                                }
+                            }
+                            // reflect the downloading state immediately (in place, no rebuild)
+                            dlBar.visibility = View.VISIBLE
+                            cancelBtn.visibility = View.VISIBLE
+                            dlBtn.isEnabled = false; dlBtn.text = "下载中…"
+                        }
+                    }
+                    cancelBtn = btn("取消下载") {
+                        UpdateInstaller.cancelRequested = true
+                        dlStatus.text = "正在取消…"
+                    }.apply { visibility = View.GONE }
+                    c.addView(dlBtn); c.addView(dlBar); c.addView(dlStatus); c.addView(cancelBtn)
+                    if (already) dlStatus.text = "安装包已在本机，点上面直接安装。"
+                } else c.addView(tv("安装包已是最新（0.1.5.7）。", 13f, a = 150))
             }
         }
+    }
+
+    /** Hand a verified APK to the system installer (overwrite upgrade). */
+    private fun launchInstaller(apk: File) {
+        if (!packageManager.canRequestPackageInstalls()) {
+            status("先允许 hANDs#dB 安装应用，回来再点安装")
+            try {
+                startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:$packageName")))
+            } catch (e: Exception) {
+                try { startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES)) }
+                catch (e2: Exception) { status("打不开系统设置，请到 设置→应用→hANDs#dB 里允许安装未知应用") }
+            }
+            return
+        }
+        try {
+            val uri = Uri.parse("content://com.hands.db.apkprovider/${apk.name}")
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+        } catch (e: Exception) { status("拉不起安装器：${e.message}") }
     }
 
     /** Robust audio filename: some providers (WeChat/QQ/MediaStore) return
