@@ -4427,7 +4427,7 @@ class MainActivity : Activity() {
             settingsRow(g2, "▤", "草稿", if (song.title.isEmpty()) "无" else song.title, "draft")
             settingsRow(g2, "✦", "AI 接口", if (aiConfig().valid) "${aiProvider(aiProviderId).label} · $aiModel" else "免费接口", "ai")
             settingsRow(g2, "↻", "热更新", "v${HotUpdate.current.hotVersion}", "hotupdate")
-            settingsRow(g2, "ⓘ", "关于", "0.1.5.4", "about", last = true)
+            settingsRow(g2, "ⓘ", "关于", "0.1.5.5", "about", last = true)
             return
         }
         when (page) {
@@ -4708,13 +4708,13 @@ class MainActivity : Activity() {
                         try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(m.apkUrl))) }
                         catch (e: Exception) { status("打不开下载链接") }
                     })
-                } else c.addView(tv("安装包已是最新（0.1.5.4）。", 13f, a = 150))
+                } else c.addView(tv("安装包已是最新（0.1.5.5）。", 13f, a = 150))
             }
             else -> {
                 subHeader("关于")
                 val c = card(); content.addView(c)
                 c.addView(tv("hANDs#dB", 20f, true))
-                c.addView(tv("版本 0.1.5.4\nKotlin 原生，Whisper 本地对齐：tiny 内置，base/small 首次下载后离线。\n强制对齐 + 逐词时间戳，歌词语言自动识别。\n音频本地上传，不提供在线下载。\n默认纯黑底 · 2K 60fps · 大封面 · 翻译+频谱 · 水印 @hANDs_dB", 13.5f, a = 170))
+                c.addView(tv("版本 0.1.5.5\nKotlin 原生，Whisper 本地对齐：tiny 内置，base/small 首次下载后离线。\n强制对齐 + 逐词时间戳，歌词语言自动识别。\n音频本地上传，不提供在线下载。\n默认纯黑底 · 2K 60fps · 大封面 · 翻译+频谱 · 水印 @hANDs_dB", 13.5f, a = 170))
             }
         }
     }
