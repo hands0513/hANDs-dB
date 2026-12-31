@@ -1,0 +1,301 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1720" height="980" viewBox="0 0 1720 980" role="img" aria-label="hANDs#dB 手机版五页界面：生成、歌单、封面、AI MV、我的设置">
+<rect x="0" y="0" width="1720" height="980" rx="0" fill="#000000"/>
+<text x="54" y="58" fill="#f5f5f7" font-family="sans-serif" font-size="34" text-anchor="start" font-weight="bold">hANDs#dB</text>
+<text x="268" y="58" fill="#a0a0a5" font-family="sans-serif" font-size="20" text-anchor="start">歌词视频生成器</text>
+<text x="1666" y="58" fill="#a0a0a5" font-family="sans-serif" font-size="17" text-anchor="end">Android · 0.1.0</text>
+<rect x="54" y="92" width="300" height="800" rx="46" fill="#262628" stroke="#3a3a3c" stroke-width="2"/>
+<rect x="64" y="102" width="280" height="780" rx="38" fill="#000000"/>
+<rect x="162.0" y="114" width="84" height="22" rx="11" fill="#1c1c1e"/>
+<circle cx="230.0" cy="125" r="5" fill="#3a3a3c"/>
+<text x="88" y="132" fill="#a0a0a5" font-family="sans-serif" font-size="13" text-anchor="start" font-weight="bold">07:59</text>
+<circle cx="288" cy="127" r="3.5" fill="#a0a0a5"/>
+<circle cx="304" cy="127" r="3.5" fill="#a0a0a5"/>
+<circle cx="320" cy="127" r="3.5" fill="#a0a0a5"/>
+<text x="82" y="184" fill="#f5f5f7" font-family="sans-serif" font-size="27" text-anchor="start" font-weight="bold">生成</text>
+<text x="82" y="210" fill="#a0a0a5" font-family="sans-serif" font-size="13.5" text-anchor="start">粘贴链接，一键做歌词视频</text>
+<rect x="76" y="806" width="256" height="62" rx="31" fill="#1f1f21"/>
+<rect x="87.2" y="813" width="48" height="48" rx="24" fill="#f5f5f7"/>
+<text x="111.2" y="836" fill="#000" font-family="sans-serif" font-size="15" text-anchor="middle" font-weight="bold">♪</text>
+<text x="111.2" y="853" fill="#000" font-family="sans-serif" font-size="10" text-anchor="middle" font-weight="bold">生成</text>
+<text x="157.6" y="836" fill="#a0a0a5" font-family="sans-serif" font-size="15" text-anchor="middle">☰</text>
+<text x="157.6" y="853" fill="#a0a0a5" font-family="sans-serif" font-size="10" text-anchor="middle">歌单</text>
+<text x="204.0" y="836" fill="#a0a0a5" font-family="sans-serif" font-size="15" text-anchor="middle">▢</text>
+<text x="204.0" y="853" fill="#a0a0a5" font-family="sans-serif" font-size="10" text-anchor="middle">封面</text>
+<text x="250.39999999999998" y="836" fill="#a0a0a5" font-family="sans-serif" font-size="15" text-anchor="middle">▷</text>
+<text x="250.39999999999998" y="853" fill="#a0a0a5" font-family="sans-serif" font-size="10" text-anchor="middle">AI MV</text>
+<text x="296.8" y="836" fill="#a0a0a5" font-family="sans-serif" font-size="15" text-anchor="middle">◎</text>
+<text x="296.8" y="853" fill="#a0a0a5" font-family="sans-serif" font-size="10" text-anchor="middle">设置</text>
+<text x="204.0" y="930" fill="#f5f5f7" font-family="sans-serif" font-size="17" text-anchor="middle" font-weight="bold">生成</text>
+<rect x="82" y="224" width="244" height="148" rx="20" fill="#33101f"/>
+<rect x="98" y="240" width="88" height="88" rx="14" fill="#ff2d78"/>
+<text x="110" y="278" fill="#fff" font-family="sans-serif" font-size="19" text-anchor="start" font-weight="bold">Silver</text>
+<text x="110" y="304" fill="#fff" font-family="sans-serif" font-size="19" text-anchor="start" font-weight="bold">Lines</text>
+<text x="200" y="266" fill="#f5f5f7" font-family="sans-serif" font-size="16" text-anchor="start" font-weight="bold">Silver Lines</text>
+<text x="200" y="288" fill="#a0a0a5" font-family="sans-serif" font-size="13" text-anchor="start">ANOTR</text>
+<text x="200" y="316" fill="#f5f5f7" font-family="sans-serif" font-size="13.5" text-anchor="start" font-weight="bold">Don't run away</text>
+<text x="200" y="336" fill="#d8d8dc" font-family="sans-serif" font-size="12.5" text-anchor="start">今晚别跑开</text>
+<rect x="98" y="346" width="7" height="14" rx="3.5" fill="#fff" opacity="0.8"/>
+<rect x="117" y="336" width="7" height="24" rx="3.5" fill="#fff" opacity="0.8"/>
+<rect x="136" y="350" width="7" height="10" rx="3.5" fill="#fff" opacity="0.8"/>
+<rect x="155" y="332" width="7" height="28" rx="3.5" fill="#fff" opacity="0.8"/>
+<rect x="174" y="344" width="7" height="16" rx="3.5" fill="#fff" opacity="0.8"/>
+<rect x="193" y="338" width="7" height="22" rx="3.5" fill="#fff" opacity="0.8"/>
+<rect x="212" y="348" width="7" height="12" rx="3.5" fill="#fff" opacity="0.8"/>
+<rect x="231" y="334" width="7" height="26" rx="3.5" fill="#fff" opacity="0.8"/>
+<rect x="250" y="345" width="7" height="15" rx="3.5" fill="#fff" opacity="0.8"/>
+<rect x="269" y="340" width="7" height="20" rx="3.5" fill="#fff" opacity="0.8"/>
+<rect x="288" y="349" width="7" height="11" rx="3.5" fill="#fff" opacity="0.8"/>
+<rect x="307" y="342" width="7" height="18" rx="3.5" fill="#fff" opacity="0.8"/>
+<rect x="82" y="388" width="244" height="196" rx="22" fill="#1c1c1e"/>
+<text x="100" y="418" fill="#f5f5f7" font-family="sans-serif" font-size="17" text-anchor="start" font-weight="bold">歌曲</text>
+<text x="100" y="442" fill="#a0a0a5" font-family="sans-serif" font-size="13" text-anchor="start">支持网易云 QQ Spotify</text>
+<text x="100" y="462" fill="#a0a0a5" font-family="sans-serif" font-size="13" text-anchor="start">Apple YouTube</text>
+<rect x="98" y="474" width="212" height="44" rx="14" fill="#2c2c2e"/>
+<text x="114" y="501.0" fill="#a0a0a5" font-family="sans-serif" font-size="14" text-anchor="start">粘贴歌曲链接</text>
+<text x="290" y="502" fill="#a0a0a5" font-family="sans-serif" font-size="14" text-anchor="middle">✕</text>
+<rect x="98" y="530" width="212" height="46" rx="23.0" fill="#ff2d78"/>
+<text x="204.0" y="559.0" fill="#fff" font-family="sans-serif" font-size="16" text-anchor="middle" font-weight="bold">生成</text>
+<rect x="82" y="600" width="244" height="118" rx="22" fill="#1c1c1e"/>
+<text x="100" y="636" fill="#f5f5f7" font-family="sans-serif" font-size="15.5" text-anchor="start">视频模板</text>
+<text x="292" y="636" fill="#a0a0a5" font-family="sans-serif" font-size="13.5" text-anchor="end">经典大封面</text>
+<text x="310" y="637" fill="#6e6e73" font-family="sans-serif" font-size="18" text-anchor="middle">›</text>
+<line x1="100" y1="654" x2="308" y2="654" stroke="#2c2c2e" stroke-width="1" stroke-linecap="round"/>
+<rect x="98" y="668" width="66" height="36" rx="18" fill="#f5f5f7"/>
+<text x="131" y="692" fill="#000" font-family="sans-serif" font-size="14" text-anchor="middle" font-weight="bold">翻译</text>
+<rect x="174" y="668" width="66" height="36" rx="18" fill="#f5f5f7"/>
+<text x="207" y="692" fill="#000" font-family="sans-serif" font-size="14" text-anchor="middle" font-weight="bold">逐字</text>
+<rect x="250" y="668" width="66" height="36" rx="18" fill="#f5f5f7"/>
+<text x="283" y="692" fill="#000" font-family="sans-serif" font-size="14" text-anchor="middle" font-weight="bold">频谱</text>
+<rect x="82" y="734" width="244" height="58" rx="22" fill="#1c1c1e"/>
+<text x="100" y="768" fill="#f5f5f7" font-family="sans-serif" font-size="15.5" text-anchor="start">导出</text>
+<text x="292" y="768" fill="#a0a0a5" font-family="sans-serif" font-size="13.5" text-anchor="end">2K · 60fps</text>
+<text x="310" y="769" fill="#6e6e73" font-family="sans-serif" font-size="18" text-anchor="middle">›</text>
+<rect x="382" y="92" width="300" height="800" rx="46" fill="#262628" stroke="#3a3a3c" stroke-width="2"/>
+<rect x="392" y="102" width="280" height="780" rx="38" fill="#000000"/>
+<rect x="490.0" y="114" width="84" height="22" rx="11" fill="#1c1c1e"/>
+<circle cx="558.0" cy="125" r="5" fill="#3a3a3c"/>
+<text x="416" y="132" fill="#a0a0a5" font-family="sans-serif" font-size="13" text-anchor="start" font-weight="bold">07:59</text>
+<circle cx="616" cy="127" r="3.5" fill="#a0a0a5"/>
+<circle cx="632" cy="127" r="3.5" fill="#a0a0a5"/>
+<circle cx="648" cy="127" r="3.5" fill="#a0a0a5"/>
+<text x="410" y="184" fill="#f5f5f7" font-family="sans-serif" font-size="27" text-anchor="start" font-weight="bold">歌单</text>
+<text x="410" y="210" fill="#a0a0a5" font-family="sans-serif" font-size="13.5" text-anchor="start">公开歌单，点一首生成</text>
+<rect x="404" y="806" width="256" height="62" rx="31" fill="#1f1f21"/>
+<text x="439.2" y="836" fill="#a0a0a5" font-family="sans-serif" font-size="15" text-anchor="middle">♪</text>
+<text x="439.2" y="853" fill="#a0a0a5" font-family="sans-serif" font-size="10" text-anchor="middle">生成</text>
+<rect x="461.59999999999997" y="813" width="48" height="48" rx="24" fill="#f5f5f7"/>
+<text x="485.59999999999997" y="836" fill="#000" font-family="sans-serif" font-size="15" text-anchor="middle" font-weight="bold">☰</text>
+<text x="485.59999999999997" y="853" fill="#000" font-family="sans-serif" font-size="10" text-anchor="middle" font-weight="bold">歌单</text>
+<text x="532.0" y="836" fill="#a0a0a5" font-family="sans-serif" font-size="15" text-anchor="middle">▢</text>
+<text x="532.0" y="853" fill="#a0a0a5" font-family="sans-serif" font-size="10" text-anchor="middle">封面</text>
+<text x="578.4000000000001" y="836" fill="#a0a0a5" font-family="sans-serif" font-size="15" text-anchor="middle">▷</text>
+<text x="578.4000000000001" y="853" fill="#a0a0a5" font-family="sans-serif" font-size="10" text-anchor="middle">AI MV</text>
+<text x="624.8000000000001" y="836" fill="#a0a0a5" font-family="sans-serif" font-size="15" text-anchor="middle">◎</text>
+<text x="624.8000000000001" y="853" fill="#a0a0a5" font-family="sans-serif" font-size="10" text-anchor="middle">设置</text>
+<text x="532.0" y="930" fill="#f5f5f7" font-family="sans-serif" font-size="17" text-anchor="middle" font-weight="bold">歌单</text>
+<rect x="410" y="224" width="244" height="160" rx="22" fill="#1c1c1e"/>
+<text x="428" y="256" fill="#f5f5f7" font-family="sans-serif" font-size="17" text-anchor="start" font-weight="bold">导入歌单</text>
+<rect x="426" y="272" width="212" height="44" rx="14" fill="#2c2c2e"/>
+<text x="442" y="299.0" fill="#a0a0a5" font-family="sans-serif" font-size="14" text-anchor="start">网易云 / QQ / Spotify 链接</text>
+<rect x="426" y="328" width="212" height="46" rx="23.0" fill="#ff2d78"/>
+<text x="532.0" y="357.0" fill="#fff" font-family="sans-serif" font-size="16" text-anchor="middle" font-weight="bold">导入歌单</text>
+<rect x="410" y="400" width="244" height="54" rx="22" fill="#1c1c1e"/>
+<text x="428" y="434" fill="#f5f5f7" font-family="sans-serif" font-size="15.5" text-anchor="start">Spotify</text>
+<text x="620" y="434" fill="#a0a0a5" font-family="sans-serif" font-size="13.5" text-anchor="end">官方授权</text>
+<text x="638" y="435" fill="#6e6e73" font-family="sans-serif" font-size="18" text-anchor="middle">›</text>
+<rect x="410" y="468" width="244" height="250" rx="22" fill="#1c1c1e"/>
+<text x="428" y="498" fill="#f5f5f7" font-family="sans-serif" font-size="15" text-anchor="start" font-weight="bold">共 30 首</text>
+<text x="636" y="498" fill="#a0a0a5" font-family="sans-serif" font-size="12.5" text-anchor="end">点一首生成</text>
+<rect x="426" y="512" width="40" height="40" rx="10" fill="#ff2d78"/>
+<text x="446" y="539" fill="#fff" font-family="sans-serif" font-size="16" text-anchor="middle" font-weight="bold">♪</text>
+<text x="478" y="531" fill="#f5f5f7" font-family="sans-serif" font-size="14.5" text-anchor="start" font-weight="bold">Silver Lines</text>
+<text x="478" y="550" fill="#a0a0a5" font-family="sans-serif" font-size="11.5" text-anchor="start">ANOTR_《Withness》</text>
+<line x1="478" y1="560" x2="638" y2="560" stroke="#2c2c2e" stroke-width="1" stroke-linecap="round"/>
+<rect x="426" y="562" width="40" height="40" rx="10" fill="#7c5cff"/>
+<text x="446" y="589" fill="#fff" font-family="sans-serif" font-size="16" text-anchor="middle" font-weight="bold">♪</text>
+<text x="478" y="581" fill="#f5f5f7" font-family="sans-serif" font-size="14.5" text-anchor="start" font-weight="bold">Bye Bye Disco</text>
+<text x="478" y="600" fill="#a0a0a5" font-family="sans-serif" font-size="11.5" text-anchor="start">张蔷</text>
+<line x1="478" y1="610" x2="638" y2="610" stroke="#2c2c2e" stroke-width="1" stroke-linecap="round"/>
+<rect x="426" y="612" width="40" height="40" rx="10" fill="#ffb340"/>
+<text x="446" y="639" fill="#fff" font-family="sans-serif" font-size="16" text-anchor="middle" font-weight="bold">♪</text>
+<text x="478" y="631" fill="#f5f5f7" font-family="sans-serif" font-size="14.5" text-anchor="start" font-weight="bold">money machine</text>
+<text x="478" y="650" fill="#a0a0a5" font-family="sans-serif" font-size="11.5" text-anchor="start">100 gecs_《1000 gecs》</text>
+<line x1="478" y1="660" x2="638" y2="660" stroke="#2c2c2e" stroke-width="1" stroke-linecap="round"/>
+<rect x="426" y="662" width="40" height="40" rx="10" fill="#2ec4b6"/>
+<text x="446" y="689" fill="#fff" font-family="sans-serif" font-size="16" text-anchor="middle" font-weight="bold">♪</text>
+<text x="478" y="681" fill="#f5f5f7" font-family="sans-serif" font-size="14.5" text-anchor="start" font-weight="bold">夜猫</text>
+<text x="478" y="700" fill="#a0a0a5" font-family="sans-serif" font-size="11.5" text-anchor="start">张蔷</text>
+<rect x="410" y="732" width="244" height="54" rx="22" fill="#1c1c1e"/>
+<text x="428" y="766" fill="#f5f5f7" font-family="sans-serif" font-size="15.5" text-anchor="start">我的歌单</text>
+<text x="620" y="766" fill="#a0a0a5" font-family="sans-serif" font-size="13.5" text-anchor="end">Spotify</text>
+<text x="638" y="767" fill="#6e6e73" font-family="sans-serif" font-size="18" text-anchor="middle">›</text>
+<rect x="710" y="92" width="300" height="800" rx="46" fill="#262628" stroke="#3a3a3c" stroke-width="2"/>
+<rect x="720" y="102" width="280" height="780" rx="38" fill="#000000"/>
+<rect x="818.0" y="114" width="84" height="22" rx="11" fill="#1c1c1e"/>
+<circle cx="886.0" cy="125" r="5" fill="#3a3a3c"/>
+<text x="744" y="132" fill="#a0a0a5" font-family="sans-serif" font-size="13" text-anchor="start" font-weight="bold">07:59</text>
+<circle cx="944" cy="127" r="3.5" fill="#a0a0a5"/>
+<circle cx="960" cy="127" r="3.5" fill="#a0a0a5"/>
+<circle cx="976" cy="127" r="3.5" fill="#a0a0a5"/>
+<text x="738" y="184" fill="#f5f5f7" font-family="sans-serif" font-size="27" text-anchor="start" font-weight="bold">封面</text>
+<text x="738" y="210" fill="#a0a0a5" font-family="sans-serif" font-size="13.5" text-anchor="start">封面图 + 标题文案</text>
+<rect x="732" y="806" width="256" height="62" rx="31" fill="#1f1f21"/>
+<text x="767.2" y="836" fill="#a0a0a5" font-family="sans-serif" font-size="15" text-anchor="middle">♪</text>
+<text x="767.2" y="853" fill="#a0a0a5" font-family="sans-serif" font-size="10" text-anchor="middle">生成</text>
+<text x="813.6" y="836" fill="#a0a0a5" font-family="sans-serif" font-size="15" text-anchor="middle">☰</text>
+<text x="813.6" y="853" fill="#a0a0a5" font-family="sans-serif" font-size="10" text-anchor="middle">歌单</text>
+<rect x="836.0" y="813" width="48" height="48" rx="24" fill="#f5f5f7"/>
+<text x="860.0" y="836" fill="#000" font-family="sans-serif" font-size="15" text-anchor="middle" font-weight="bold">▢</text>
+<text x="860.0" y="853" fill="#000" font-family="sans-serif" font-size="10" text-anchor="middle" font-weight="bold">封面</text>
+<text x="906.4000000000001" y="836" fill="#a0a0a5" font-family="sans-serif" font-size="15" text-anchor="middle">▷</text>
+<text x="906.4000000000001" y="853" fill="#a0a0a5" font-family="sans-serif" font-size="10" text-anchor="middle">AI MV</text>
+<text x="952.8000000000001" y="836" fill="#a0a0a5" font-family="sans-serif" font-size="15" text-anchor="middle">◎</text>
+<text x="952.8000000000001" y="853" fill="#a0a0a5" font-family="sans-serif" font-size="10" text-anchor="middle">设置</text>
+<text x="860.0" y="930" fill="#f5f5f7" font-family="sans-serif" font-size="17" text-anchor="middle" font-weight="bold">封面</text>
+<clipPath id="cov738"><rect x="738" y="224" width="244" height="184" rx="20"/></clipPath>
+<rect x="738" y="224" width="244" height="184" rx="20" fill="#4a1030"/>
+<g clip-path="url(#cov738)">
+<circle cx="942" cy="260" r="54" fill="#ff2d78" opacity="0.55"/>
+<circle cx="768" cy="392" r="58" fill="#7c5cff" opacity="0.45"/>
+</g>
+<text x="760" y="286" fill="#fff" font-family="sans-serif" font-size="21" text-anchor="start" font-weight="bold">「银线从你眼里</text>
+<text x="760" y="316" fill="#fff" font-family="sans-serif" font-size="21" text-anchor="start" font-weight="bold">落下来，别跑」</text>
+<text x="760" y="348" fill="#e8dfe6" font-family="sans-serif" font-size="12.5" text-anchor="start">Silver lines fall from your eyes</text>
+<text x="760" y="376" fill="#fff" font-family="sans-serif" font-size="16" text-anchor="start" font-weight="bold">Silver Lines</text>
+<text x="760" y="396" fill="#d8c8d4" font-family="sans-serif" font-size="12.5" text-anchor="start">ANOTR</text>
+<rect x="738" y="420" width="244" height="188" rx="22" fill="#1c1c1e"/>
+<text x="756" y="452" fill="#f5f5f7" font-family="sans-serif" font-size="14.5" text-anchor="start" font-weight="bold">「银线从你眼里落下来，别跑」</text>
+<text x="756" y="476" fill="#f5f5f7" font-family="sans-serif" font-size="14.5" text-anchor="start" font-weight="bold">| ANOTR《Silver Lines》</text>
+<text x="756" y="506" fill="#a0a0a5" font-family="sans-serif" font-size="13" text-anchor="start">House 揉迪斯科 funk，</text>
+<text x="756" y="528" fill="#a0a0a5" font-family="sans-serif" font-size="13" text-anchor="start">副歌一直劝你别跑。</text>
+<text x="756" y="558" fill="#a0a0a5" font-family="sans-serif" font-size="13" text-anchor="start">散了还抓着，眼泪成银线。</text>
+<text x="756" y="588" fill="#ff2d78" font-family="sans-serif" font-size="12.5" text-anchor="start">#House #ANOTR #电子音乐</text>
+<rect x="738" y="620" width="116.0" height="46" rx="23.0" fill="#2c2c2e"/>
+<text x="796.0" y="649.0" fill="#f5f5f7" font-family="sans-serif" font-size="16" text-anchor="middle" font-weight="bold">换一批</text>
+<rect x="866.0" y="620" width="116.0" height="46" rx="23.0" fill="#ff2d78"/>
+<text x="924.0" y="649.0" fill="#fff" font-family="sans-serif" font-size="16" text-anchor="middle" font-weight="bold">保存封面</text>
+<rect x="738" y="676" width="244" height="46" rx="23.0" fill="#2c2c2e"/>
+<text x="860.0" y="705.0" fill="#f5f5f7" font-family="sans-serif" font-size="16" text-anchor="middle" font-weight="bold">复制标题简介标签</text>
+<rect x="738" y="736" width="244" height="54" rx="22" fill="#1c1c1e"/>
+<text x="756" y="770" fill="#f5f5f7" font-family="sans-serif" font-size="15.5" text-anchor="start">封面尺寸</text>
+<text x="948" y="770" fill="#a0a0a5" font-family="sans-serif" font-size="13.5" text-anchor="end">横屏 16:10</text>
+<text x="966" y="771" fill="#6e6e73" font-family="sans-serif" font-size="18" text-anchor="middle">›</text>
+<rect x="1038" y="92" width="300" height="800" rx="46" fill="#262628" stroke="#3a3a3c" stroke-width="2"/>
+<rect x="1048" y="102" width="280" height="780" rx="38" fill="#000000"/>
+<rect x="1146.0" y="114" width="84" height="22" rx="11" fill="#1c1c1e"/>
+<circle cx="1214.0" cy="125" r="5" fill="#3a3a3c"/>
+<text x="1072" y="132" fill="#a0a0a5" font-family="sans-serif" font-size="13" text-anchor="start" font-weight="bold">07:59</text>
+<circle cx="1272" cy="127" r="3.5" fill="#a0a0a5"/>
+<circle cx="1288" cy="127" r="3.5" fill="#a0a0a5"/>
+<circle cx="1304" cy="127" r="3.5" fill="#a0a0a5"/>
+<text x="1066" y="184" fill="#f5f5f7" font-family="sans-serif" font-size="27" text-anchor="start" font-weight="bold">AI MV</text>
+<text x="1066" y="210" fill="#a0a0a5" font-family="sans-serif" font-size="13.5" text-anchor="start">真实素材，贴合歌词曲风</text>
+<rect x="1060" y="806" width="256" height="62" rx="31" fill="#1f1f21"/>
+<text x="1095.2" y="836" fill="#a0a0a5" font-family="sans-serif" font-size="15" text-anchor="middle">♪</text>
+<text x="1095.2" y="853" fill="#a0a0a5" font-family="sans-serif" font-size="10" text-anchor="middle">生成</text>
+<text x="1141.6000000000001" y="836" fill="#a0a0a5" font-family="sans-serif" font-size="15" text-anchor="middle">☰</text>
+<text x="1141.6000000000001" y="853" fill="#a0a0a5" font-family="sans-serif" font-size="10" text-anchor="middle">歌单</text>
+<text x="1188.0" y="836" fill="#a0a0a5" font-family="sans-serif" font-size="15" text-anchor="middle">▢</text>
+<text x="1188.0" y="853" fill="#a0a0a5" font-family="sans-serif" font-size="10" text-anchor="middle">封面</text>
+<rect x="1210.4" y="813" width="48" height="48" rx="24" fill="#f5f5f7"/>
+<text x="1234.4" y="836" fill="#000" font-family="sans-serif" font-size="15" text-anchor="middle" font-weight="bold">▷</text>
+<text x="1234.4" y="853" fill="#000" font-family="sans-serif" font-size="10" text-anchor="middle" font-weight="bold">AI MV</text>
+<text x="1280.8" y="836" fill="#a0a0a5" font-family="sans-serif" font-size="15" text-anchor="middle">◎</text>
+<text x="1280.8" y="853" fill="#a0a0a5" font-family="sans-serif" font-size="10" text-anchor="middle">设置</text>
+<text x="1188.0" y="930" fill="#f5f5f7" font-family="sans-serif" font-size="17" text-anchor="middle" font-weight="bold">AI MV</text>
+<clipPath id="mv1066"><rect x="1066" y="224" width="244" height="160" rx="20"/></clipPath>
+<g clip-path="url(#mv1066)">
+<rect x="1066" y="224" width="244" height="160" rx="20" fill="#8fc7e8"/>
+<circle cx="1254" cy="268" r="24" fill="#ffd166"/>
+<polygon points="1066,342 1140,276 1204,342" fill="#3d6e8f"/>
+<polygon points="1162,342 1238,268 1310,342" fill="#2c5875"/>
+<rect x="1066" y="342" width="244" height="50" rx="0" fill="#1d7a8c"/>
+<line x1="1084" y1="358" x2="1110" y2="358" stroke="#bfe6ef" stroke-width="3" stroke-linecap="round" opacity="0.8"/>
+<line x1="1130" y1="370" x2="1156" y2="370" stroke="#bfe6ef" stroke-width="3" stroke-linecap="round" opacity="0.8"/>
+<line x1="1176" y1="358" x2="1202" y2="358" stroke="#bfe6ef" stroke-width="3" stroke-linecap="round" opacity="0.8"/>
+<line x1="1222" y1="370" x2="1248" y2="370" stroke="#bfe6ef" stroke-width="3" stroke-linecap="round" opacity="0.8"/>
+<line x1="1268" y1="358" x2="1294" y2="358" stroke="#bfe6ef" stroke-width="3" stroke-linecap="round" opacity="0.8"/>
+<text x="1188.0" y="374" fill="#fff" font-family="sans-serif" font-size="15" text-anchor="middle" font-weight="bold">今晚别从我身边跑开</text>
+</g>
+<rect x="1066" y="396" width="244" height="142" rx="22" fill="#1c1c1e"/>
+<text x="1084" y="426" fill="#f5f5f7" font-family="sans-serif" font-size="16" text-anchor="start" font-weight="bold">素材风格</text>
+<rect x="1082" y="440" width="68" height="34" rx="17" fill="#2c2c2e"/>
+<text x="1116" y="462" fill="#f5f5f7" font-family="sans-serif" font-size="12" text-anchor="middle" font-weight="bold">夜景霓虹</text>
+<rect x="1158" y="440" width="68" height="34" rx="17" fill="#f5f5f7"/>
+<text x="1192" y="462" fill="#000" font-family="sans-serif" font-size="12" text-anchor="middle" font-weight="bold">海边日落</text>
+<rect x="1234" y="440" width="68" height="34" rx="17" fill="#2c2c2e"/>
+<text x="1268" y="462" fill="#f5f5f7" font-family="sans-serif" font-size="12" text-anchor="middle" font-weight="bold">雨天街道</text>
+<rect x="1082" y="484" width="212" height="44" rx="14" fill="#2c2c2e"/>
+<text x="1098" y="511.0" fill="#a0a0a5" font-family="sans-serif" font-size="14" text-anchor="start">自定义风格，如：山野公路</text>
+<rect x="1066" y="550" width="244" height="120" rx="22" fill="#1c1c1e"/>
+<text x="1084" y="580" fill="#f5f5f7" font-family="sans-serif" font-size="16" text-anchor="start" font-weight="bold">AI 指令</text>
+<rect x="1082" y="594" width="212" height="44" rx="14" fill="#2c2c2e"/>
+<text x="1098" y="621.0" fill="#a0a0a5" font-family="sans-serif" font-size="14" text-anchor="start">换海边素材 / 字幕大一点</text>
+<text x="1084" y="658" fill="#a0a0a5" font-family="sans-serif" font-size="12" text-anchor="start">只认 MV 制作指令</text>
+<rect x="1066" y="682" width="244" height="46" rx="23.0" fill="#ff2d78"/>
+<text x="1188.0" y="711.0" fill="#fff" font-family="sans-serif" font-size="16" text-anchor="middle" font-weight="bold">生成 MV</text>
+<rect x="1066" y="738" width="244" height="54" rx="22" fill="#1c1c1e"/>
+<text x="1084" y="772" fill="#f5f5f7" font-family="sans-serif" font-size="15.5" text-anchor="start">素材来源</text>
+<text x="1276" y="772" fill="#a0a0a5" font-family="sans-serif" font-size="13.5" text-anchor="end">署名可复制</text>
+<text x="1294" y="773" fill="#6e6e73" font-family="sans-serif" font-size="18" text-anchor="middle">›</text>
+<rect x="1366" y="92" width="300" height="800" rx="46" fill="#262628" stroke="#3a3a3c" stroke-width="2"/>
+<rect x="1376" y="102" width="280" height="780" rx="38" fill="#000000"/>
+<rect x="1474.0" y="114" width="84" height="22" rx="11" fill="#1c1c1e"/>
+<circle cx="1542.0" cy="125" r="5" fill="#3a3a3c"/>
+<text x="1400" y="132" fill="#a0a0a5" font-family="sans-serif" font-size="13" text-anchor="start" font-weight="bold">07:59</text>
+<circle cx="1600" cy="127" r="3.5" fill="#a0a0a5"/>
+<circle cx="1616" cy="127" r="3.5" fill="#a0a0a5"/>
+<circle cx="1632" cy="127" r="3.5" fill="#a0a0a5"/>
+<text x="1394" y="184" fill="#f5f5f7" font-family="sans-serif" font-size="27" text-anchor="start" font-weight="bold">我的设置</text>
+<text x="1394" y="210" fill="#a0a0a5" font-family="sans-serif" font-size="13.5" text-anchor="start">外观、导出、AI 接口</text>
+<rect x="1388" y="806" width="256" height="62" rx="31" fill="#1f1f21"/>
+<text x="1423.2" y="836" fill="#a0a0a5" font-family="sans-serif" font-size="15" text-anchor="middle">♪</text>
+<text x="1423.2" y="853" fill="#a0a0a5" font-family="sans-serif" font-size="10" text-anchor="middle">生成</text>
+<text x="1469.6000000000001" y="836" fill="#a0a0a5" font-family="sans-serif" font-size="15" text-anchor="middle">☰</text>
+<text x="1469.6000000000001" y="853" fill="#a0a0a5" font-family="sans-serif" font-size="10" text-anchor="middle">歌单</text>
+<text x="1516.0" y="836" fill="#a0a0a5" font-family="sans-serif" font-size="15" text-anchor="middle">▢</text>
+<text x="1516.0" y="853" fill="#a0a0a5" font-family="sans-serif" font-size="10" text-anchor="middle">封面</text>
+<text x="1562.4" y="836" fill="#a0a0a5" font-family="sans-serif" font-size="15" text-anchor="middle">▷</text>
+<text x="1562.4" y="853" fill="#a0a0a5" font-family="sans-serif" font-size="10" text-anchor="middle">AI MV</text>
+<rect x="1584.8" y="813" width="48" height="48" rx="24" fill="#f5f5f7"/>
+<text x="1608.8" y="836" fill="#000" font-family="sans-serif" font-size="15" text-anchor="middle" font-weight="bold">◎</text>
+<text x="1608.8" y="853" fill="#000" font-family="sans-serif" font-size="10" text-anchor="middle" font-weight="bold">设置</text>
+<text x="1516.0" y="930" fill="#f5f5f7" font-family="sans-serif" font-size="17" text-anchor="middle" font-weight="bold">我的设置</text>
+<rect x="1394" y="224" width="244" height="80" rx="22" fill="#1c1c1e"/>
+<rect x="1410" y="240" width="52" height="52" rx="16" fill="#ff2d78"/>
+<text x="1436" y="275" fill="#fff" font-family="sans-serif" font-size="24" text-anchor="middle" font-weight="bold">♪</text>
+<text x="1476" y="264" fill="#f5f5f7" font-family="sans-serif" font-size="18" text-anchor="start" font-weight="bold">hANDs#dB</text>
+<text x="1476" y="286" fill="#a0a0a5" font-family="sans-serif" font-size="12" text-anchor="start">歌词视频生成器 · 0.1.0</text>
+<rect x="1394" y="316" width="244" height="352" rx="22" fill="#1c1c1e"/>
+<text x="1412" y="354" fill="#f5f5f7" font-family="sans-serif" font-size="15.5" text-anchor="start">外观</text>
+<text x="1604" y="354" fill="#a0a0a5" font-family="sans-serif" font-size="13.5" text-anchor="end">纯黑</text>
+<text x="1622" y="355" fill="#6e6e73" font-family="sans-serif" font-size="18" text-anchor="middle">›</text>
+<line x1="1412" y1="376" x2="1620" y2="376" stroke="#2c2c2e" stroke-width="1" stroke-linecap="round"/>
+<text x="1412" y="410" fill="#f5f5f7" font-family="sans-serif" font-size="15.5" text-anchor="start">导出规格</text>
+<text x="1604" y="410" fill="#a0a0a5" font-family="sans-serif" font-size="13.5" text-anchor="end">2K · 60fps</text>
+<text x="1622" y="411" fill="#6e6e73" font-family="sans-serif" font-size="18" text-anchor="middle">›</text>
+<line x1="1412" y1="432" x2="1620" y2="432" stroke="#2c2c2e" stroke-width="1" stroke-linecap="round"/>
+<text x="1412" y="466" fill="#f5f5f7" font-family="sans-serif" font-size="15.5" text-anchor="start">AI 接口</text>
+<text x="1604" y="466" fill="#a0a0a5" font-family="sans-serif" font-size="13.5" text-anchor="end">未配置</text>
+<text x="1622" y="467" fill="#6e6e73" font-family="sans-serif" font-size="18" text-anchor="middle">›</text>
+<line x1="1412" y1="488" x2="1620" y2="488" stroke="#2c2c2e" stroke-width="1" stroke-linecap="round"/>
+<text x="1412" y="522" fill="#f5f5f7" font-family="sans-serif" font-size="15.5" text-anchor="start">震动与预览</text>
+<text x="1604" y="522" fill="#a0a0a5" font-family="sans-serif" font-size="13.5" text-anchor="end"></text>
+<text x="1622" y="523" fill="#6e6e73" font-family="sans-serif" font-size="18" text-anchor="middle">›</text>
+<line x1="1412" y1="544" x2="1620" y2="544" stroke="#2c2c2e" stroke-width="1" stroke-linecap="round"/>
+<text x="1412" y="578" fill="#f5f5f7" font-family="sans-serif" font-size="15.5" text-anchor="start">草稿</text>
+<text x="1604" y="578" fill="#a0a0a5" font-family="sans-serif" font-size="13.5" text-anchor="end"></text>
+<text x="1622" y="579" fill="#6e6e73" font-family="sans-serif" font-size="18" text-anchor="middle">›</text>
+<line x1="1412" y1="600" x2="1620" y2="600" stroke="#2c2c2e" stroke-width="1" stroke-linecap="round"/>
+<text x="1412" y="634" fill="#f5f5f7" font-family="sans-serif" font-size="15.5" text-anchor="start">关于</text>
+<text x="1604" y="634" fill="#a0a0a5" font-family="sans-serif" font-size="13.5" text-anchor="end">0.1.0</text>
+<text x="1622" y="635" fill="#6e6e73" font-family="sans-serif" font-size="18" text-anchor="middle">›</text>
+<rect x="1394" y="680" width="244" height="112" rx="22" fill="#1c1c1e"/>
+<text x="1412" y="712" fill="#f5f5f7" font-family="sans-serif" font-size="15.5" text-anchor="start">折叠互斥</text>
+<text x="1412" y="734" fill="#a0a0a5" font-family="sans-serif" font-size="12" text-anchor="start">开一栏关其他</text>
+<rect x="1564" y="694" width="52" height="32" rx="16" fill="#f5f5f7"/>
+<circle cx="1600" cy="710" r="13" fill="#000"/>
+<text x="1412" y="770" fill="#f5f5f7" font-family="sans-serif" font-size="15.5" text-anchor="start">键盘弹起底栏不动</text>
+<rect x="1564" y="752" width="52" height="32" rx="16" fill="#f5f5f7"/>
+<circle cx="1600" cy="768" r="13" fill="#000"/>
+</svg>

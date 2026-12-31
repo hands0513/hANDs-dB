@@ -1,15 +1,15 @@
+![hANDs#dB 手机版：生成 / 歌单 / 封面 / AI MV / 我的设置](docs/phone-ui.svg)
+
 # hANDs#dB — 歌词视频生成器
 
 **粘贴歌曲链接，一键做歌词视频。**
 
 支持网易云 QQ Spotify Apple YouTube。自动拿高清封面、同步歌词、中文翻译；上传本地音频对齐后，导出 2K 60fps 歌词视频，还顺带封面图和标题文案。
 
-![桌面版](docs/desktop-ui.svg)
-
-| Android | Windows | 网页 |
-|---|---|---|
-| APK 直接装 | 便携包解压双击，免装 Java / ffmpeg | 打开 `index.html` |
-| 生成 / 歌单 / 封面 / AI MV / 设置 | 同功能，键鼠快捷键拖拽 | 单文件 |
+| Android | 网页 |
+|---|---|
+| APK 直接装 | 打开 `index.html` |
+| 生成 / 歌单 / 封面 / AI MV / 我的设置 | 单文件 |
 
 > 音频只能上传本地文件。不解析、不下载任何平台音频，不收集账号密码 cookie。
 
@@ -17,11 +17,7 @@
 
 到 [Releases](https://github.com/hands0513/hANDs-dB/releases) 下载最新版 **0.1.0**：
 
-- **Android**：`hANDs-dB-v0.1.0.apk`（46 MB，Android 8.0+）
-- **Windows 推荐**：`hANDs-dB-desktop-v0.1.0-portable.zip`（约 85 MB，内置 JRE 17 + ffmpeg，解压双击 exe）
-- Windows 单文件 exe / jar 也在 Release 里，但需要自备 Java 17+ 和 ffmpeg。
-
-未签名，Windows SmartScreen 拦截时选「更多信息 → 仍要运行」。
+- **Android**：`hANDs-dB-v0.1.0.apk`（46 MB，Android 8.0+，直接安装）
 
 ## 怎么用
 
@@ -62,14 +58,6 @@
 ### 界面
 纯黑扁平、深灰大圆角、白字粗图标。所有切换非线性原地动画，不全屏刷新。折叠栏默认只开歌曲，开一栏关其他（设置可关）。键盘弹起底栏不被顶起。预览进度条点按显示、拖动 seek。设置持久保存。
 
-## 桌面版
-
-![桌面版界面](docs/desktop-ui.svg)
-
-和 Android 同步发布，界面按电脑习惯：菜单栏、Ctrl+O 打开音频、Ctrl+E 导出、Ctrl+L 链接框、空格播放、←/→ 快退快进、拖放音频歌词封面、滚轮 seek、右键菜单。
-
-便携包免装 Java / ffmpeg。桌面暂无 Whisper 对齐和 Spotify 登录，模板为子集（经典 / 黑胶 / 居中 / Apple Music / AI MV）。
-
 ## FAQ
 
 **为什么要上传音频？**
@@ -106,7 +94,7 @@
 
 ## 技术与来源
 
-链接解析 Meting / LRCLIB / iTunes / Spotify oEmbed + OAuth PKCE / YouTube oEmbed；翻译官方优先；AI 文案 Pollinations 免费接口或自备 OpenAI 兼容接口；AI MV 素材 Wikimedia Commons / Openverse；对齐 Whisper tiny + ONNX Runtime 离线；Android MediaCodec 逐帧导出，桌面 ffmpeg 管道导出。界面 Kotlin 原生 Views / Swing，零第三方 UI 依赖。
+链接解析 Meting / LRCLIB / iTunes / Spotify oEmbed + OAuth PKCE / YouTube oEmbed；翻译官方优先；AI 文案 Pollinations 免费接口或自备 OpenAI 兼容接口；AI MV 素材 Wikimedia Commons / Openverse；对齐 Whisper tiny + ONNX Runtime 离线；Android MediaCodec 逐帧导出。界面 Kotlin 原生 Views，零第三方 UI 依赖。
 
 借鉴思路不抄代码：Kirakara、MiliKara、LyricCinema、L1MV、Folia、Versecraft、coverbeat。区别是链接驱动：一条链接备齐封面歌词翻译封面文案。
 
@@ -115,8 +103,6 @@
 ```bash
 # Android（JDK 17 + Android SDK 34，自备签名/模型/ONNX）
 bash native/build.sh
-# 桌面（JDK 17 + kotlinc）
-bash desktop/build.sh
 ```
 
 网页版直接打开 `index.html`。
@@ -124,7 +110,7 @@ bash desktop/build.sh
 ## 更新日志
 
 ### 0.1.0
-导出规格切换原地动画不刷新；桌面版首发 + Windows 便携包免装；模板 0–25 全列出；AI MV 独立底栏真实素材；自定义 AI API；文案带曲风介绍；搜索全部候选二级选择（小封面 + 歌手_《专辑》）；音频显示文件名可移除；链接框介绍「支持网易云 QQ Spotify Apple YouTube」。
+导出规格切换原地动画不刷新；模板 0–25 全列出；AI MV 独立底栏真实素材；自定义 AI API；文案带曲风介绍；搜索全部候选二级选择（小封面 + 歌手_《专辑》）；音频显示文件名可移除；链接框介绍「支持网易云 QQ Spotify Apple YouTube」。
 
 ### 0.0.9
 前景封面去光泽拉高清；画质帧率码率移导出栏；链接清空；折叠互斥默认只开歌曲。
