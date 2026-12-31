@@ -126,6 +126,27 @@ fun officialNightTemplatePost(): CommunityPost = CommunityPost(
     showTrans = true, showSpectrum = true, showIntroDots = false,
     layoutJson = NIGHT_TEMPLATE_JSON)
 
+fun officialSeaTemplatePost(): CommunityPost = CommunityPost(
+    id = "official-night-sea-db", kind = 0, author = "hANDs#dB 官方",
+    title = "夜海 dB",
+    body = "全自动风格模板：程序化夜海/满月/星空/纸船涟漪背景按歌词意境与曲风能量演化，左上歌名、右上 BPM、右侧计数随拍跳变、中文大字幕卡点高亮、底部三组分频 dB HUD + 波形段落线。AI MV 页一键全自动生成就是它。",
+    createdAt = 1798732800000L, baseLikes = 0,
+    tags = listOf("官方", "夜海", "phonk", "全自动", "16:9"),
+    template = 35, spectrumStyle = 2, fontFamily = 0, aspect = 0,
+    showTrans = true, showSpectrum = true, showIntroDots = false,
+    layoutJson = SEA_TEMPLATE_JSON)
+
+
+val OFFICIAL_CARD_POST = CommunityPost(
+    id = "official-purple-card", author = "hANDs#dB 官方", title = "紫夜卡片",
+    body = "THIS FEELING 式片头：紫色模糊噪点+中央封面卡+BPM+大写歌名，随后骨架版式，背景单卡/网格墙/叠卡三态，右侧底鼓计数、解说字幕、dB HUD。封面自动分析选效。",
+    kind = 0, template = 36, aspect = 0, showTrans = true, showSpectrum = true,
+    tags = listOf("官方", "片头", "封面卡", "phonk"), createdAt = 1798732800000L, baseLikes = 0,
+    layoutJson = CARD_TEMPLATE_JSON)
+const val CARD_TEMPLATE_JSON = "{\"schema\":\"handsdb-template/1\",\"id\":\"purple-card\",\"name\":\"紫夜卡片\",\"version\":1,\"renderer\":\"builtin\",\"template\":36,\"aspect\":0,\"showTrans\":true,\"showSpectrum\":true,\"params\":{\"intro\":{\"seconds\":3,\"bg\":\"purple-blur-noise\",\"cardH\":0.45,\"bpm\":true,\"titleCase\":\"upper\"},\"bgStates\":[\"single-card\",\"grid-wall\",\"stacked-cards\"],\"coverDriven\":true,\"counter\":{\"label\":\"下底鼓\",\"cumulative\":true},\"subtitle\":{\"type\":\"structure-commentary\"},\"hud\":{\"groups\":[\"底鼓\",\"低音\",\"人声\"],\"rotate\":true},\"timeline\":{\"sections\":[\"低音抽\",\"鼓进\",\"人声让\",\"三连\",\"亮\"]},\"animLibrary\":true}}"
+
+const val SEA_TEMPLATE_JSON = "{\"schema\":\"handsdb-template/1\",\"id\":\"night-sea-db\",\"name\":\"夜海 dB\",\"version\":1,\"renderer\":\"builtin\",\"template\":35,\"aspect\":0,\"spectrumStyle\":2,\"showTrans\":true,\"showSpectrum\":true,\"params\":{\"bg\":{\"type\":\"procedural-night-sea\",\"motifs\":[\"full-moon\",\"stars\",\"paper-boat\",\"ripples\",\"fog\"],\"lyricMoodScene\":true,\"energyMotion\":true,\"scenes\":[\"night-sea\",\"festive\",\"black-gold\",\"sketch-invert\"]},\"title\":{\"pos\":\"top-left\",\"case\":\"upper\"},\"bpm\":{\"pos\":\"top-right\",\"source\":\"estimated\"},\"counter\":{\"pos\":\"right-middle\",\"label\":\"下底鼓\",\"beatPulse\":true},\"subtitle\":{\"y\":0.62,\"highlight\":\"karaoke-progress\"},\"hud\":{\"groups\":[\"底鼓\",\"低音\",\"旋律\"],\"unit\":\"dB\"},\"timeline\":{\"waveform\":true,\"sections\":[\"前奏\",\"主歌\",\"副歌\",\"间奏\",\"尾声\"]},\"aiAuto\":{\"fixedTemplate\":true,\"provider\":\"procedural\",\"cogvideoxOptional\":true}}}"
+
 const val NIGHT_TEMPLATE_JSON = "{\"schema\":\"handsdb-template/1\",\"id\":\"deep-blue-night\",\"name\":\"深蓝夜幕\",\"version\":1,\"renderer\":\"builtin\",\"template\":34,\"aspect\":0,\"spectrumStyle\":1,\"showTrans\":true,\"showSpectrum\":true,\"params\":{\"bg\":{\"type\":\"navy-radial\",\"top\":\"#0A1428\",\"bottom\":\"#02040A\",\"glow\":\"#2E5CA8\",\"glowAlpha\":0.42},\"cover\":{\"shape\":\"circle\",\"glow\":\"#4078D2\",\"spinSec\":60,\"x\":0.795,\"y\":0.435,\"r\":0.205},\"label\":{\"source\":\"artist-duration\",\"tracking\":0.32,\"color\":\"#9DB8DC\"},\"title\":{\"case\":\"upper\",\"tracking\":0.04,\"align\":\"left\",\"maxLines\":2},\"lyric\":{\"align\":\"left\",\"transColor\":\"#8FA8C8\",\"showNext\":true},\"spectrum\":{\"style\":\"thin-line\",\"color\":\"#6E96CC\"},\"footer\":{\"meta\":\"artist-album-title\",\"pageNo\":true,\"tracking\":0.32}}}"
 
 data class CommunityReply(val postId: String, val author: String, val text: String, val createdAt: Long, val mine: Boolean = false, val authorAvatar: String = "") {
@@ -735,7 +756,7 @@ class CommunityThumbView(ctx: Context, private val post: CommunityPost, private 
                 }
             } catch (e: Exception) { }
         }
-        if (post.template == 34) { drawNightThumb(cv, w, h); return }
+        if (post.template == 34 || post.template == 35 || post.template == 36) { drawNightThumb(cv, w, h); return }
         if (post.layoutJson.isNotEmpty() && !post.isMarketTemplate()) { drawCustomLayout(cv, w, h, fg); return }
         val cx = w / 2f; val cy = h * 0.44f
         when {

@@ -104,6 +104,7 @@ data class Footage(val img: BufferedImage, val credit: String,
 
 /** Style preset -> English search keywords (selection); grade in Render. */
 fun footageStyleKeywords(style: String): String = when {
+    style.contains("夜海") -> "deep blue night sea full moon stars paper boat ripples moonlight slow push-in low saturation no people"
     style.contains("夜景") || style.contains("霓虹") -> "neon night city"
     style.contains("海边") || style.contains("日落") -> "ocean sunset beach"
     style.contains("雨") -> "rainy street"
@@ -590,4 +591,61 @@ private fun wikimediaAnimatedList(kw: String, limit: Int): List<Footage> {
         }
     }
     return out
+}
+
+/** Switchable AI video-background provider (Android parity). Default is the
+ *  offline procedural engine; CogVideoX-Flash optional with user's own key. */
+interface VideoBgProvider {
+    val label: String
+    fun generate(prompt: String, apiKey: String, cancelled: () -> Boolean,
+                 onStatus: (String) -> Unit): ByteArray?
+}
+fun seaBgPrompt(song: Song): String {
+    val lines = song.cues.take(6).joinToString(" ") { it.zh.ifEmpty { it.en } }.take(120)
+    return ("深蓝夜海，巨大满月，星空，海面纸船与涟漪，冷蓝月光，慢推镜漂移，" +
+        "低饱和，高对比，无人物，无文字，无水印，16:9。歌词意境：$lines").take(500)
+}
+object CogVideoXProvider : VideoBgProvider {
+    override val label = "智谱 CogVideoX-Flash"
+    private fun http(url: String, key: String, body: String?): String {
+        val c = URL(url).openConnection() as HttpURLConnection
+        c.connectTimeout = 20000; c.readTimeout = 60000
+        c.setRequestProperty("Authorization", "Bearer $key")
+        c.setRequestProperty("Content-Type", "application/json")
+        if (body != null) {
+            c.requestMethod = "POST"; c.doOutput = true
+            c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+        }
+        val text = (if (c.responseCode in 200..299) c.inputStream else c.errorStream)
+            ?.bufferedReader(Charsets.UTF_8)?.readText() ?: ""
+        if (c.responseCode !in 200..299) throw Exception("CogVideoX ${c.responseCode}：${text.take(160)}")
+        return text
+    }
+    override fun generate(prompt: String, apiKey: String, cancelled: () -> Boolean,
+                          onStatus: (String) -> Unit): ByteArray? {
+        if (apiKey.isBlank()) return null
+        onStatus("CogVideoX 提交生成任务…")
+        val body = """{"model":"cogvideox-flash","prompt":"${jsonEsc(prompt.take(500))}","quality":"quality","with_audio":false,"size":"1920x1080","fps":30}"""
+        val task = Json.parse(http("https://open.bigmodel.cn/api/paas/v4/videos/generations", apiKey, body)).asObj()
+        val id = task?.optString("id")?.ifEmpty { null } ?: throw Exception("CogVideoX 未返回任务 id")
+        val deadline = System.currentTimeMillis() + 10 * 60_000L
+        while (System.currentTimeMillis() < deadline) {
+            if (cancelled()) { onStatus("已取消 AI 背景生成，用程序化动画"); return null }
+            Thread.sleep(8000)
+            val r = Json.parse(http("https://open.bigmodel.cn/api/paas/v4/async-result/$id", apiKey, null)).asObj()
+            when (r?.optString("task_status")) {
+                "SUCCESS" -> {
+                    val url = r["video_result"].asArr()?.firstOrNull()?.asObj()?.optString("url") ?: ""
+                    if (url.isEmpty()) throw Exception("CogVideoX 成功但无视频地址")
+                    onStatus("CogVideoX 生成完成，下载背景片段…")
+                    val c = URL(url).openConnection() as HttpURLConnection
+                    c.connectTimeout = 20000; c.readTimeout = 120000
+                    return c.inputStream.use { it.readBytes() }
+                }
+                "FAIL" -> throw Exception("CogVideoX 生成失败")
+                else -> onStatus("CogVideoX 排队/生成中…（可取消，失败自动降级程序化动画）")
+            }
+        }
+        throw Exception("CogVideoX 生成超时")
+    }
 }

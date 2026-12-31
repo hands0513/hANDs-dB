@@ -53,6 +53,8 @@ data class DStyle(
     var footageImages: List<BufferedImage> = emptyList(),
     var footageCredits: List<String> = emptyList(),
     var footageStyle: String = "",
+    var showIntroCard: Boolean = false, var introCardSec: Float = 3f,
+    var animEffect: Int = 0, // animation library pick: 0 auto 1 single 2 grid 3 stack
     var footageTransition: Int = 0, // AI MV: 0自动轮换 1淡入淡出 2缩放 3平移 4滑动 5模糊
     var footageSingle: Boolean = false, // AI MV single-image mode
     var showIntroDots: Boolean = true, // 片头倒数点 (first lyric held during intro)
@@ -661,7 +663,7 @@ private fun drawFull(g: Graphics2D, img: BufferedImage, w: Int, h: Int,
  * centered (clear of the right action rail x>0.86w), cover size<=0.60w.
  * Landscape/square: top>=36u, block bottom<=h-64u (h-96u over spectrum). */
 /** Templates with their own waveform/dial (or none): no bottom spectrum. */
-private val noBottomSpectrum = setOf(4, 16, 17, 19, 22, 23, 24, 25, 26, 27, 29, 32, 34)
+private val noBottomSpectrum = setOf(4, 16, 17, 19, 22, 23, 24, 25, 26, 27, 29, 32, 34, 35, 36)
 private var frameW = 0
 private var frameH = 0
 private var frameU = 1f
@@ -995,7 +997,7 @@ private fun drawVinyl(g: Graphics2D, cx: Float, cy: Float, r: Float, t: Double, 
     g.fill(Ellipse2D.Float(cx - r * 0.045f, cy - r * 0.045f, r * 0.09f, r * 0.09f))
     g.color = Color(58, 58, 64)
     g.fill(Ellipse2D.Float(cx - r * 0.02f, cy - r * 0.02f, r * 0.04f, r * 0.04f))
-    if (st.showTonearm) drawTonearm(g, cx, cy, r, u, accent)
+    // tonearm element removed
 }
 private fun drawTonearm(g: Graphics2D, cx: Float, cy: Float, r: Float, u: Float, accent: Color) {
     val px = cx + r * 1.10f; val py = cy - r * 1.04f
@@ -1439,7 +1441,8 @@ private fun drawTemplateChrome(g: Graphics2D, w: Int, h: Int, song: Song, time: 
     if (st.watermark.isNotBlank()) {
         val font = fontFor(st, false, 500, 22f * u)
         val color = if (light) argb(150, 0, 0, 0) else argb(158, 255, 255, 255)
-        if (portrait) textMid(g, truncate(g, font, st.watermark, w * 0.42f), w - pad, h * 0.755f, font, color, TAlign.RIGHT)
+        if (st.template == 35 || st.template == 36) textMid(g, st.watermark, w / 2f, pad + 10f * u, font, argb(120, 255, 255, 255), TAlign.CENTER)
+        else if (portrait) textMid(g, truncate(g, font, st.watermark, w * 0.42f), w - pad, h * 0.755f, font, color, TAlign.RIGHT)
         else textMid(g, st.watermark, w - pad, pad + 16f * u, font, color, TAlign.RIGHT)
     }
     val dur = if (song.duration > 0) song.duration else (song.cues.lastOrNull()?.t ?: 0.0) + 4
@@ -1450,7 +1453,7 @@ private fun drawTemplateChrome(g: Graphics2D, w: Int, h: Int, song: Song, time: 
     g.fillRect(0, (h - 4f * u).roundToInt(), (w * prog).roundToInt(), (4f * u).roundToInt().coerceAtLeast(1))
     val timeFont = fontFor(st, false, 500, 21f * u)
     val timeColor = if (light) argb(160, 0, 0, 0) else argb(184, 255, 255, 255)
-    if (st.template == 34) { /* 深蓝夜幕: 页码式数字替代时间行 */ }
+    if (st.template == 34 || st.template == 35 || st.template == 36) { /* 页码/HUD 替代时间行 */ }
     else if (portrait) textMid(g, "${fmtTime(time)} / ${fmtTime(dur)}", pad, h * 0.755f, timeFont, timeColor, TAlign.LEFT)
     else textMid(g, "${fmtTime(time)} / ${fmtTime(dur)}", w - pad, h - 30f * u, timeFont, timeColor, TAlign.RIGHT)
     if (st.showSpectrum && st.template !in noBottomSpectrum)
@@ -1515,6 +1518,411 @@ private fun nightLabel(g: Graphics2D, st: DStyle, text: String, x: Float, y: Flo
     textMid(g, truncate(g, font, text, maxW), x, y, font, argb(alpha, 168, 196, 235), align)
 }
 
+
+/** 夜海 dB (35) analysis: BPM estimate from lyric phrase grid, energy from
+ *  spectrum envelope, mood from current lyric — background animation is
+ *  driven by lyric imagery + genre energy, not a fixed picture. */
+fun seaEstBpm(song: Song): Int {
+    val gaps = song.cues.zipWithNext { a, b -> b.t - a.t }.filter { it in 0.8..8.0 }.sorted()
+    if (gaps.isEmpty()) return 128
+    val med = gaps[gaps.size / 2]
+    var bpm = 60.0 / med * 4 // a lyric phrase ~= 4 beats
+    while (bpm < 70) bpm *= 2
+    while (bpm > 170) bpm /= 2
+    return bpm.roundToInt()
+}
+private fun seaEnergy(spectrum: FloatArray?, time: Double): Double {
+    val amp = if (spectrum != null && spectrum.isNotEmpty())
+        (spectrum.average() * 2.2).coerceIn(0.0, 1.4) else 0.55 + 0.25 * sin(time * 0.23)
+    return (0.25 + amp * 0.65).coerceIn(0.15, 1.0)
+}
+private fun seaMood(song: Song, idx: Int): Int { // 0 sea 1 moon/star 2 rain 3 love/warm 4 fire/drive
+    val cue = song.cues.getOrNull(max(0, idx)) ?: return 0
+    val t = (cue.en + " " + cue.zh).lowercase()
+    return when {
+        listOf("fire", "burn", "run", "fast", "drive", "火", "跑", "冲").any { t.contains(it) } -> 4
+        listOf("love", "heart", "kiss", "爱", "心").any { t.contains(it) } -> 3
+        listOf("rain", "tear", "cry", "雨", "泪", "哭").any { t.contains(it) } -> 2
+        listOf("moon", "star", "night", "dream", "月", "星", "夜", "梦").any { t.contains(it) } -> 1
+        else -> 0
+    }
+}
+/** Procedural night-sea scene: stars, full moon, sea, ripples, paper boat.
+ *  Push-in/drift/ripple/glow speed follow energy; tint follows lyric mood. */
+/** Scene auto-pick by genre/lyric imagery: 0 night-sea 1 festive 2 black-gold 3 sketch-invert.
+ *  Accent colour is taken from the background scene. */
+fun seaScene(song: Song): Pair<Int, Color> {
+    val t = (song.title + " " + song.artist + " " + song.cues.take(12).joinToString(" ") { it.en + it.zh }).lowercase()
+    return when {
+        listOf("christmas", "santa", "jingle", "圣诞", "铃铛", "雪人").any { t.contains(it) } ->
+            1 to Color(255, 150, 190)
+        listOf("gold", "king", "money", "rich", "金", "王", "钱").any { t.contains(it) } ->
+            2 to Color(235, 195, 110)
+        listOf("dark", "aggressive", "rage", "phonk", "压迫", "狂", "怒").any { t.contains(it) } ->
+            3 to Color(90, 220, 210)
+        else -> 0 to Color(150, 205, 255)
+    }
+}
+private fun drawSeaBg(g: Graphics2D, w: Int, h: Int, time: Double, energy: Double, mood: Int, u: Float,
+                      scene: Int = 0) {
+    val tints = listOf(Color(46, 92, 180), Color(90, 140, 220), Color(70, 110, 170),
+        Color(120, 110, 190), Color(90, 90, 200))
+    val tint = tints[mood.coerceIn(0, 4)]
+    g.paint = java.awt.LinearGradientPaint(0f, 0f, 0f, h.toFloat(), floatArrayOf(0f, 0.58f, 1f),
+        arrayOf(Color(4, 8, 20), Color(8, 18, 42), Color(3, 6, 16)))
+    g.fillRect(0, 0, w, h)
+    // stars (deterministic), twinkle faster with energy
+    var seed = 1234567
+    fun rnd(): Double { seed = (seed * 1103515245 + 12345) and 0x7fffffff; return seed / 2147483647.0 }
+    for (i in 0 until 150) {
+        val x = rnd() * w; val y = rnd() * h * 0.55
+        val tw = 0.35 + 0.65 * abs(sin(time * (0.6 + energy) + i * 1.7))
+        g.color = argb((150 * tw).roundToInt(), 200, 225, 255)
+        val r = (0.8 + rnd() * 1.6) * u
+        g.fill(Ellipse2D.Float((x - r).toFloat(), (y - r).toFloat(), (r * 2).toFloat(), (r * 2).toFloat()))
+    }
+    // moon with slow push-in (scale breathes with energy)
+    val push = 1.0 + 0.05 * energy * sin(time * 0.11) + 0.03 * energy
+    val mx = w * 0.70f; val my = h * 0.30f; val mr = (h * 0.148f * push).toFloat()
+    g.paint = java.awt.RadialGradientPaint(mx, my, mr * 2.6f, floatArrayOf(0f, 1f),
+        arrayOf(argb((70 + 60 * energy).roundToInt(), tint.red, tint.green, tint.blue),
+            argb(0, tint.red, tint.green, tint.blue)))
+    g.fill(Ellipse2D.Float(mx - mr * 2.6f, my - mr * 2.6f, mr * 5.2f, mr * 5.2f))
+    g.paint = java.awt.RadialGradientPaint(mx - mr * 0.3f, my - mr * 0.3f, mr * 1.4f,
+        floatArrayOf(0f, 1f), arrayOf(Color(245, 250, 255), Color(178, 205, 238)))
+    g.fill(Ellipse2D.Float(mx - mr, my - mr, mr * 2, mr * 2))
+    g.color = argb(36, 120, 160, 210)
+    for ((dx, dy, rr) in listOf(Triple(-0.3f, -0.1f, 0.16f), Triple(0.25f, 0.3f, 0.12f), Triple(0.05f, -0.45f, 0.09f)))
+        g.fill(Ellipse2D.Float(mx + dx * mr - rr * mr, my + dy * mr - rr * mr, rr * mr * 2, rr * mr * 2))
+    // sea
+    val horizon = h * 0.58f
+    g.paint = java.awt.LinearGradientPaint(0f, horizon, 0f, h.toFloat(), floatArrayOf(0f, 1f),
+        arrayOf(Color(10, 26, 58), Color(3, 7, 18)))
+    g.fillRect(0, horizon.roundToInt(), w, h - horizon.roundToInt())
+    // moon reflection shimmer
+    for (i in 0 until 26) {
+        val yy = horizon + (h - horizon) * i / 26f
+        val ww = mr * (0.5f + i * 0.05f) * (0.7f + 0.3f * sin(time * (1 + energy * 2) + i * 1.3).toFloat())
+        g.color = argb((70 * (1 - i / 26f) * (0.5 + energy)).roundToInt(), 170, 205, 245)
+        g.fillRoundRect((mx - ww / 2).roundToInt(), yy.roundToInt(), ww.roundToInt(),
+            max(1, (2.2f * u).roundToInt()), 4, 4)
+    }
+    // ripples expanding from boat, speed/radius with energy (drop = wider)
+    val boatX = w * (0.42f + 0.05f * sin(time * 0.07).toFloat())
+    val boatY = h * 0.745f + sin(time * (0.5 + energy * 0.7)).toFloat() * 5f * u
+    g.stroke = BasicStroke(1.6f * u)
+    for (k in 0 until 4) {
+        val ph = ((time * (0.10 + energy * 0.16) + k * 0.25) % 1.0)
+        val rw = (30 + ph * (160 + 220 * energy)) * u; val rh = rw * 0.16f
+        g.color = argb((110 * (1 - ph)).roundToInt(), 140, 190, 240)
+        g.draw(Ellipse2D.Float((boatX - rw).toFloat(), (boatY + 14f * u - rh).toFloat(),
+            (rw * 2).toFloat(), (rh * 2).toFloat()))
+    }
+    // paper boat (simple origami silhouette, drifts + bobs)
+    val bs = 46f * u * (1f + 0.1f * energy.toFloat())
+    val boat = java.awt.geom.Path2D.Float()
+    boat.moveTo(boatX - bs, boatY); boat.lineTo(boatX + bs, boatY)
+    boat.lineTo(boatX + bs * 0.45f, boatY + bs * 0.34f); boat.lineTo(boatX - bs * 0.45f, boatY + bs * 0.34f)
+    boat.closePath()
+    g.color = argb(235, 232, 242, 255); g.fill(boat)
+    val sail = java.awt.geom.Path2D.Float()
+    sail.moveTo(boatX, boatY - bs * 0.95f); sail.lineTo(boatX + bs * 0.55f, boatY)
+    sail.lineTo(boatX - bs * 0.1f, boatY); sail.closePath()
+    g.color = argb(210, 205, 228, 252); g.fill(sail)
+    val sail2 = java.awt.geom.Path2D.Float()
+    sail2.moveTo(boatX - bs * 0.08f, boatY - bs * 0.7f); sail2.lineTo(boatX - bs * 0.55f, boatY)
+    sail2.lineTo(boatX - bs * 0.08f, boatY); sail2.closePath()
+    g.color = argb(170, 180, 212, 242); g.fill(sail2)
+    // fog bands drifting (depth layer), sea sparkle, vignette
+    for (k in 0 until 3) {
+        val fy = h * (0.52f + k * 0.09f) + sin(time * 0.05 + k * 2.1).toFloat() * 8f * u
+        val fx = w * (0.3f + 0.25f * k) + sin(time * (0.02 + energy * 0.03) + k).toFloat() * w * 0.05f
+        g.paint = java.awt.RadialGradientPaint(fx, fy, w * 0.34f, floatArrayOf(0f, 1f),
+            arrayOf(argb(26, 150, 190, 235), argb(0, 150, 190, 235)))
+        g.fill(Ellipse2D.Float(fx - w * 0.34f, fy - h * 0.07f, w * 0.68f, h * 0.14f))
+    }
+    var seed2 = 987654
+    fun rnd2(): Double { seed2 = (seed2 * 1103515245 + 12345) and 0x7fffffff; return seed2 / 2147483647.0 }
+    for (i in 0 until 90) {
+        val x = rnd2() * w; val y = horizon + rnd2() * (h - horizon) * 0.8
+        val tw = abs(sin(time * (0.8 + energy * 1.6) + i * 2.3))
+        g.color = argb((90 * tw).roundToInt(), 170, 210, 250)
+        val len = (4 + rnd2() * 14) * u
+        g.fillRoundRect((x - len / 2).roundToInt(), y.roundToInt(), len.roundToInt(),
+            max(1, (1.4f * u).roundToInt()), 3, 3)
+    }
+    when (scene) {
+        1 -> { // festive: pink glow, tree silhouette, bell dots
+            g.paint = java.awt.RadialGradientPaint(w * 0.5f, h * 0.42f, w * 0.5f, floatArrayOf(0f, 1f),
+                arrayOf(argb(60, 255, 120, 170), argb(0, 255, 120, 170)))
+            g.fillRect(0, 0, w, h)
+            g.color = argb(200, 10, 24, 20)
+            for (k in 0 until 3) {
+                val tw2 = w * (0.10f + k * 0.045f); val ty = h * (0.30f + k * 0.13f)
+                val tri = java.awt.geom.Path2D.Float()
+                tri.moveTo(w * 0.16f, ty - h * 0.16f); tri.lineTo(w * 0.16f + tw2, ty + h * 0.10f)
+                tri.lineTo(w * 0.16f - tw2, ty + h * 0.10f); tri.closePath(); g.fill(tri)
+            }
+            for (i in 0 until 26) {
+                val a = i * 2.4 + time * 0.2
+                g.color = argb(200, 255, 190, 215)
+                g.fill(Ellipse2D.Float(w * 0.16f + cos(a).toFloat() * w * 0.07f - 3f * u,
+                    h * (0.30f + (i % 8) * 0.045f) - 3f * u, 6f * u, 6f * u))
+            }
+        }
+        2 -> { // black-gold: gold ring vinyl over moon
+            g.color = argb(220, 20, 16, 8)
+            g.fill(Ellipse2D.Float(mx - mr * 1.12f, my - mr * 1.12f, mr * 2.24f, mr * 2.24f))
+            g.stroke = BasicStroke(2.4f * u); g.color = argb(230, 235, 195, 110)
+            for (rr in listOf(1.12f, 0.88f, 0.64f, 0.4f))
+                g.draw(Ellipse2D.Float(mx - mr * rr, my - mr * rr, mr * rr * 2, mr * rr * 2))
+            g.color = argb(255, 235, 195, 110)
+            g.fill(Ellipse2D.Float(mx - 5f * u, my - 5f * u, 10f * u, 10f * u))
+        }
+        3 -> { // sketch -> drop invert teal + magenta flash on energy peaks
+            if (energy > 0.62) {
+                g.color = argb((40 + 60 * energy).roundToInt(), 0, 60, 66); g.fillRect(0, 0, w, h)
+                if (sin(time * 9.0) > 0.86) { g.color = argb(46, 255, 40, 180); g.fillRect(0, 0, w, h) }
+            } else {
+                g.color = argb(52, 210, 214, 220); g.fillRect(0, 0, w, h)
+                g.stroke = BasicStroke(1.2f * u); g.color = argb(70, 30, 34, 44)
+                for (i in 0 until 12) {
+                    val y = h * (0.12f + i * 0.06f) + sin(time * 0.3 + i).toFloat() * 6f * u
+                    g.drawLine((w * 0.06f).roundToInt(), y.roundToInt(), (w * 0.94f).roundToInt(),
+                        (y + sin(i * 1.7).toFloat() * 18f * u).roundToInt())
+                }
+            }
+        }
+    }
+    g.paint = java.awt.RadialGradientPaint(w / 2f, h / 2f, max(w, h) * 0.72f,
+        floatArrayOf(0.62f, 1f), arrayOf(argb(0, 0, 0, 0), argb(120, 0, 2, 10)))
+    g.fillRect(0, 0, w, h)
+}
+
+
+
+
+/** Animation library entries (self-implemented from permissive-license
+ *  algorithm ideas; see research list). Metadata drives cover-fit scoring:
+ *  colour harmony, luminance contrast, texture match, complexity clash,
+ *  subject occlusion. Sorted by fit for the current cover. */
+data class AnimEntry(val id: Int, val name: String, val cat: String, val template: Int,
+                     val state: Int, val fitKinds: List<Int>, val lightPref: Double,
+                     val satPref: Double, val complexity: Double, val desc: String)
+val ANIM_LIBRARY = listOf(
+    AnimEntry(1, "紫夜卡片·单卡", "封面卡", 36, 0, listOf(0, 3), 0.25, 0.7, 0.3, "紫色模糊噪点+中央封面卡"),
+    AnimEntry(2, "网格墙亮行扫描", "封面卡", 36, 1, listOf(0), 0.2, 0.8, 0.6, "8列封面墙逐行点亮"),
+    AnimEntry(3, "叠卡透视", "封面卡", 36, 2, listOf(0, 3), 0.3, 0.6, 0.5, "多卡3D倾斜叠放"),
+    AnimEntry(4, "像素针脚扩散", "纹理", 36, 0, listOf(1), 0.85, 0.55, 0.45, "浅底十字绣x针脚满屏扩散"),
+    AnimEntry(5, "夜海星空涟漪", "场景", 35, 0, listOf(0, 2), 0.2, 0.5, 0.4, "满月星空纸船涟漪"),
+    AnimEntry(6, "深蓝夜幕辉光", "场景", 34, 0, listOf(0, 3), 0.25, 0.45, 0.25, "深蓝晕染+辉光圆封面"),
+    AnimEntry(7, "渐变流动", "氛围", 36, 0, listOf(0, 1, 2, 3), 0.5, 0.6, 0.2, "取封面色组渐变平滑流动"),
+    AnimEntry(8, "万花筒镜像", "封面卡", 36, 2, listOf(3, 0), 0.45, 0.65, 0.7, "扇区镜像旋转采样"),
+    AnimEntry(9, "素描反转", "纹理", 35, 0, listOf(2), 0.55, 0.15, 0.4, "线稿抖动双描+drop反转"),
+    AnimEntry(10, "黑金黑胶", "场景", 35, 0, listOf(0), 0.15, 0.5, 0.35, "黑胶旋转+金色辉光"),
+    AnimEntry(11, "五彩纸屑", "氛围", 36, 1, listOf(1, 3), 0.8, 0.75, 0.55, "物理纸屑爆发翻转"),
+    AnimEntry(12, "故障色散", "纹理", 36, 1, listOf(0, 1), 0.3, 0.8, 0.65, "条带位移+RGB分离扫描线"),
+    AnimEntry(13, "封面流体晕染", "氛围", 36, 0, listOf(0, 1, 2, 3), 0.5, 0.55, 0.25, "kawarp式封面色流体晕染通用兜底"),
+    AnimEntry(14, "闪烁网格", "纹理", 36, 1, listOf(0, 2), 0.3, 0.4, 0.5, "Flickering Grid 网格明暗闪烁"),
+    AnimEntry(15, "取色渐变", "氛围", 36, 0, listOf(0, 1, 3), 0.55, 0.65, 0.2, "Paper Shaders式封面取色渐变"),
+    AnimEntry(16, "CRT/VHS叠层", "纹理", 36, 1, listOf(0, 1), 0.35, 0.6, 0.6, "扫描线+色散+噪点叠层"),
+    AnimEntry(17, "粒子字片头", "封面卡", 36, 0, listOf(0, 3), 0.3, 0.6, 0.5, "PixelWeave式粒子汇聚标题"),
+    AnimEntry(18, "律动弹跳层", "氛围", 36, 0, listOf(0, 1, 3), 0.5, 0.7, 0.4, "FNF bop式随拍弹跳")
+)
+/** Cover features for fit scoring. */
+data class CoverFeatures(val lum: Double, val sat: Double, val edge: Double, val kind: Int)
+fun coverFeatures(song: Song, accent: Color): CoverFeatures {
+    val cs = coverStyle(song, accent)
+    // reuse analysis cache values via style kind; lum/sat approximated by kind
+    return when (cs.kind) {
+        1 -> CoverFeatures(0.78, 0.55, 0.22, 1)
+        3 -> CoverFeatures(0.72, 0.45, 0.08, 3)
+        2 -> CoverFeatures(0.42, 0.12, 0.18, 2)
+        else -> CoverFeatures(0.30, 0.68, 0.12, 0)
+    }
+}
+fun animFitScore(e: AnimEntry, f: CoverFeatures): Int {
+    var score = 42.0
+    if (f.kind in e.fitKinds) score += 26 else score -= 8
+    score += 14 * (1 - abs(f.lum - e.lightPref))          // luminance contrast
+    score += 10 * (1 - abs(f.sat - e.satPref))            // colour harmony
+    score += 8 * (1 - abs(f.edge * 2.2 - e.complexity))   // complexity clash
+    return score.roundToInt().coerceIn(5, 99)
+}
+fun animLibraryRanked(song: Song, accent: Color = Color(225, 29, 72)): List<Pair<AnimEntry, Int>> {
+    val f = coverFeatures(song, accent)
+    return ANIM_LIBRARY.map { it to animFitScore(it, f) }.sortedByDescending { it.second }
+}
+
+/** Cover-driven effect mapping: analyse cover luminance/saturation/texture
+ *  -> background treatment + accent + text polarity + counter form.
+ *  kind: 0 dark cover (purple blur + grid wall), 1 light pixel/cross-stitch
+ *  (cream bg + stitch diffusion), 2 sketch (line invert), 3 light photo. */
+data class CoverStyle(val kind: Int, val light: Boolean, val accent: Color,
+                      val text: Color, val sub: Color)
+private var coverStyleKey = 0; private var coverStyleCache: CoverStyle? = null
+fun coverStyle(song: Song, accent: Color): CoverStyle {
+    val cover = song.cover ?: return CoverStyle(0, false, Color(190, 170, 255), Color.WHITE, Color(220, 210, 255))
+    val key = System.identityHashCode(cover)
+    coverStyleCache?.let { if (key == coverStyleKey) return it }
+    val small = BufferedImage(48, 48, BufferedImage.TYPE_INT_RGB)
+    small.createGraphics().apply {
+        val side = min(cover.width, cover.height)
+        drawImage(cover, 0, 0, 48, 48, (cover.width - side) / 2, (cover.height - side) / 2,
+            (cover.width + side) / 2, (cover.height + side) / 2, null); dispose()
+    }
+    var lumSum = 0.0; var satSum = 0.0; var edge = 0; var sr = 0.0; var sg = 0.0; var sb = 0.0; var sn = 0
+    for (y in 0 until 48) for (x in 0 until 48) {
+        val c = small.getRGB(x, y)
+        val r = (c shr 16) and 0xFF; val g = (c shr 8) and 0xFF; val b = c and 0xFF
+        val mx = max(r, max(g, b)); val mn = min(r, min(g, b))
+        val sat = if (mx == 0) 0.0 else (mx - mn).toDouble() / mx
+        lumSum += (r + g + b) / 3.0 / 255.0; satSum += sat
+        if (sat > 0.35) { sr += r; sg += g; sb += b; sn++ }
+        if (x > 0) {
+            val pc = small.getRGB(x - 1, y)
+            val d = abs(r - ((pc shr 16) and 0xFF)) + abs(g - ((pc shr 8) and 0xFF)) + abs(b - (pc and 0xFF))
+            if (d > 90) edge++
+        }
+    }
+    val lum = lumSum / 2304; val sat = satSum / 2304; val edgeRatio = edge / 2304.0
+    val acc = if (sn > 40) Color((sr / sn).roundToInt(), (sg / sn).roundToInt(), (sb / sn).roundToInt())
+        else accent
+    val style = when {
+        lum > 0.60 && edgeRatio > 0.10 -> CoverStyle(1, true, acc, Color(58, 32, 96), Color(110, 80, 150))
+        lum > 0.60 -> CoverStyle(3, true, acc, Color(40, 34, 60), Color(100, 92, 130))
+        sat < 0.16 -> CoverStyle(2, false, Color(90, 220, 210), Color.WHITE, Color(200, 230, 225))
+        else -> CoverStyle(0, false, Color(190, 170, 255), Color.WHITE, Color(220, 210, 255))
+    }
+    coverStyleKey = key; coverStyleCache = style
+    return style
+}
+
+/** 紫夜卡片 (36) cover-card background, three states by section/energy:
+ *  0 single card, 1 cover grid wall with row-scan lighting, 2 tilted stack.
+ *  Accent colour comes from the cover. Noise + occasional RGB split. */
+private fun drawCoverCardImg(g: Graphics2D, song: Song, cx: Float, cy: Float, size: Float,
+                             u: Float, alpha: Float = 1f, border: Color = Color(255, 255, 255, 200)) {
+    val x = cx - size / 2; val y = cy - size / 2
+    g.color = argb((120 * alpha).roundToInt(), 0, 0, 0)
+    g.fillRoundRect((x + 6f * u).roundToInt(), (y + 8f * u).roundToInt(), size.roundToInt(), size.roundToInt(), 10, 10)
+    val cover = song.cover
+    if (cover != null) {
+        val clip = g.clip
+        g.clip = java.awt.geom.RoundRectangle2D.Float(x, y, size, size, 10f * u, 10f * u)
+        val side = min(cover.width, cover.height)
+        val old = g.composite
+        g.composite = java.awt.AlphaComposite.getInstance(java.awt.AlphaComposite.SRC_OVER, alpha)
+        g.drawImage(cover, x.roundToInt(), y.roundToInt(), (x + size).roundToInt(), (y + size).roundToInt(),
+            (cover.width - side) / 2, (cover.height - side) / 2,
+            (cover.width + side) / 2, (cover.height + side) / 2, null)
+        g.composite = old; g.clip = clip
+    } else {
+        g.color = argb((220 * alpha).roundToInt(), 90, 70, 160)
+        g.fillRoundRect(x.roundToInt(), y.roundToInt(), size.roundToInt(), size.roundToInt(), 10, 10)
+    }
+    g.stroke = BasicStroke(1.4f * u); g.color = border
+    g.draw(java.awt.geom.RoundRectangle2D.Float(x, y, size, size, 10f * u, 10f * u))
+}
+private fun drawCardBg(g: Graphics2D, w: Int, h: Int, song: Song, time: Double,
+                       energy: Double, accent: Color, u: Float, state: Int) {
+    val lav = Color(190, 170, 255)
+    g.paint = java.awt.LinearGradientPaint(0f, 0f, w.toFloat(), h.toFloat(), floatArrayOf(0f, 1f),
+        arrayOf(Color(26, 16, 54), Color(8, 6, 24)))
+    g.fillRect(0, 0, w, h)
+    val cs = coverStyle(song, accent)
+    if (cs.light) {
+        g.paint = java.awt.LinearGradientPaint(0f, 0f, w.toFloat(), h.toFloat(), floatArrayOf(0f, 1f),
+            arrayOf(Color(246, 240, 232), Color(238, 228, 238)))
+        g.fillRect(0, 0, w, h)
+        if (cs.kind == 1) { // cross-stitch diffusion: x stitches scattered, denser near center
+            var seed3 = 424242
+            fun rnd3(): Double { seed3 = (seed3 * 1103515245 + 12345) and 0x7fffffff; return seed3 / 2147483647.0 }
+            g.stroke = BasicStroke(2.2f * u, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+            for (i in 0 until 520) {
+                val x = rnd3() * w; val y = rnd3() * h
+                val dist = hypot(x - w / 2.0, y - h * 0.42) / (w * 0.55)
+                if (rnd3() < dist * 0.75) continue
+                val col = if (i % 3 == 0) cs.accent else if (i % 3 == 1) Color(150, 110, 220) else Color(240, 130, 180)
+                g.color = argb((120 + 100 * (1 - dist)).roundToInt().coerceIn(40, 230), col.red, col.green, col.blue)
+                val r = (5 + rnd3() * 5) * u
+                g.drawLine((x - r).roundToInt(), (y - r).roundToInt(), (x + r).roundToInt(), (y + r).roundToInt())
+                g.drawLine((x - r).roundToInt(), (y + r).roundToInt(), (x + r).roundToInt(), (y - r).roundToInt())
+            }
+        }
+    }
+    g.paint = java.awt.RadialGradientPaint(w * 0.5f, h * 0.42f, max(w, h) * 0.55f, floatArrayOf(0f, 1f),
+        arrayOf(argb(if (cs.light) 40 else 90, accent.red, accent.green, accent.blue), argb(0, accent.red, accent.green, accent.blue)))
+    g.fillRect(0, 0, w, h)
+    when (state) {
+        1 -> { // grid wall 8x4, row scan + jumping tiles
+            val cols = 8; val rows = 4
+            val tw = w / cols.toFloat(); val th = h * 0.72f / rows
+            val scanRow = ((time * 0.55) % rows).toInt()
+            for (r in 0 until rows) for (c in 0 until cols) {
+                val jump = if ((r * cols + c + (time * 2).toInt()) % 17 == 0) 0.25f else 0f
+                val bright = when {
+                    r == scanRow -> 0.95f
+                    (r + c) % 2 == 0 -> 0.42f
+                    else -> 0.22f
+                } + jump
+                drawCoverCardImg(g, song, tw * (c + 0.5f), h * 0.06f + th * (r + 0.5f),
+                    min(tw, th) * 0.92f, u, bright.coerceAtMost(1f),
+                    argb(90, 255, 255, 255))
+            }
+            g.color = argb(70, 4, 2, 16); g.fillRect(0, 0, w, h)
+        }
+        2 -> { // tilted stack, perspective spread
+            for (i in -2..2) {
+                val oldT = g.transform
+                val cx = w * (0.5f + i * 0.16f); val cy = h * (0.38f + abs(i) * 0.02f)
+                g.rotate(Math.toRadians(i * 7.0 + sin(time * 0.4 + i) * 1.5), cx.toDouble(), cy.toDouble())
+                drawCoverCardImg(g, song, cx, cy, h * (0.46f - abs(i) * 0.045f), u,
+                    if (i == 0) 1f else 0.75f)
+                g.transform = oldT
+            }
+            g.color = argb(60, 4, 2, 16); g.fillRect(0, 0, w, h)
+        }
+        -1 -> { /* intro: bg only, card drawn by template */ }
+        else -> { // single card centered upper, blurred/darkened surround
+            drawCoverCardImg(g, song, w * 0.5f, h * 0.36f, h * 0.44f, u, 0.96f)
+            g.color = argb(46, 10, 6, 30); g.fillRect(0, 0, w, h)
+        }
+    }
+    // film noise + occasional RGB split flash
+    var seed = (time * 24).toInt() * 7919 + 13
+    fun rnd(): Double { seed = (seed * 1103515245 + 12345) and 0x7fffffff; return seed / 2147483647.0 }
+    for (i in 0 until 420) {
+        g.color = argb((26 + rnd() * 40).roundToInt(), 255, 255, 255)
+        g.fillRect((rnd() * w).roundToInt(), (rnd() * h).roundToInt(), 2, 2)
+    }
+    if (sin(time * 7.3) > 0.965) {
+        g.color = argb(36, 255, 40, 90); g.fillRect(3, 0, w, h)
+        g.color = argb(36, 40, 200, 255); g.fillRect(-3, 0, w, h)
+    }
+    g.paint = java.awt.RadialGradientPaint(w / 2f, h / 2f, max(w, h) * 0.72f,
+        floatArrayOf(0.62f, 1f), arrayOf(argb(0, 0, 0, 0), argb(130, 2, 0, 12)))
+    g.fillRect(0, 0, w, h)
+}
+/** Music-structure commentary line from analysis events (not lyrics). */
+fun cardCommentary(time: Double, count: Int, energy: Double, dur: Double): Pair<String, String> {
+    val frac = if (dur > 0) time / dur else 0.0
+    return when {
+        time < 3 -> "先听" to "人声和低音先出来"
+        count in listOf(23, 57, 95) -> "数着：" to "${count}下了"
+        frac > 0.93 -> "注意听最后，" to "连着三下"
+        frac > 0.82 -> "人声回来了，" to "贴着鼓一直唱"
+        frac > 0.70 -> "人声让开了，" to "只剩鼓和低音"
+        frac > 0.58 -> "旋律一下变小了，" to "人声更靠前"
+        frac > 0.46 -> "底鼓一拍一下，" to "一小节四下"
+        frac > 0.36 -> "砸下来了，" to "一下都没歪"
+        frac > 0.27 -> "注意，" to "鼓要来了"
+        frac > 0.18 -> "低音突然" to "抽掉了"
+        energy > 0.62 -> "低音" to "越来越重"
+        else -> "先听人声，" to "低音垫在下面"
+    }
+}
+
 /** Gear/clock tick rings around a vinyl disc (template 8). */
 private fun drawGearRings(g: Graphics2D, vx: Float, vy: Float, vr: Float,
                           time: Double, u: Float, accent: Color) {
@@ -1564,7 +1972,7 @@ private fun drawDiscRing(g: Graphics2D, cx: Float, vy: Float, vr: Float, time: D
  * Dynamic type: 13 巨字 14 打字机 15 霓虹 | 16 黑胶频谱
  * 17 Brat 18 文字墙 19 备忘录 20 代码雨 21 粉笔 22 蜡笔
  * 23 频谱环 24 播放器卡 25 Canvas 循环 26 AI MV · 实景混剪
- * 34 深蓝夜幕（深海军蓝/左大标题/右辉光圆封面）
+ * 34 深蓝夜幕（深海军蓝/左大标题/右辉光圆封面） 35 夜海 dB（程序化夜海动画+HUD）
  * lt = lyric time (time - offset); time drives motion/progress/spectrum. */
 private fun drawTemplate(g: Graphics2D, w: Int, h: Int, song: Song, time: Double, lt: Double,
                          st: DStyle, spectrum: FloatArray?, accent: Color, accent2: Color, u: Float) {
@@ -2630,6 +3038,236 @@ private fun drawTemplate(g: Graphics2D, w: Int, h: Int, song: Song, time: Double
                 clampY(st.customLyricY) * h, w * (if (portrait) 0.72f else 0.56f), u, 48f,
                 Color.WHITE, argb(212, 255, 255, 255))
         }
+        36 -> { // 紫夜卡片: intro card -> skeleton, cover-card bg 3 states
+            val bpm = seaEstBpm(song)
+            val titleUp = song.title.ifEmpty { "UNTITLED" }.uppercase()
+            val cs36 = coverStyle(song, accent)
+            val lav = cs36.accent
+            val ampC = if (spectrum != null && spectrum.isNotEmpty())
+                (spectrum.average() * 2.2).coerceIn(0.0, 1.4) else 0.55 + 0.25 * sin(time * 0.23)
+            val energy = (0.25 + ampC * 0.65).coerceIn(0.15, 1.0)
+            val durC = if (song.duration > 0) song.duration else (song.cues.lastOrNull()?.t ?: 0.0) + 4
+            if (st.showIntroCard && time < st.introCardSec) {
+                // 片头: purple blur + noise, center square cover, BPM, title
+                drawCardBg(g, w, h, song, time, energy, accent, u, -1)
+                g.color = argb(90, 40, 24, 90); g.fillRect(0, 0, w, h)
+                val cardSize = h * 0.45f
+                val enterI = easeOutCubic((time / 0.7).coerceIn(0.0, 1.0)).toFloat()
+                drawCoverCardImg(g, song, w / 2f, h * 0.40f, cardSize * (0.92f + 0.08f * enterI), u, enterI)
+                textMid(g, "$bpm BPM", w / 2f, h * 0.40f + cardSize / 2 + 34f * u,
+                    fontFor(st, false, 700, 24f * u), lav, TAlign.CENTER)
+                val tSizeI = fitSize(g, st.fontFamily, false, 900, 44f * u, titleUp, w * 0.8f, 22f * u)
+                textMid(g, titleUp, w / 2f, h * 0.40f + cardSize / 2 + 78f * u,
+                    fontFor(st, false, 900, tSizeI), cs36.text, TAlign.CENTER)
+                if (song.artist.isNotEmpty())
+                    textMid(g, song.artist, w / 2f, h * 0.40f + cardSize / 2 + 112f * u,
+                        fontFor(st, false, 500, 20f * u), argb(190, 220, 210, 255), TAlign.CENTER)
+            } else {
+                val frac = if (durC > 0) time / durC else 0.0
+                val state = when {
+                    st.animEffect in 1..3 -> st.animEffect - 1
+                    energy > 0.72 -> 1
+                    frac < 0.34 -> 0
+                    frac < 0.67 -> 1
+                    else -> 2
+                }
+                drawCardBg(g, w, h, song, time, energy, accent, u, state)
+                val tSize = fitSize(g, st.fontFamily, false, 900, 40f * u, titleUp, w * 0.27f, 20f * u)
+                textMid(g, titleUp, pad, pad + 18f * u, fontFor(st, false, 900, tSize),
+                    cs36.text, TAlign.LEFT)
+                if (song.artist.isNotEmpty())
+                    textMid(g, song.artist, pad, pad + 52f * u, fontFor(st, false, 500, 19f * u),
+                        argb(200, 220, 210, 255), TAlign.LEFT)
+                textMid(g, "$bpm BPM", w - pad, pad + 18f * u,
+                    fontFor(st, false, 900, 30f * u), cs36.text, TAlign.RIGHT)
+                // cumulative kick counter
+                val count = (floor((time - 3.0) * bpm / 60.0).toInt() + 1).coerceAtLeast(1)
+                val beatPhase = ((time - 3.0) * bpm / 60.0) % 1.0
+                val pulse = 1f + 0.08f * exp(-beatPhase * 6).toFloat()
+                val cSize = h * 0.24f * pulse / max(1f, count.toString().length * 0.62f)
+                val cFont = fontFor(st, false, 900, cSize)
+                textMid(g, count.toString(), w * 0.865f + 3f * u, h * 0.42f + 3f * u, cFont,
+                    argb(210, 0, 0, 0), TAlign.CENTER)
+                textMid(g, count.toString(), w * 0.865f, h * 0.42f, cFont, cs36.text, TAlign.CENTER)
+                textMid(g, "下底鼓", w * 0.865f, h * 0.42f + cSize * 0.62f,
+                    fontFor(st, false, 700, 22f * u), lav, TAlign.CENTER)
+                // structure commentary subtitle
+                val (pre, key) = cardCommentary(time, count, energy, durC)
+                val sub = pre + key
+                val subY = h * 0.68f
+                val sSize = fitSize(g, st.fontFamily, false, 900, h * 0.052f * st.fontScale, sub, w * 0.72f, 22f * u)
+                val sFont = fontFor(st, false, 900, sSize)
+                val totalW = measure(g, sFont, sub)
+                var sx = (w - totalW) / 2f
+                for ((part, col) in listOf(pre to cs36.text, key to lav)) {
+                    val pw = measure(g, sFont, part)
+                    textMid(g, part, sx + pw / 2 + 2.5f * u, subY + 2.5f * u, sFont,
+                        argb(210, 2, 0, 16), TAlign.CENTER)
+                    textMid(g, part, sx + pw / 2, subY, sFont, col, TAlign.CENTER)
+                    sx += pw
+                }
+                // HUD with rotating labels + waveform backing
+                val bars = spectrumBars(72, time, spectrum)
+                fun bandDb(from: Int, to: Int): Int {
+                    val avg = bars.slice(from until to).average()
+                    return (-58 + 55 * avg).roundToInt().coerceIn(-65, -3)
+                }
+                val labels = if (time < 12) listOf("低音", "人声", "旋律")
+                    else listOf("底鼓", "低音", "人声")
+                val hudY = h * 0.812f
+                labels.forEachIndexed { i, label ->
+                    val gx = w * (0.20f + i * 0.30f)
+                    val db = bandDb(i * 24, i * 24 + 24)
+                    textMid(g, label, gx, hudY, fontFor(st, false, 700, 20f * u),
+                        argb(215, 215, 200, 255), TAlign.CENTER)
+                    val vFont = fontFor(st, false, 900, 40f * u)
+                    val vw = measure(g, vFont, "$db")
+                    textMid(g, "$db", gx - 16f * u, hudY + 38f * u, vFont, cs36.text, TAlign.CENTER)
+                    textMid(g, "dB", gx - 16f * u + vw / 2 + 20f * u, hudY + 38f * u,
+                        fontFor(st, false, 700, 20f * u), lav, TAlign.CENTER)
+                }
+                val waveY = h * 0.945f
+                val wBars = spectrumBars(110, time, spectrum)
+                g.stroke = BasicStroke(1.6f * u, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+                for (i in wBars.indices) {
+                    val x = pad + (w - pad * 2) * i / (wBars.size - 1)
+                    val bh = 3f * u + wBars[i] * 15f * u
+                    g.color = if (durC > 0 && i.toFloat() / wBars.size <= time / durC) lav
+                        else argb(110, 170, 150, 230)
+                    g.drawLine(x.roundToInt(), (waveY - bh).roundToInt(), x.roundToInt(), (waveY + bh).roundToInt())
+                }
+                val nodes = listOf("低音抽" to 0.18, "鼓进" to 0.30, "人声让" to 0.70, "三连" to 0.93, "亮" to 0.98)
+                for ((label, f) in nodes) {
+                    val x = pad + (w - pad * 2) * f.toFloat()
+                    g.color = lav
+                    g.fill(Ellipse2D.Float(x - 3f * u, waveY - 3f * u, 6f * u, 6f * u))
+                    textMid(g, label, x, waveY - 24f * u, fontFor(st, false, 500, 16f * u),
+                        argb(185, 215, 200, 255), TAlign.CENTER)
+                }
+            }
+        }
+        35 -> { // 夜海 dB: procedural night-sea animation driven by lyric mood
+            // + genre energy; HUD counter / dB meters / waveform timeline.
+            val idxS = cueAt(song, lt); val effS = max(0, idxS)
+            val energy = seaEnergy(spectrum, time)
+            val mood = seaMood(song, effS)
+            val (scene, seaAccent) = seaScene(song)
+            if (st.footageImages.isNotEmpty()) {
+                val fr = st.footageImages[((time * 5).toInt() % st.footageImages.size + st.footageImages.size) % st.footageImages.size]
+                drawFull(g, fr, w, h, 1.04f + 0.03f * energy.toFloat(), sin(time * 0.05).toFloat() * 8f * u)
+                g.color = argb(70, 6, 16, 40); g.fillRect(0, 0, w, h)
+            } else drawSeaBg(g, w, h, time, energy, mood, u, scene)
+            val bpm = seaEstBpm(song)
+            val beat = time * bpm / 60.0
+            val beatPhase = beat - floor(beat)
+            val titleUp = song.title.ifEmpty { "UNTITLED" }.uppercase()
+            val stackedS = h >= w
+            // opening: huge outlined watermark title, retreats by ~5s
+            if (time < 6.0) {
+                val a = if (time < 3.6) 90 else (90 * (1 - (time - 3.6) / 2.4)).roundToInt()
+                if (a > 0) {
+                    val ws = fitSize(g, st.fontFamily, false, 900, h * 0.20f, titleUp, w * 0.92f, 30f * u)
+                    val wf = fontFor(st, false, 900, ws)
+                    g.font = wf; g.color = argb(a, 190, 220, 255)
+                    g.stroke = BasicStroke(1.8f * u)
+                    val tw = measure(g, wf, titleUp)
+                    val outline = wf.createGlyphVector(g.fontRenderContext, titleUp).outline
+                    val oldT = g.transform
+                    g.translate((w - tw) / 2.0, h * 0.42)
+                    g.draw(outline); g.transform = oldT
+                }
+            }
+            // top-left title / top-right BPM
+            val tSize = fitSize(g, st.fontFamily, false, 900, 40f * u, titleUp,
+                w * (if (stackedS) 0.52f else 0.27f), 20f * u)
+            textMid(g, titleUp, pad, pad + 18f * u, fontFor(st, false, 900, tSize),
+                argb(245, 245, 250, 255), TAlign.LEFT)
+            textMid(g, "≈$bpm BPM", w - pad, pad + 18f * u,
+                fontFor(st, false, 900, 30f * u), argb(235, 235, 245, 255), TAlign.RIGHT)
+            // big counter right-middle, pulses on the beat
+            val count = (floor(beat).toInt() % 8) + 1
+            val pulse = 1f + 0.10f * exp(-beatPhase * 6).toFloat()
+            val cSize = h * (if (stackedS) 0.13f else 0.24f) * pulse
+            val cFont = fontFor(st, false, 900, cSize)
+            val cxC = w * (if (stackedS) 0.80f else 0.865f)
+            val cyC = h * (if (stackedS) 0.30f else 0.42f)
+            textMid(g, count.toString(), cxC + 3f * u, cyC + 3f * u, cFont,
+                argb(190, 2, 8, 24), TAlign.CENTER)
+            textMid(g, count.toString(), cxC, cyC, cFont, Color.WHITE, TAlign.CENTER)
+            textMid(g, "下底鼓", cxC, cyC + cSize * 0.62f, fontFor(st, false, 700, 22f * u),
+                argb(220, 190, 220, 250), TAlign.CENTER)
+            // Chinese big subtitle at ~62% height, hard cut per cue,
+            // karaoke-progress chars highlighted light blue
+            val cue = song.cues.getOrNull(effS)
+            val sub = when {
+                cue == null -> titleUp
+                st.showTrans && cue.zh.isNotEmpty() -> cue.zh
+                else -> cue.en
+            }
+            val nextT = song.cues.getOrNull(effS + 1)?.t ?: (cue?.t?.plus(4) ?: 4.0)
+            val progCue = if (cue == null) 0.0 else
+                ((lt - cue.t) / max(0.5, nextT - cue.t)).coerceIn(0.0, 1.0)
+            val subY = h * (if (stackedS) 0.55f else 0.62f)
+            val sSize = fitSize(g, st.fontFamily, false, 900, h * 0.052f * st.fontScale,
+                sub, w * (if (stackedS) 0.86f else 0.72f), 22f * u)
+            val sFont = fontFor(st, false, 900, sSize)
+            val hiCount = (sub.length * progCue).roundToInt().coerceIn(0, sub.length)
+            val hi = sub.take(hiCount); val rest = sub.drop(hiCount)
+            val totalW = measure(g, sFont, sub)
+            var sx = (w - totalW) / 2f
+            for ((part, col) in listOf(hi to seaAccent, rest to Color.WHITE)) {
+                if (part.isEmpty()) continue
+                val pw = measure(g, sFont, part)
+                textMid(g, part, sx + pw / 2 + 2.5f * u, subY + 2.5f * u, sFont,
+                    argb(200, 2, 8, 24), TAlign.CENTER)
+                textMid(g, part, sx + pw / 2, subY, sFont, col, TAlign.CENTER)
+                sx += pw
+            }
+            if (cue != null && st.showTrans && cue.zh.isNotEmpty() && cue.en.isNotEmpty())
+                textMid(g, truncate(g, fontFor(st, false, 500, 20f * u), cue.en, w * 0.7f),
+                    w / 2f, subY + sSize * 0.85f, fontFor(st, false, 500, 20f * u),
+                    argb(170, 200, 222, 248), TAlign.CENTER)
+            // bottom HUD: three band dB meters from spectrum thirds
+            val bars = spectrumBars(72, time, spectrum)
+            fun bandDb(from: Int, to: Int): Int {
+                val avg = bars.slice(from until to).average()
+                return (-44 + 38 * avg).roundToInt().coerceIn(-48, -3)
+            }
+            val hudY = h * (if (stackedS) 0.655f else 0.812f)
+            val groups = listOf(Triple("底鼓", bandDb(0, 12), "▲"),
+                Triple("低音", bandDb(12, 36), "●"), Triple("旋律", bandDb(36, 72), "···"))
+            groups.forEachIndexed { i, (label, db, icon) ->
+                val gx = w * (0.20f + i * 0.30f)
+                textMid(g, "$icon $label", gx, hudY, fontFor(st, false, 700, 20f * u),
+                    argb(210, 180, 215, 250), TAlign.CENTER)
+                val vFont = fontFor(st, false, 900, 40f * u)
+                val vText = "$db"
+                val vw = measure(g, vFont, vText)
+                textMid(g, vText, gx - 16f * u, hudY + 38f * u, vFont, Color.WHITE, TAlign.CENTER)
+                textMid(g, "dB", gx - 16f * u + vw / 2 + 20f * u, hudY + 38f * u,
+                    fontFor(st, false, 700, 20f * u), seaAccent, TAlign.CENTER)
+            }
+            // waveform structure timeline with section nodes
+            val waveY = h * (if (stackedS) 0.715f else 0.945f)
+            val durS = if (song.duration > 0) song.duration else (song.cues.lastOrNull()?.t ?: 0.0) + 4
+            val wBars = spectrumBars(110, time, spectrum)
+            g.stroke = BasicStroke(1.6f * u, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+            for (i in wBars.indices) {
+                val x = pad + (w - pad * 2) * i / (wBars.size - 1)
+                val bh = (3 + wBars[i] * 15f * u)
+                val played = durS > 0 && i.toFloat() / wBars.size <= time / durS
+                g.color = if (played) seaAccent else argb(110, 120, 170, 225)
+                g.drawLine(x.roundToInt(), (waveY - bh).roundToInt(), x.roundToInt(), (waveY + bh).roundToInt())
+            }
+            val sections = listOf("前奏" to 0.0, "主歌" to 0.22, "副歌" to 0.48, "间奏" to 0.72, "尾声" to 0.92)
+            for ((label, frac) in sections) {
+                val x = pad + (w - pad * 2) * frac.toFloat()
+                g.color = argb(200, 190, 220, 250)
+                g.fill(Ellipse2D.Float(x - 3f * u, waveY - 3f * u, 6f * u, 6f * u))
+                textMid(g, label, x, waveY - 24f * u, fontFor(st, false, 500, 16f * u),
+                    argb(170, 180, 215, 250), TAlign.CENTER)
+            }
+        }
         34 -> { // 深蓝夜幕: navy radial, left micro-label + huge uppercase title,
             // right glowing rotating disc, restrained lyric, footer + page no.
             val durN = if (song.duration > 0) song.duration else (song.cues.lastOrNull()?.t ?: 0.0) + 4
@@ -2937,8 +3575,12 @@ fun drawFrame(g0: Graphics2D, w: Int, h: Int, song: Song, time: Double, offset: 
        Opaque flat templates (brat/wall/notes/chalk/crayon) paint over the
        whole frame, so the melted bg would be invisible: skip it. */
     g.color = Color(11, 12, 15); g.fillRect(0, 0, w, h)
-    if (st.template == 34) { // 深蓝夜幕 paints its own navy bg
-        drawNightBg(g, w, h, time)
+    if (st.showIntroCard && st.template != 36 && lt < st.introCardSec) {
+        drawTemplate(g, w, h, song, time, lt, st.copy(template = 36), spectrum, accent, accent2, u)
+        return
+    }
+    if (st.template == 34 || st.template == 35 || st.template == 36) { // paints its own bg
+        if (st.template == 34) drawNightBg(g, w, h, time)
         g.drawImage(overlayCache(w, h), 0, 0, null)
         drawTemplate(g, w, h, song, time, lt, st, spectrum, accent, accent2, u)
         drawIntroDots(g, w, h, song, lt, st, accent, u)

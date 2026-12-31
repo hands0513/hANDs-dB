@@ -747,7 +747,7 @@ val templateCats = listOf(
         Triple("舞", "波形舞台", 27), Triple("星", "圆点星云", 28),
         Triple("镜", "镜像剧场", 29), Triple("极", "极光幕", 30),
         Triple("拍", "拍立得", 31), Triple("FM", "电台调频", 32),
-        Triple("自", "自定义版式", 33), Triple("夜", "深蓝夜幕", 34))
+        Triple("自", "自定义版式", 33), Triple("夜", "深蓝夜幕", 34), Triple("海", "夜海 dB", 35), Triple("紫", "紫夜卡片", 36))
     // AI MV (26) is NOT a template: it has its own tab.
 )
 /** Spectrum styles (Android parity): id -> icon/label/sub for the picker. */
@@ -1282,7 +1282,7 @@ class App {
     var playlistLink = ""
     val playlistThumbs = HashMap<String, BufferedImage>()
     var spotifyClientId = ""
-    var aiBase = ""; var aiModel = ""; var aiKey = ""; var rememberKey = false
+    var aiBase = ""; var aiModel = ""; var aiKey = ""; var rememberKey = false; var zhipuKey = ""
     var aiProviderId = "custom"
     var communitySection = 0
     var communityThreadId: String? = null
@@ -1340,7 +1340,7 @@ class App {
                     footageCredits = List(n) { style.footageCredits.getOrNull(idx) ?: "" })
             }
         }
-        return style.copy(template = 26)
+        return style.copy(template = 35)
     }
     fun templateName() = templateCats.flatMap { it.second }
         .firstOrNull { it.third == style.template }?.second ?: "大封面"
@@ -1409,10 +1409,10 @@ class App {
             aiProviderId = s("aiProvider", "custom")
             communityApiBase = s("communityApiBase", COMMUNITY_DEFAULT_BASE)
             rememberKey = b("rememberKey", false)
-            if (rememberKey) aiKey = s("aiKey", "")
+            if (rememberKey) { aiKey = s("aiKey", ""); zhipuKey = s("zhipuKey", "") }
             linkText = s("linkText", ""); playlistLink = s("playlistLink", "")
             style = style.copy(
-                template = i("template", 0).takeIf { it in 0..25 || it in 27..33 } ?: 0,
+                template = i("template", 0).takeIf { it in 0..25 || it in 27..36 } ?: 0,
                 layout = i("layout", 0), aspect = i("aspect", 0),
                 vertical = i("aspect", 0) == 1 || i("aspect", 0) == 3,
                 align = i("align", 0), transFirst = b("transFirst", false),
@@ -1422,7 +1422,7 @@ class App {
                 showSpectrum = b("showSpectrum", true),
                 spectrumStyle = i("spectrumStyle", 0).coerceIn(0, 7),
                 showIntroDots = b("showIntroDots", true),
-                showTonearm = b("showTonearm", false),
+                showTonearm = false, showIntroCard = b("showIntroCard", false), introCardSec = f("introCardSec", 3f),
                 liquefy = b("liquefy", false), grain = b("grain", false),
                 watermark = s("watermark", "@hANDs_dB"), hook = s("hook", ""),
                 fontFamily = i("fontFamily", 0), coverLayout = i("coverLayout", 0),
@@ -1452,7 +1452,7 @@ class App {
         put("aiBaseUrl", aiBase); put("aiModel", aiModel); put("aiProvider", aiProviderId)
         put("communityApiBase", communityApiBase)
         put("rememberKey", rememberKey)
-        if (rememberKey) put("aiKey", aiKey)
+        if (rememberKey) { put("aiKey", aiKey); put("zhipuKey", zhipuKey) }
         put("linkText", linkText); put("playlistLink", playlistLink)
         put("template", style.template); put("layout", style.layout)
         put("aspect", style.aspect); put("align", style.align)
@@ -1461,7 +1461,7 @@ class App {
         put("showTrans", style.showTrans); put("karaoke", style.karaoke)
         put("showSpectrum", style.showSpectrum); put("spectrumStyle", style.spectrumStyle)
         put("showIntroDots", style.showIntroDots)
-        put("showTonearm", style.showTonearm)
+        put("showTonearm", false); put("showIntroCard", style.showIntroCard); put("introCardSec", style.introCardSec.toDouble())
         put("liquefy", style.liquefy); put("grain", style.grain)
         put("watermark", style.watermark); put("hook", style.hook)
         put("fontFamily", style.fontFamily); put("coverLayout", style.coverLayout)
@@ -2847,7 +2847,7 @@ class App {
                         transFirst = st["transFirst"] as? Boolean ?: false,
                         aspect = st.optDouble("aspect").toInt(),
                         karaoke = st["karaoke"] as? Boolean ?: false,
-                        template = st.optDouble("template").toInt().takeIf { it in 0..25 || it in 27..33 } ?: 0,
+                        template = st.optDouble("template").toInt().takeIf { it in 0..25 || it in 27..36 } ?: 0,
                         fontFamily = st.optDouble("fontFamily").toInt())
                     transSource = transCoverage(song)
                     saveProps()
@@ -3274,72 +3274,86 @@ class App {
                 saveProps(); rebuildControl(); transitionPreview(); refreshEstimate()
             })
             if (aiMv) {
-                c.add(fieldLabel("实景素材"))
-                c.add(Segmented(listOf("逐句混剪", "单图模式"), if (style.footageSingle) 1 else 0) { i ->
-                    val single = i == 1
-                    if (single != style.footageSingle) {
-                        style = style.copy(footageSingle = single); saveProps()
-                        transitionPreview()
-                        status(if (single) "单图模式：点「找实景素材」开始" else "逐句混剪：点「找实景素材」开始")
+                c.add(fieldLabel("夜海 AI 全自动"))
+                c.add(wrapLabel("一套固定模板，全自动生成：背景动画按每句歌词意境切场景色调与元素、按曲风能量控制推镜/涟漪/辉光，转场卡底鼓；左上歌名、右上 BPM、右侧计数随拍跳变、中文大字幕逐句卡点高亮、底部三组分频 dB HUD + 波形段落线。离线程序化动画，不用等找图。选歌、传音频，点下面一键生成，预览满意直接导出（默认 2K60）。"))
+                c.add(Box.createVerticalStrut(8))
+                c.add(FlatButton("✦ 一键全自动生成", true) {
+                    if (song.title.isEmpty() && song.cues.isEmpty()) status("先在第 1 步粘链接生成歌曲，再传本地音频")
+                    else {
+                        val topAnim = animLibraryRanked(song).firstOrNull()
+                        style = style.copy(template = topAnim?.first?.template ?: 35,
+                            animEffect = (topAnim?.first?.state ?: 0) + 1,
+                            aspect = 0, vertical = false,
+                            showTrans = true, showSpectrum = true, footageStyle = "夜海 AI 全自动")
+                        res = 1440; fps = 60; saveProps(); rebuildControl(); transitionPreview()
+                        status("已全自动生成：≈${seaEstBpm(song)} BPM · ${song.cues.size} 句歌词逐句驱动背景 · 预览中，满意点导出")
                     }
                 })
                 c.add(Box.createVerticalStrut(8))
-                c.add(wrapLabel(if (style.footageSingle)
-                    "单图模式：一张真实图片铺满全曲，画面慢慢漂移，歌词逐句走。AI 只分析关键词，绝不生成图片。"
-                    else "逐句按歌词情绪/含义配真实视频/GIF/图片（一句一个，循环播放，Wikimedia Commons / " +
-                    "Openverse 免费授权），AI 只负责分析关键词，绝不生成图片。当前 " +
-                    "${style.footageImages.size} 张" +
-                    if (style.footageCredits.isNotEmpty()) "，来源已标注（画面上也有署名）。" else "。"))
-                c.add(fieldLabel("转场"))
-                c.add(Segmented(footageTransitions, style.footageTransition) { i ->
-                    style = style.copy(footageTransition = i); saveProps(); transitionPreview()
-                    status("转场：${footageTransitions[i]}")
-                })
+                c.add(wrapLabel("每首歌变的只有背景动画与数值/字幕内容，版式固定。实景配图已下线。", 12f))
+                c.add(fieldLabel("动画素材库（按封面适合度排序）"))
+                c.add(wrapLabel("适合度看主色和谐、明暗对比、纹理类型、复杂度不打架、主体不遮挡；换歌换封面自动重排，点一个手动套用，一键全自动用最高分。", 12f))
+                val ranked = animLibraryRanked(song)
+                ranked.take(6).forEachIndexed { i, (entry, score) ->
+                    c.add(rowOf(SmallButton(
+                        (if (i == 0) "★推荐 " else "") + "${entry.name} · 适合度 $score") {
+                        style = style.copy(template = entry.template, animEffect = entry.state + 1, showIntroCard = entry.template == 36 || style.showIntroCard,
+                            aspect = 0, vertical = false, showTrans = true, showSpectrum = true)
+                        saveProps(); transitionPreview()
+                        status("已套用动画「${entry.name}」（适合度 $score）：${entry.desc}")
+                    }))
+                }
+                var cogCancelled = false
                 c.add(rowOf(
-                    SmallButton("找实景素材") {
-                        if (song.title.isEmpty()) status("先在第 1 步生成歌曲")
-                        else ensureRealFootage()
-                    },
-                    SmallButton("换一批素材") {
-                        if (song.title.isEmpty()) status("先在第 1 步生成歌曲")
+                    SmallButton("AI 生成背景（可选）") {
+                        if (zhipuKey.isBlank()) status("没填智谱 Key：设置 → AI 接口里填；不填就用程序化动画，照样出片")
+                        else if (song.title.isEmpty()) status("先在第 1 步生成歌曲")
                         else {
-                            clearFootageCache()
-                            style = style.copy(footageImages = emptyList(), footageCredits = emptyList(), footageFrames = emptyList())
-                            ensureRealFootage(); transitionPreview()
+                            cogCancelled = false
+                            status("CogVideoX 生成背景中…进度只在本页，可取消")
+                            val songSnap = song; val key = zhipuKey
+                            thread {
+                                try {
+                                    val bytes = CogVideoXProvider.generate(seaBgPrompt(songSnap), key,
+                                        { cogCancelled }) { msg -> SwingUtilities.invokeLater { status(msg) } }
+                                    if (bytes == null) return@thread
+                                    val dir = java.io.File(System.getProperty("user.home"), ".handsdb/cogvideo")
+                                    dir.mkdirs()
+                                    val mp4 = java.io.File(dir, "bg.mp4"); mp4.writeBytes(bytes)
+                                    val frames = mutableListOf<java.awt.image.BufferedImage>()
+                                    val ff = listOf("ffmpeg", "ffmpeg.exe").firstOrNull {
+                                        try { ProcessBuilder(it, "-version").start().waitFor() == 0 }
+                                        catch (e: Exception) { false } }
+                                    if (ff != null) {
+                                        ProcessBuilder(ff, "-y", "-i", mp4.absolutePath, "-vf", "fps=5,scale=1280:-2",
+                                            java.io.File(dir, "f%03d.png").absolutePath)
+                                            .redirectErrorStream(true).start().waitFor()
+                                        dir.listFiles { f -> f.name.startsWith("f") && f.name.endsWith(".png") }
+                                            ?.sortedBy { it.name }?.take(90)?.forEach { f ->
+                                                javax.imageio.ImageIO.read(f)?.let { frames.add(it) } }
+                                    }
+                                    SwingUtilities.invokeLater {
+                                        if (frames.isNotEmpty()) {
+                                            style = style.copy(template = 35, aspect = 0, vertical = false,
+                                                footageImages = frames, footageFrames = listOf(frames))
+                                            saveProps(); transitionPreview()
+                                            status("AI 背景已生成（${frames.size} 帧循环溶接），预览中，满意点导出")
+                                        } else status("AI 背景抽帧失败（需 ffmpeg），已降级程序化动画")
+                                    }
+                                } catch (e: Exception) {
+                                    SwingUtilities.invokeLater {
+                                        status("AI 背景生成失败（${e.message}），已降级程序化动画") }
+                                }
+                            }
                         }
                     },
-                    SmallButton("素材来源") { showCredits() }))
-                c.add(fieldLabel("素材风格"))
-                val presetRow1 = rowOf(); val presetRow2 = rowOf()
-                footagePresets.forEachIndexed { idx, preset ->
-                    val btn = SmallButton(if (style.footageStyle == preset) "✓ $preset" else preset) {
-                        applyFootageStyle(preset)
-                    }
-                    if (idx < 4) presetRow1.add(btn) else presetRow2.add(btn)
-                }
-                c.add(presetRow1); c.add(presetRow2)
-                val styleEt = FlatField("自定义风格，如：老城区黄昏 / desert road",
-                    if (style.footageStyle in footagePresets) "" else style.footageStyle)
-                c.add(Box.createVerticalStrut(8)); c.add(styleEt)
-                c.add(rowOf(SmallButton("应用自定义风格") {
-                    applyFootageStyle(styleEt.text.trim())
-                }))
-                c.add(fieldLabel("AI 指令"))
-                val cmdEt = FlatField("只认 MV 制作指令，如：换海边素材 / 字幕大一点 / 导出", "")
-                cmdEt.addActionListener { runMvCommand(cmdEt.text); cmdEt.text = "" }
-                c.add(cmdEt); c.add(Box.createVerticalStrut(8))
-                c.add(FlatButton("执行指令", true) {
-                    runMvCommand(cmdEt.text); cmdEt.text = ""
-                })
-                c.add(Box.createVerticalStrut(8))
-                c.add(wrapLabel("可说：换一批素材、夜景风格、复古一点、字幕大一点、关频谱、" +
-                    "横屏/竖屏、水印 @xxx、歌词提前、素材来源、播放、导出。其他问题这里不回答。", 12f))
+                    SmallButton("取消生成") { cogCancelled = true; status("正在取消…") }))
             } else {
                 c.add(fieldLabel("版式"))
                 c.add(Segmented(listOf("大封面", "黑胶", "居中字幕"), style.layout) { i ->
                     style = style.copy(layout = i); saveProps(); transitionPreview()
                 })
-                c.add(PickerEntry("▦", "视频模板", templateName(), "全部模板 0-33") {
+                c.add(PickerEntry("▦", "视频模板", templateName(), "全部模板") {
                     showTemplatePicker(it)
                 })
                 c.add(PickerEntry("✥", "自定义模板编辑器", "拖动排版", "拖封面 / 标题 / 歌词块，保存为自定义版式") {
@@ -3383,8 +3397,8 @@ class App {
                     style = style.copy(karaoke = v); saveProps(); updatePreview() }),
                 Triple("≋", "频谱", style.showSpectrum to { v: Boolean ->
                     style = style.copy(showSpectrum = v); saveProps(); updatePreview() }),
-                Triple("◉", "唱臂", style.showTonearm to { v: Boolean ->
-                    style = style.copy(showTonearm = v); saveProps(); updatePreview() }),
+                Triple("▣", "片头", style.showIntroCard to { v: Boolean ->
+                    style = style.copy(showIntroCard = v); saveProps(); updatePreview() }),
                 Triple("◍", "液化", style.liquefy to { v: Boolean ->
                     style = style.copy(liquefy = v); saveProps(); updatePreview() }),
                 Triple("✦", "胶片", style.grain to { v: Boolean ->
@@ -3397,6 +3411,9 @@ class App {
                     style = style.copy(showIntroDots = v); saveProps(); updatePreview() })
             )))
             c.add(Box.createVerticalStrut(6))
+            c.add(SliderRow("片头时长", style.introCardSec, 1f, 6f, { "%.1f 秒".format(it) }) { v ->
+                style = style.copy(introCardSec = v); saveProps(); updatePreview()
+            })
             c.add(SliderRow("片头淡入", fadeInSec, 0f, 3f, { "%.1f 秒".format(it) }) { v ->
                 fadeInSec = v; saveProps()
             })
@@ -4000,6 +4017,23 @@ class App {
                         aiKey = ""; keyEt.text = ""; saveProps()
                         status("AI Key 已清除，回到免费接口")
                     }))
+                c.add(fieldLabel("智谱 CogVideoX-Flash（可选，免费生视频）"))
+                c.add(wrapLabel("AI MV 夜海全自动默认用离线程序化动画，永远能出片。填自己的智谱 API Key 后，可选让 CogVideoX-Flash 按歌词意境生成背景片段；Key 只存本机（勾选记住 Key 才落盘），不上传社区、不进仓库。申请入口：open.bigmodel.cn（控制台 → API Keys）。免费政策可能变化，失败/限流自动降级程序化动画。"))
+                val zhipuEt = FlatPassword(
+                    if (zhipuKey.isNotEmpty()) "已保存（输入新 Key 可替换）" else "智谱 API Key", "")
+                c.add(zhipuEt); c.gap(8)
+                c.add(rowOf(
+                    SmallButton("保存智谱 Key") {
+                        val k = String(zhipuEt.password).trim()
+                        if (k.isNotEmpty()) zhipuKey = k
+                        saveProps()
+                        status(if (zhipuKey.isNotEmpty()) "智谱 Key 已保存（本机）" else "未填智谱 Key，AI MV 用程序化动画")
+                    },
+                    SmallButton("打开申请入口") {
+                        try { java.awt.Desktop.getDesktop().browse(java.net.URI("https://open.bigmodel.cn/")) }
+                        catch (e: Exception) { status("打开失败，请手动访问 open.bigmodel.cn") }
+                    },
+                    SmallButton("清除") { zhipuKey = ""; saveProps(); status("智谱 Key 已清除") }))
                 col.add(c)
             }
             "draft" -> {
@@ -4281,6 +4315,18 @@ fun main(args: Array<String>) {
             app.style.copy(template = 34, vertical = true, aspect = 1), null, 1f)
         npg.dispose()
         ImageIO.write(nightP, "png", File(outDir, "desktop-frame-night-portrait.png"))
+        val sea = BufferedImage(1920, 1080, BufferedImage.TYPE_INT_RGB)
+        val sg = sea.createGraphics()
+        drawFrame(sg, 1920, 1080, app.song, 9.5, 0.0,
+            app.style.copy(template = 35), null, 1f)
+        sg.dispose()
+        ImageIO.write(sea, "png", File(outDir, "desktop-frame-sea.png"))
+        for ((name, tt) in listOf("desktop-frame-card-intro.png" to 1.5, "desktop-frame-card.png" to 20.0)) {
+            val img = BufferedImage(1920, 1080, BufferedImage.TYPE_INT_RGB)
+            val gg = img.createGraphics()
+            drawFrame(gg, 1920, 1080, app.song, tt, 0.0, app.style.copy(template = 36, showIntroCard = true), null, 1f)
+            gg.dispose(); ImageIO.write(img, "png", File(outDir, name))
+        }
         println("screenshots written to ${outDir.absolutePath}")
         kotlin.system.exitProcess(0)
     }

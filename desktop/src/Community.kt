@@ -665,6 +665,38 @@ private fun App.officialMarketCard(): JPanel {
     return card
 }
 
+
+private fun App.officialSeaCard(): JPanel {
+    val card = CardPanel()
+    card.add(flatLabel("hANDs#dB 官方 · 模板市场置顶", 12.5f, false, true)); card.gap(4)
+    card.add(flatLabel("夜海 dB", 17.5f, true)); card.gap(4)
+    card.add(wrapLabel("全自动风格模板：程序化夜海/满月/星空/纸船涟漪背景按歌词意境与曲风能量演化，左上歌名、右上 BPM、右侧计数随拍跳变、中文大字幕卡点高亮、底部三组分频 dB HUD + 波形段落线。AI MV 页一键全自动生成就是它。", 14f, muted = false)); card.gap(6)
+    card.add(wrapLabel("官方 · 夜海 · phonk · 全自动 · 16:9", 12.5f)); card.gap(10)
+    card.add(rowOf(SmallButton("应用模板") {
+        style = style.copy(template = 35, spectrumStyle = 2, aspect = 0, vertical = false,
+            showTrans = true, showSpectrum = true, showIntroDots = false)
+        saveProps(); switchTab(0); transitionPreview()
+        status("已应用「夜海 dB」，去生成页看预览")
+    }))
+    return card
+}
+
+
+private fun App.officialPurpleCard(): JPanel {
+    val card = CardPanel()
+    card.add(flatLabel("hANDs#dB 官方 · 模板市场置顶", 12.5f, false, true)); card.gap(4)
+    card.add(flatLabel("紫夜卡片", 17.5f, true)); card.gap(4)
+    card.add(wrapLabel("片头：紫色模糊噪点 + 中央方形封面卡 + BPM + 大写粗体歌名；3 秒切骨架版式，背景单卡/网格墙亮行/叠卡三态，右侧底鼓计数、结构解说字幕、dB HUD + 段落时间线。封面自动分析选效，浅色像素封面自动切浅底针脚扩散。", 14f, muted = false)); card.gap(6)
+    card.add(wrapLabel("官方 · 片头 · 封面卡 · phonk · 16:9", 12.5f)); card.gap(10)
+    card.add(rowOf(SmallButton("应用模板") {
+        style = style.copy(template = 36, aspect = 0, vertical = false,
+            showTrans = true, showSpectrum = true, showIntroDots = false)
+        saveProps(); switchTab(0); transitionPreview()
+        status("已应用「紫夜卡片」，去生成页看预览（片头在 0-3 秒）")
+    }))
+    return card
+}
+
 fun App.buildCommunityCenter(): JComponent {
     val store = communityStore()
     val col = ScrollablePanel().apply {
@@ -679,6 +711,8 @@ fun App.buildCommunityCenter(): JComponent {
     col.add(Box.createVerticalStrut(14))
     when (communitySection) {
         0 -> { // 广场
+            col.add(officialPurpleCard()); col.add(Box.createVerticalStrut(12))
+            col.add(officialSeaCard()); col.add(Box.createVerticalStrut(12))
             col.add(officialMarketCard()); col.add(Box.createVerticalStrut(12))
             col.add(commFunCard()); col.add(Box.createVerticalStrut(12))
             if (store.posts.isEmpty()) col.add(wrapLabel("广场还空着，去右边发第一条动态。"))
