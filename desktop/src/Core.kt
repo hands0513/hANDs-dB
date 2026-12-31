@@ -362,10 +362,57 @@ private fun fmtT(t: Double, srt: Boolean): String {
     return if (srt) "%02d:%02d:%02d,%03d".format(h, m, s, milli)
     else "%02d:%02d.%02d".format(h * 60 + m, s, milli / 10)
 }
-fun exportSRT(cues: List<Cue>, offset: Double): String {
+
+/** Trim （剪切）: keep only [start, end) of the source timeline. Lyrics whose
+ *  span does not overlap the kept range disappear; overlapping lines/words are
+ *  shifted so the kept segment starts at 0. Duration follows the kept range. */
+data class TrimRange(val start: Double, val end: Double) {
+    val duration: Double get() = maxOf(0.0, end - start)
+}
+fun trimRange(fullDuration: Double, startSec: Double, endSec: Double): TrimRange {
+    val full = fullDuration.coerceAtLeast(0.0)
+    if (full <= 0.0) return TrimRange(0.0, 0.0)
+    var start = startSec.coerceIn(0.0, maxOf(0.0, full - 0.1))
+    var end = if (endSec <= 0.0 || endSec >= full) full else endSec
+    end = end.coerceIn(0.1, full)
+    if (end - start < 0.1) { // keep at least 0.1s, prefer moving start back
+        start = maxOf(0.0, end - 0.1)
+        if (end - start < 0.1) end = minOf(full, start + 0.1)
+    }
+    return TrimRange(start, end)
+}
+fun trimmedCues(cues: List<Cue>, range: TrimRange, fullDuration: Double,
+                offset: Double = 0.0): MutableList<Cue> {
+    val out = mutableListOf<Cue>()
+    cues.forEachIndexed { i, c ->
+        val cueStart = c.t + offset
+        val nextStart = cues.getOrNull(i + 1)?.let { it.t + offset }
+        val cueEnd = when {
+            nextStart != null && nextStart > cueStart -> nextStart
+            fullDuration > cueStart -> minOf(fullDuration, cueStart + 4.0)
+            else -> cueStart + 4.0
+        }
+        if (cueEnd <= range.start || cueStart >= range.end) return@forEachIndexed
+        val words = c.words.mapNotNull { w ->
+            val ws = w.start + offset; val we = w.end + offset
+            if (we <= range.start || ws >= range.end) null
+            else Word(w.text, maxOf(0.0, ws - range.start),
+                minOf(range.duration, maxOf(maxOf(0.0, ws - range.start), we - range.start)))
+        }
+        out += Cue(maxOf(0.0, cueStart - range.start), c.en, c.zh, words)
+    }
+    return out
+}
+fun trimmedSong(song: Song, range: TrimRange, fullDuration: Double,
+                offset: Double = 0.0): Song =
+    song.copy(duration = range.duration,
+        cues = trimmedCues(song.cues, range, fullDuration, offset))
+
+fun exportSRT(cues: List<Cue>, offset: Double, maxDuration: Double = 0.0): String {
     val sb = StringBuilder()
     cues.forEachIndexed { i, c ->
-        val end = cues.getOrNull(i + 1)?.t ?: c.t + 4
+        var end = cues.getOrNull(i + 1)?.t ?: c.t + 4
+        if (maxDuration > 0) end = minOf(end, maxDuration - offset)
         sb.append("${i + 1}\n${fmtT(c.t + offset, true)} --> ${fmtT(end + offset, true)}\n${c.en}\n")
         if (c.zh.isNotEmpty()) sb.append("${c.zh}\n")
         sb.append("\n")

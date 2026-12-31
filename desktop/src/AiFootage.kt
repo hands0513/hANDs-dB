@@ -112,9 +112,90 @@ fun footageStyleKeywords(style: String): String = when {
     style.contains("黑白") || style.contains("极简") -> "minimal architecture"
     style.contains("森林") || style.contains("晨雾") -> "forest fog"
     style.contains("天台") || style.contains("城市") -> "city skyline rooftop"
+    style.contains("人像") || style.contains("写真") || style.contains("肖像") -> "portrait person photography"
+    style.contains("动漫") || style.contains("动画") || style.contains("二次元") -> "anime illustration ukiyo-e"
+    style.contains("街头") || style.contains("纪实") -> "street photography people"
+    style.contains("建筑") || style.contains("空间") -> "architecture building interior"
+    style.contains("自然") || style.contains("风光") -> "nature landscape scenery"
+    style.contains("抽象") || style.contains("纹理") -> "abstract texture pattern"
+    style.contains("赛博") -> "cyberpunk neon futuristic city"
+    style.contains("水墨") || style.contains("国风") -> "chinese ink painting landscape"
+    style.contains("油画") || style.contains("艺术") -> "oil painting art"
+    style.contains("海报") -> "vintage poster art"
+    style.contains("星空") || style.contains("宇宙") -> "nebula stars galaxy"
+    style.contains("美食") -> "food photography"
+    style.contains("动物") || style.contains("猫") -> "animal cat photography"
     style.isNotBlank() && style.all { it.code < 128 } -> style.trim()
     else -> ""
 }
+
+
+/** Extra REAL asset sites (no key, free license only, never generated):
+ *  NASA (public domain), Met Open Access (CC0), Library of Congress
+ *  (unrestricted). Portrait/anime/art/vintage styles route here. */
+private fun nasaFootage(kw: String): Footage? {
+    val url = "https://images-api.nasa.gov/search?q=" + enc(kw) + "&media_type=image&page_size=6"
+    val items = Json.parse(httpText(url)).asObj()?.get("collection").asObj()
+        ?.get("items").asArr() ?: return null
+    for (v in items) {
+        val item = v.asObj() ?: continue
+        val data = item.get("data").asArr()?.firstOrNull().asObj()
+        val link = item.get("links").asArr()?.firstOrNull().asObj().optString("href")
+        if (link.isEmpty()) continue
+        val img = loadImage(link) ?: continue
+        if (img.width < 480) continue
+        return Footage(img, "NASA Image Library · ${data.optString("title").ifEmpty { kw }} · " +
+            "${data.optString("center").ifEmpty { "NASA" }} · Public domain · https://images.nasa.gov")
+    }
+    return null
+}
+private fun metFootage(kw: String): Footage? {
+    val search = "https://collectionapi.metmuseum.org/public/collection/v1.1/search" +
+        "?hasImages=true&limit=6&q=" + enc(kw)
+    val ids = Json.parse(httpText(search)).asObj()?.get("objectIDs").asArr() ?: return null
+    for (v in ids.take(6)) {
+        val id = (v as? Number)?.toInt() ?: continue
+        val o = Json.parse(httpText(
+            "https://collectionapi.metmuseum.org/public/collection/v1/objects/$id")).asObj() ?: continue
+        if (o["isPublicDomain"] != true) continue
+        val imgUrl = o.optString("primaryImageSmall").ifEmpty { o.optString("primaryImage") }
+        if (imgUrl.isEmpty()) continue
+        val img = loadImage(imgUrl) ?: continue
+        if (img.width < 480) continue
+        return Footage(img, "Met Museum Open Access · ${o.optString("title")} · " +
+            "${o.optString("artistDisplayName").ifEmpty { "Unknown" }} · CC0 · ${o.optString("objectURL")}")
+    }
+    return null
+}
+private fun locFootage(kw: String): Footage? {
+    val url = "https://www.loc.gov/photos/?q=" + enc(kw) + "&fo=json&c=6"
+    val results = Json.parse(httpText(url)).asObj()?.get("results").asArr() ?: return null
+    for (v in results) {
+        val o = v.asObj() ?: continue
+        if (o["access_restricted"] == true && o["unrestricted"] != true) continue
+        val thumb = o.get("image_url").asArr()?.firstOrNull() as? String ?: continue
+        val large = thumb.substringBefore("#").replace("_150px.jpg", "r.jpg")
+        val img = loadImage(large) ?: continue
+        if (img.width < 480) continue
+        return Footage(img, "Library of Congress · ${o.optString("title")} · " +
+            "Public domain / unrestricted · ${o.optString("url")}")
+    }
+    return null
+}
+private fun extraFootage(kw: String, styleHint: String): Footage? {
+    val st = styleHint + " " + kw
+    val order: List<(String) -> Footage?> = when {
+        listOf("动漫","水墨","油画","海报","艺术","anime","ink","painting","poster")
+            .any { st.contains(it, true) } -> listOf(::metFootage, ::nasaFootage, ::locFootage)
+        listOf("复古","胶片","街头","人像","写真","vintage","street","portrait")
+            .any { st.contains(it, true) } -> listOf(::locFootage, ::metFootage, ::nasaFootage)
+        else -> listOf(::nasaFootage, ::metFootage, ::locFootage)
+    }
+    for (fn in order) try { fn(kw)?.let { return it } } catch (_: Exception) {}
+    return null
+}
+private fun extraFootageList(kw: String, styleHint: String, limit: Int): List<Footage> =
+    listOfNotNull(extraFootage(kw, styleHint)).take(limit)
 
 private fun licenseOk(name: String): Boolean {
     val n = name.lowercase()
@@ -237,6 +318,7 @@ fun realFootageImages(song: Song, cacheDir: File?, ai: AiConfig? = null,
         onProgress("找实景素材 ${i + 1}/$sections：$kw")
         val hit = try { wikimediaFootage(kw, video = false) } catch (_: Exception) { null }
             ?: try { openverseFootage(kw) } catch (_: Exception) { null }
+            ?: extraFootage(kw, styleHint)
             ?: try { wikimediaFootage(kw, video = true) } catch (_: Exception) { null }
             ?: try { wikimediaFootage(fallbackKw[i % fallbackKw.size], video = false) } catch (_: Exception) { null }
         if (hit != null) {
@@ -387,6 +469,7 @@ fun realFootagePerLine(song: Song, cacheDir: File?, ai: AiConfig? = null,
             if (hits.size < need) hits = hits +
                 (try { wikimediaFootageList(kw, video = false, limit = need - hits.size) } catch (_: Exception) { emptyList() })
                     .ifEmpty { try { openverseFootageList(kw, limit = need - hits.size) } catch (_: Exception) { emptyList() } }
+                    .ifEmpty { extraFootageList(kw, styleHint, need - hits.size) }
             if (hits.isEmpty()) hits =
                 try { wikimediaFootageList(fallbackScenes[idxs[0].mod(fallbackScenes.size)], video = false, limit = need) } catch (_: Exception) { emptyList() }
             idxs.forEachIndexed { j, i ->

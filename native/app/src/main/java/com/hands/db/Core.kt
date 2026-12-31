@@ -326,10 +326,57 @@ private fun fmtT(t: Double, srt: Boolean): String {
     return if (srt) "%02d:%02d:%02d,%03d".format(h, m, s, milli)
     else "%02d:%02d.%02d".format(h * 60 + m, s, milli / 10)
 }
-fun exportSRT(cues: List<Cue>, offset: Double): String {
+
+/** Trim （剪切）: keep only [start, end) of the source timeline. Lyrics whose
+ *  span does not overlap the kept range disappear; overlapping lines/words are
+ *  shifted so the kept segment starts at 0. Duration follows the kept range. */
+data class TrimRange(val start: Double, val end: Double) {
+    val duration: Double get() = maxOf(0.0, end - start)
+}
+fun trimRange(fullDuration: Double, startSec: Double, endSec: Double): TrimRange {
+    val full = fullDuration.coerceAtLeast(0.0)
+    if (full <= 0.0) return TrimRange(0.0, 0.0)
+    var start = startSec.coerceIn(0.0, maxOf(0.0, full - 0.1))
+    var end = if (endSec <= 0.0 || endSec >= full) full else endSec
+    end = end.coerceIn(0.1, full)
+    if (end - start < 0.1) { // keep at least 0.1s, prefer moving start back
+        start = maxOf(0.0, end - 0.1)
+        if (end - start < 0.1) end = minOf(full, start + 0.1)
+    }
+    return TrimRange(start, end)
+}
+fun trimmedCues(cues: List<Cue>, range: TrimRange, fullDuration: Double,
+                offset: Double = 0.0): MutableList<Cue> {
+    val out = mutableListOf<Cue>()
+    cues.forEachIndexed { i, c ->
+        val cueStart = c.t + offset
+        val nextStart = cues.getOrNull(i + 1)?.let { it.t + offset }
+        val cueEnd = when {
+            nextStart != null && nextStart > cueStart -> nextStart
+            fullDuration > cueStart -> minOf(fullDuration, cueStart + 4.0)
+            else -> cueStart + 4.0
+        }
+        if (cueEnd <= range.start || cueStart >= range.end) return@forEachIndexed
+        val words = c.words.mapNotNull { w ->
+            val ws = w.start + offset; val we = w.end + offset
+            if (we <= range.start || ws >= range.end) null
+            else Word(w.text, maxOf(0.0, ws - range.start),
+                minOf(range.duration, maxOf(maxOf(0.0, ws - range.start), we - range.start)))
+        }
+        out += Cue(maxOf(0.0, cueStart - range.start), c.en, c.zh, words)
+    }
+    return out
+}
+fun trimmedSong(song: Song, range: TrimRange, fullDuration: Double,
+                offset: Double = 0.0): Song =
+    song.copy(duration = range.duration,
+        cues = trimmedCues(song.cues, range, fullDuration, offset))
+
+fun exportSRT(cues: List<Cue>, offset: Double, maxDuration: Double = 0.0): String {
     val sb = StringBuilder()
     cues.forEachIndexed { i, c ->
-        val end = cues.getOrNull(i + 1)?.t ?: c.t + 4
+        var end = cues.getOrNull(i + 1)?.t ?: c.t + 4
+        if (maxDuration > 0) end = minOf(end, maxDuration - offset)
         sb.append("${i + 1}\n${fmtT(c.t + offset, true)} --> ${fmtT(end + offset, true)}\n${c.en}\n")
         if (c.zh.isNotEmpty()) sb.append("${c.zh}\n")
         sb.append("\n")
@@ -498,6 +545,7 @@ fun pollinationsBg(song: Song): Bitmap? {
  *  from free-license sources that need no API key:
  *   1) Wikimedia Commons (primary, no key) — CC0 / Public domain / CC BY only
  *   2) Openverse (fallback, anonymous, rate-limited) — cc0/pdm/by only
+ *   3) NASA / Met CC0 / Library of Congress — portrait, anime, art, vintage
  *  Pexels/Pixabay APIs require a personal API key, so they are not embedded.
  *  Every item carries a credit line (source · title · author · license · URL)
  *  shown in-app via 素材来源. Cached on disk by song+section. Any failure
@@ -689,6 +737,73 @@ private fun openverseGif(keywords: String): Footage? {
     return null
 }
 
+
+/** Extra REAL asset sites (no key, free license only, never generated):
+ *  NASA Image Library (public domain), Met Museum Open Access (CC0),
+ *  Library of Congress photos (unrestricted only). Routed by style:
+ *  anime/ink/oil/poster/portrait-art -> Met; vintage/street/portrait -> LOC;
+ *  night/space/nature -> NASA; everything else tries all as fallback. */
+private fun nasaFootage(keywords: String): Footage? {
+    val url = "https://images-api.nasa.gov/search?q=${enc(keywords)}&media_type=image&page_size=6"
+    val items = (httpJson(url) as? JSONObject)?.optJSONObject("collection")
+        ?.optJSONArray("items") ?: return null
+    for (i in 0 until items.length()) {
+        val item = items.optJSONObject(i) ?: continue
+        val data = item.optJSONArray("data")?.optJSONObject(0)
+        val link = item.optJSONArray("links")?.optJSONObject(0)?.optString("href") ?: continue
+        val bmp = loadBitmap(link) ?: continue
+        if (bmp.width < 480) continue
+        return Footage(bmp, "NASA Image Library · ${data?.optString("title") ?: keywords} · " +
+            "${data?.optString("center") ?: "NASA"} · Public domain · https://images.nasa.gov")
+    }
+    return null
+}
+private fun metFootage(keywords: String): Footage? {
+    val search = "https://collectionapi.metmuseum.org/public/collection/v1.1/search" +
+        "?hasImages=true&limit=6&q=${enc(keywords)}"
+    val ids = (httpJson(search) as? JSONObject)?.optJSONArray("objectIDs") ?: return null
+    for (i in 0 until minOf(ids.length(), 6)) {
+        val id = ids.optInt(i); if (id <= 0) continue
+        val o = httpJson("https://collectionapi.metmuseum.org/public/collection/v1/objects/$id")
+            as? JSONObject ?: continue
+        if (!o.optBoolean("isPublicDomain")) continue
+        val img = o.optString("primaryImageSmall").ifEmpty { o.optString("primaryImage") }
+        if (img.isEmpty()) continue
+        val bmp = loadBitmap(img) ?: continue
+        if (bmp.width < 480) continue
+        return Footage(bmp, "Met Museum Open Access · ${o.optString("title")} · " +
+            "${o.optString("artistDisplayName").ifEmpty { "Unknown" }} · CC0 · ${o.optString("objectURL")}")
+    }
+    return null
+}
+private fun locFootage(keywords: String): Footage? {
+    val url = "https://www.loc.gov/photos/?q=${enc(keywords)}&fo=json&c=6"
+    val results = (httpJson(url) as? JSONObject)?.optJSONArray("results") ?: return null
+    for (i in 0 until results.length()) {
+        val o = results.optJSONObject(i) ?: continue
+        if (o.optBoolean("access_restricted") && !o.optBoolean("unrestricted")) continue
+        val thumb = o.optJSONArray("image_url")?.optString(0) ?: continue
+        val large = thumb.substringBefore("#").replace("_150px.jpg", "r.jpg")
+        val bmp = loadBitmap(large) ?: continue
+        if (bmp.width < 480) continue
+        return Footage(bmp, "Library of Congress · ${o.optString("title")} · " +
+            "Public domain / unrestricted · ${o.optString("url")}")
+    }
+    return null
+}
+private fun extraFootage(keywords: String, styleHint: String): Footage? {
+    val st = styleHint + " " + keywords
+    val order: List<(String) -> Footage?> = when {
+        listOf("动漫","水墨","油画","海报","艺术","anime","ink","painting","poster").any { st.contains(it, true) } ->
+            listOf(::metFootage, ::nasaFootage, ::locFootage)
+        listOf("复古","胶片","街头","人像","写真","vintage","street","portrait").any { st.contains(it, true) } ->
+            listOf(::locFootage, ::metFootage, ::nasaFootage)
+        else -> listOf(::nasaFootage, ::metFootage, ::locFootage)
+    }
+    for (fn in order) try { fn(keywords)?.let { return it } } catch (_: Exception) {}
+    return null
+}
+
 /** Style preset -> English search keywords (selection) ; grade in Render. */
 fun footageStyleKeywords(style: String): String = when {
     style.contains("夜景") || style.contains("霓虹") -> "neon night city"
@@ -699,6 +814,19 @@ fun footageStyleKeywords(style: String): String = when {
     style.contains("黑白") || style.contains("极简") -> "minimal architecture"
     style.contains("森林") || style.contains("晨雾") -> "forest fog"
     style.contains("天台") || style.contains("城市") -> "city skyline rooftop"
+    style.contains("人像") || style.contains("写真") || style.contains("肖像") -> "portrait person photography"
+    style.contains("动漫") || style.contains("动画") || style.contains("二次元") -> "anime illustration ukiyo-e"
+    style.contains("街头") || style.contains("纪实") -> "street photography people"
+    style.contains("建筑") || style.contains("空间") -> "architecture building interior"
+    style.contains("自然") || style.contains("风光") -> "nature landscape scenery"
+    style.contains("抽象") || style.contains("纹理") -> "abstract texture pattern"
+    style.contains("赛博") -> "cyberpunk neon futuristic city"
+    style.contains("水墨") || style.contains("国风") -> "chinese ink painting landscape"
+    style.contains("油画") || style.contains("艺术") -> "oil painting art"
+    style.contains("海报") -> "vintage poster art"
+    style.contains("星空") || style.contains("宇宙") -> "nebula stars galaxy"
+    style.contains("美食") -> "food photography"
+    style.contains("动物") || style.contains("猫") -> "animal cat photography"
     style.isNotBlank() && style.all { it.code < 128 } -> style.trim()
     else -> ""
 }
@@ -769,6 +897,7 @@ fun realFootageImages(song: Song, cacheDir: File?, ai: AiConfig? = null,
         val kw = moodKeywords(song.title, "")
         val hit = try { wikimediaFootage(kw, video = false) } catch (e: Exception) { null }
             ?: try { openverseFootage(kw) } catch (e: Exception) { null }
+            ?: extraFootage(kw, styleHint)
         return listOf(hit?.let { Footage(downscaleFootage(it.bmp), it.credit) })
     }
     fun lineKey(c: Cue) = c.en.trim().lowercase().replace(Regex("[^\\p{L}\\p{N} ]"), "")
@@ -855,8 +984,10 @@ fun realFootageImages(song: Song, cacheDir: File?, ai: AiConfig? = null,
                     else null)
                     ?: try { wikimediaFootage(kw, video = false) } catch (e: Exception) { null }
                     ?: try { openverseFootage(kw) } catch (e: Exception) { null }
+                    ?: extraFootage(kw, styleHint)
                     ?: try { wikimediaFootage(moodKeywords(c.en, c.zh), video = false) }
                        catch (e: Exception) { null }
+                    ?: extraFootage(moodKeywords(c.en, c.zh), styleHint)
                 if (wantMotion && hit?.animated != true) motionBudget.incrementAndGet()
                 if (hit != null) {
                     val scaled = if (hit.animated) hit

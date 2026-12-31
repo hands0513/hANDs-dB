@@ -408,6 +408,17 @@ private fun cueProgress(song: Song, idx: Int, t: Double): Double {
 /* Nonlinear motion helpers: every template transition eases, nothing pops. */
 private fun easeOutCubic(x: Double): Double { val t = x.coerceIn(0.0, 1.0); return 1 - (1 - t) * (1 - t) * (1 - t) }
 private fun easeInOut(x: Double): Double { val t = x.coerceIn(0.0, 1.0); return t * t * (3 - 2 * t) }
+/** Smootherstep (quintic): zero velocity+acceleration at both ends — AI MV
+ *  crossfades glide in/out with no visible start/stop. */
+private fun smootherStep(x: Double): Double {
+    val t = x.coerceIn(0.0, 1.0); return t * t * t * (t * (t * 6 - 15) + 10)
+}
+/** Beat-aligned transition length: snap the cue duration to ~0.5s beats
+ *  (120bpm grid) and take one beat, clamped for very short/long lines. */
+private fun beatTransDur(cueDur: Double): Double {
+    val beats = max(1.0, Math.round(cueDur / 0.5).toDouble())
+    return (cueDur / beats).coerceIn(0.45, 0.95)
+}
 /** 0..1 entry progress for the current cue (0.35s ease-out rise/fade). */
 private fun cueEnter(song: Song, idx: Int, time: Double): Double =
     if (idx < 0) 1.0 else easeOutCubic((time - song.cues[idx].t) / 0.35)
@@ -1265,58 +1276,84 @@ private fun drawTemplate(cv: Canvas, w: Int, h: Int, song: Song, time: Double, s
                 val cueEnd = song.cues.getOrNull(idx + 1)?.t
                     ?: if (song.duration > 0) song.duration else cueStart + 4
                 val cueDur = max(0.4, cueEnd - cueStart)
-                val local = ((time - cueStart) / cueDur).coerceIn(0.0, 1.0)
+                // Beat-aligned preload crossfade: the transition is centered
+                // on the lyric boundary (starts half a beat before the line,
+                // 50% exactly on the beat/line change, settles half a beat
+                // after), length snapped to the ~0.5s beat grid. Next image
+                // is preloaded (blur cache warmed) 1.6s ahead so the fade
+                // never waits on decode/blur work.
+                val transDur = beatTransDur(cueDur)
+                val nextStart = song.cues.getOrNull(idx + 1)?.t
+                if (nextStart != null && nextStart - time < 1.6) {
+                    imgAt(idx + 1)?.let { blurredFootage(frameOf(it)) } // preload warm
+                }
+                val targetIdx: Int
+                val tp: Double
+                when {
+                    nextStart != null && time >= nextStart - transDur / 2 -> {
+                        targetIdx = idx + 1
+                        tp = ((time - (nextStart - transDur / 2)) / transDur).coerceIn(0.0, 1.0)
+                    }
+                    idx > 0 && time < cueStart + transDur / 2 -> {
+                        targetIdx = idx
+                        tp = ((time - (cueStart - transDur / 2)) / transDur).coerceIn(0.0, 1.0)
+                    }
+                    else -> { targetIdx = max(0, idx); tp = 1.0 }
+                }
+                val targetF = imgAt(targetIdx) ?: curF
+                val target = targetF?.let { frameOf(it) } ?: cur
+                val targetStart = song.cues.getOrNull(targetIdx)?.t ?: cueStart
+                val targetEnd = song.cues.getOrNull(targetIdx + 1)?.t
+                    ?: if (song.duration > 0) song.duration else targetStart + 4
+                val local = ((time - targetStart) / max(0.4, targetEnd - targetStart)).coerceIn(0.0, 1.0)
                 val ken = easeInOut(local)
-                val dir = if (idx % 2 == 0) 1f else -1f
+                val dir = if (targetIdx % 2 == 0) 1f else -1f
                 val kenZoom = (1.07 + 0.05 * ken).toFloat()
                 val kenPan = ((ken - 0.5) * 24f * u * dir).toFloat()
-                val prevF = if (idx > 0) imgAt(idx - 1) else null
+                val prevF = if (targetIdx > 0) imgAt(targetIdx - 1) else null
                 val prev = prevF?.let { frameOf(it) }
-                val transDur = min(0.85, max(0.25, cueDur * 0.5))
-                val tp = if (idx > 0 && prev != null && prevF !== curF)
-                    ((time - cueStart) / transDur).coerceIn(0.0, 1.0) else 1.0
-                if (tp < 1.0 && prev != null) {
-                    // outgoing line image holds its end-of-line ken-burns state
-                    drawFullImage(cv, prev, w, h, 1.12f, 12f * u * -dir, grade = grade)
-                    val e = easeInOut(tp) // nonlinear for every transition style
+                if (tp < 1.0 && prev != null && prevF !== targetF) {
+                    // outgoing image keeps drifting (no freeze) while fading
+                    val prevStart = song.cues.getOrNull(targetIdx - 1)?.t ?: 0.0
+                    val prevLocal = ((time - prevStart) / max(0.4, targetStart - prevStart)).coerceIn(0.0, 1.15)
+                    val prevKen = easeInOut(min(1.0, prevLocal))
+                    drawFullImage(cv, prev, w, h,
+                        (1.07 + 0.05 * prevKen + 0.02 * tp).toFloat(),
+                        ((prevKen - 0.5) * 24f * u * -dir).toFloat(), grade = grade)
+                    val e = smootherStep(tp)
                     val styleId = if (st.footageTransition in 1..5) st.footageTransition
-                        else (idx % 5) + 1 // auto-rotate through all five
+                        else (targetIdx % 5) + 1 // auto-rotate through all five
                     when (styleId) {
-                        2 -> drawFullImage(cv, cur, w, h,
-                            (1.24 - 0.17 * easeOutCubic(tp)).toFloat(), kenPan,
+                        2 -> drawFullImage(cv, target, w, h,
+                            (1.20 - 0.13 * smootherStep(tp)).toFloat(), kenPan,
                             (255 * e).roundToInt(), grade) // zoom settle
-                        3 -> drawFullImage(cv, cur, w, h,
-                            (1.14 - 0.06 * e).toFloat(),
-                            kenPan + ((1 - e) * 64f * u * dir).toFloat(),
+                        3 -> drawFullImage(cv, target, w, h,
+                            (1.12 - 0.05 * e).toFloat(),
+                            kenPan + ((1 - e) * 48f * u * dir).toFloat(),
                             (255 * e).roundToInt(), grade) // pan in
-                        4 -> { // slide in from the side, soft leading edge
-                            val off = ((1 - e) * w * 0.45f * dir).toFloat()
-                            drawFullImage(cv, cur, w, h, 1.08f, off, 255, grade)
-                            val edgeX = (w - w * 1.08f) / 2 + off + if (dir > 0) 0f else w * 1.08f
-                            p.shader = LinearGradient(edgeX - 40f * u * dir, 0f, edgeX + 6f * u * dir, 0f,
-                                intArrayOf(Color.TRANSPARENT, Color.argb(120, 0, 0, 0)),
-                                floatArrayOf(0f, 1f), Shader.TileMode.CLAMP)
-                            cv.drawRect(min(edgeX - 40f * u, edgeX + 6f * u), 0f,
-                                max(edgeX - 40f * u, edgeX + 6f * u), h.toFloat(), p)
-                            p.shader = null
+                        4 -> { // slide in, crossfaded so the edge never hard-cuts
+                            val off = ((1 - e) * w * 0.30f * dir).toFloat()
+                            drawFullImage(cv, target, w, h, 1.08f, off,
+                                (255 * (0.35 + 0.65 * e)).roundToInt(), grade)
                         }
                         5 -> { // blur dissolve: blurred incoming first, sharp resolves late
-                            drawFullImage(cv, blurredFootage(cur), w, h, 1.10f, kenPan,
+                            drawFullImage(cv, blurredFootage(target), w, h, 1.10f, kenPan,
                                 (255 * e).roundToInt(), grade)
-                            val sharp = easeInOut(((tp - 0.35) / 0.65).coerceIn(0.0, 1.0))
-                            if (sharp > 0) drawFullImage(cv, cur, w, h, kenZoom, kenPan,
+                            val sharp = smootherStep(((tp - 0.30) / 0.70).coerceIn(0.0, 1.0))
+                            if (sharp > 0) drawFullImage(cv, target, w, h, kenZoom, kenPan,
                                 (255 * sharp).roundToInt(), grade)
                         }
-                        else -> drawFullImage(cv, cur, w, h, kenZoom, kenPan,
-                            (255 * e).roundToInt(), grade) // crossfade
+                        else -> drawFullImage(cv, target, w, h,
+                            kenZoom + (0.03 * (1 - e)).toFloat(), kenPan,
+                            (255 * e).roundToInt(), grade) // preload crossfade
                     }
-                } else if (prev != null && prevF === curF) {
+                } else if (prev != null && prevF === targetF) {
                     // repeated line reuses its image: continuous slow drift, no jump
-                    drawFullImage(cv, cur, w, h,
+                    drawFullImage(cv, target, w, h,
                         (1.08 + 0.03 * sin(time * 0.15)).toFloat(),
                         (sin(time * 0.11) * 16f * u).toFloat(), grade = grade)
                 } else {
-                    drawFullImage(cv, cur, w, h, kenZoom, kenPan, grade = grade)
+                    drawFullImage(cv, target, w, h, kenZoom, kenPan, grade = grade)
                 }
                 // readability gradients; lyrics/title drawn after, never covered
                 p.shader = LinearGradient(0f, 0f, 0f, h * 0.30f,

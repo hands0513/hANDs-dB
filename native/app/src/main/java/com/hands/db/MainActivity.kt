@@ -223,7 +223,52 @@ class MainActivity : Activity() {
     private var accordionExclusive = true // settings toggle, persisted; default on, only 歌曲 open
     private var normalize = true; private var fade = true
     private var fadeInSec = 1f; private var fadeOutSec = 1.5f
-    private var expLenSec = 0; private var expStartSec = 0f
+    // Trim （剪切）: keep [trimStartSec, trimEndSec) of the source; trimEndSec<=0 = to end.
+    // Preview/export/subtitles all follow the kept range; cut lyrics disappear.
+    private var trimStartSec = 0f; private var trimEndSec = 0f
+    private var trimSummaryTv: TextView? = null
+    private var cachedTrimSong: Song? = null; private var cachedTrimKey = ""
+    private fun trimRangeNow(): TrimRange =
+        trimRange(previewDuration(), trimStartSec.toDouble(), trimEndSec.toDouble())
+    private fun isTrimmed(): Boolean {
+        val r = trimRangeNow(); val full = previewDuration()
+        return full > 0 && (r.start > 0.05 || r.end < full - 0.05)
+    }
+    private fun trimmedSongNow(): Song {
+        val r = trimRangeNow(); val full = previewDuration()
+        val key = "${song.title}|${song.cues.size}|${song.cues.firstOrNull()?.t}|" +
+            "${song.cues.lastOrNull()?.t}|${song.cues.sumOf { it.t + it.en.length }}|" +
+            "$full|${r.start}|${r.end}|$offset|${song.cover?.hashCode()}"
+        if (cachedTrimSong == null || key != cachedTrimKey) {
+            cachedTrimSong = trimmedSong(song, r, full, offset.toDouble())
+            cachedTrimKey = key
+        }
+        return cachedTrimSong!!
+    }
+    private fun trimSummaryText(): String {
+        val full = previewDuration(); val r = trimRangeNow()
+        if (full <= 0) return "生成歌曲后可剪切：只保留选中的一段，歌词和时长自动跟随。"
+        val kept = trimmedSongNow().cues.size
+        return if (!isTrimmed()) "全曲 ${fmtTime(full)} · 歌词 ${song.cues.size} 句"
+        else "保留 ${fmtTime(r.start)}–${fmtTime(r.end)} · 共 ${fmtTime(r.duration)}" +
+            " · 歌词 $kept/${song.cues.size} 句（剪掉 ${song.cues.size - kept} 句）"
+    }
+    private fun refreshTrimSummary() { trimSummaryTv?.text = trimSummaryText() }
+    /** Apply a new trim range in place (no rebuild): clamp, keep >=1s when possible,
+     *  pull the playhead inside the kept range and seek the player there. */
+    private fun applyTrim(startSec: Double, endSec: Double) {
+        val full = previewDuration()
+        if (full > 0) {
+            val r = trimRange(full, startSec, endSec)
+            trimStartSec = r.start.toFloat()
+            trimEndSec = if (r.end >= full - 0.05) 0f else r.end.toFloat()
+            playTime = playTime.coerceIn(r.start, maxOf(r.start, r.end - 0.05))
+            player?.seekTo((playTime * 1000).toInt())
+        } else { trimStartSec = startSec.toFloat(); trimEndSec = endSec.toFloat() }
+        cachedTrimSong = null
+        refreshTrimSummary(); refreshPlayUi(); updatePreview(); saveSettings()
+    }
+    private fun resetTrim() { trimStartSec = 0f; trimEndSec = 0f; cachedTrimSong = null }
     private var offset = 0f
     private var whisperTier = 1 // 0 快速 tiny(内置) 1 准确 base(默认) 2 最准 small
     private var player: MediaPlayer? = null
@@ -325,11 +370,12 @@ class MainActivity : Activity() {
     private fun refreshPlayUi() {
         val playing = previewPlaying || (player?.let { try { it.isPlaying } catch (e: Exception) { false } } ?: false)
         playBtn?.text = if (playing) "⏸ 暂停" else "▶ 预览"
-        timeTv?.text = "${fmtTime(playTime)} / ${fmtTime(previewDuration())}"
+        val r = trimRangeNow()
+        timeTv?.text = "${fmtTime(maxOf(0.0, playTime - r.start))} / ${fmtTime(r.duration)}"
         previewWave?.let { it.playT = playTime; it.duration = previewDuration(); it.invalidate() }
         if (!progressScrubbing) {
-            val dur = previewDuration()
-            previewProgress?.progress = if (dur > 0) (playTime / dur).toFloat() else 0f
+            previewProgress?.progress =
+                if (r.duration > 0) ((playTime - r.start) / r.duration).toFloat().coerceIn(0f, 1f) else 0f
         }
     }
 
@@ -366,13 +412,18 @@ class MainActivity : Activity() {
             val playerPlaying = p != null && try { p.isPlaying } catch (e: Exception) { false }
             if (playerPlaying) {
                 playTime = p!!.currentPosition / 1000.0
+                val r = trimRangeNow()
+                if (isTrimmed() && playTime >= r.end - 0.03) {
+                    p.pause(); playTime = r.end; previewPlaying = false
+                }
                 updatePreview(); refreshPlayUi()
                 if (++frameCount % 6 == 0) wave?.let { it.playT = playTime; it.invalidate() }
             } else if (previewPlaying) {
-                val dur = previewDuration()
-                if (dur > 0) {
+                val r = trimRangeNow()
+                if (r.duration > 0) {
+                    if (playTime < r.start) playTime = r.start
                     playTime += dt
-                    if (playTime >= dur) { playTime = dur; previewPlaying = false }
+                    if (playTime >= r.end) { playTime = r.end; previewPlaying = false }
                 }
                 updatePreview(); refreshPlayUi()
                 if (++frameCount % 6 == 0) wave?.let { it.playT = playTime; it.invalidate() }
@@ -800,7 +851,10 @@ class MainActivity : Activity() {
             saveSettings(); resizePreview(); transitionPreview(); status("指令：$msg")
         }
         val presets = listOf("夜景霓虹", "海边日落", "雨天街道", "山野公路",
-            "复古胶片", "黑白极简", "森林晨雾", "城市天台")
+            "复古胶片", "黑白极简", "森林晨雾", "城市天台",
+            "人像写真", "动漫插画", "街头纪实", "建筑空间",
+            "自然风光", "抽象纹理", "赛博朋克", "水墨国风",
+            "油画艺术", "星空宇宙")
         when {
             cmd.contains("导出") || cmd.contains("生成视频") -> { status("指令：导出"); exportVideo() }
             cmd.contains("播放") || cmd.contains("暂停") -> { togglePlay(); done("播放/暂停") }
@@ -1270,11 +1324,15 @@ class MainActivity : Activity() {
         val p = player
         if (p != null) {
             previewPlaying = false
+            val r = trimRangeNow()
             if (p.isPlaying) p.pause() else {
-                if (playTime >= previewDuration() - 0.1) { p.seekTo(0); playTime = 0.0 }; p.start()
+                if (playTime >= r.end - 0.1 || playTime < r.start) {
+                    playTime = r.start; p.seekTo((r.start * 1000).toInt())
+                }; p.start()
             }
         } else {
-            if (!previewPlaying && playTime >= previewDuration() - 0.1) playTime = 0.0
+            val r = trimRangeNow()
+            if (!previewPlaying && (playTime >= r.end - 0.1 || playTime < r.start)) playTime = r.start
             previewPlaying = !previewPlaying
             previewLastMs = SystemClock.elapsedRealtime()
         }
@@ -1288,7 +1346,7 @@ class MainActivity : Activity() {
      *  export always use the real-footage montage (26); the 生成 tab keeps
      *  whatever template was picked there. */
     private fun effectiveStyle(): Style =
-        if (tab == 3) style.copy(template = 26) else style
+        if (tab == 2) style.copy(template = 26) else style
     private fun updatePreview() {
         val pv = preview ?: return
         if (pv.parent == null) return
@@ -1298,7 +1356,7 @@ class MainActivity : Activity() {
             bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888); previewBmp = bmp
         }
         val cv = previewCanvas.apply { setBitmap(bmp) }
-        drawFrame(cv, w, h, song, playTime + offset, effectiveStyle(), spectrumAt(playTime))
+        drawFrame(cv, w, h, trimmedSongNow(), maxOf(0.0, playTime - trimRangeNow().start), effectiveStyle(), spectrumAt(playTime))
         if (pv.drawable == null) pv.setImageBitmap(bmp) else pv.invalidate()
     }
 
@@ -1307,7 +1365,7 @@ class MainActivity : Activity() {
             .putString("pal", pal.name)
             .putInt("customBg", customBg ?: Int.MIN_VALUE).putInt("customCard", customCard ?: Int.MIN_VALUE)
             .putInt("customAccent", customAccent ?: Int.MIN_VALUE).putInt("customButton", customButton ?: Int.MIN_VALUE)
-            .putInt("whisperTier", whisperTier)
+            .putInt("whisperTier", whisperTier).putFloat("trimStartSec", trimStartSec).putFloat("trimEndSec", trimEndSec)
             .putInt("res", res).putInt("fps", fps).putInt("videoBitrateTier", videoBitrateTier).putInt("audioBitrateKbps", audioBitrateKbps).putBoolean("accordionExclusive", accordionExclusive).putBoolean("normalize", normalize).putBoolean("fade", fade)
             .putInt("uiRadius", uiRadius).putBoolean("uiV6", true).putFloat("uiFontScale", uiFontScale)
             .putBoolean("hapticsOn", hapticsOn).putFloat("hapticIntensity", hapticIntensity)
@@ -1332,6 +1390,7 @@ class MainActivity : Activity() {
             customBg = col("customBg"); customCard = col("customCard")
             customAccent = col("customAccent"); customButton = col("customButton")
             whisperTier = sp.getInt("whisperTier", 1).coerceIn(0, 2)
+            trimStartSec = sp.getFloat("trimStartSec", 0f); trimEndSec = sp.getFloat("trimEndSec", 0f)
             res = sp.getInt("res", res); fps = sp.getInt("fps", fps)
             videoBitrateTier = sp.getInt("videoBitrateTier", 1).coerceIn(0,3); audioBitrateKbps = sp.getInt("audioBitrateKbps", 320)
             accordionExclusive = sp.getBoolean("accordionExclusive", true)
@@ -1554,7 +1613,7 @@ class MainActivity : Activity() {
         scroll.addView(content); main.addView(scroll); root.addView(main)
 
         // iOS large title per tab
-        val titles = listOf("生成", "歌单", "封面", "AI MV", "社区", "我的设置")
+        val titles = listOf("生成", "歌单", "AI MV", "社区", "我的设置")
         content.addView(tv("hANDs#dB", 11.5f, true, 120).apply {
             letterSpacing = 0.08f
             layoutParams = LinearLayout.LayoutParams(-2, -2)
@@ -1569,7 +1628,7 @@ class MainActivity : Activity() {
         content.addView(Space(this).apply { layoutParams = LinearLayout.LayoutParams(-1, dp(24)) })
 
         var stickyTopPad = dp(18)
-        if (tab == 0 || tab == 3) { // pinned preview on 生成 and AI MV tabs; cover tab has none
+        if (tab == 0 || tab == 2) { // pinned preview on 生成 and AI MV tabs
             // Pinned preview: video at original size fixed to the top while
             // controls scroll underneath. Progress bar is an embedded overlay
             // inside the video: tap video shows it, idle auto-hides, drag seeks.
@@ -1589,9 +1648,9 @@ class MainActivity : Activity() {
             previewProgress = PreviewProgressView(this).apply {
                 visibility = View.INVISIBLE; alpha = 0f
                 onSeek = { frac ->
-                    val dur = previewDuration()
-                    if (dur > 0) {
-                        playTime = frac * dur
+                    val r = trimRangeNow()
+                    if (r.duration > 0) {
+                        playTime = r.start + frac * r.duration
                         player?.seekTo((playTime * 1000).toInt())
                         previewLastMs = SystemClock.elapsedRealtime()
                         updatePreview()
@@ -1637,7 +1696,7 @@ class MainActivity : Activity() {
         }
 
         currentStickyTopPad = stickyTopPad
-        when (tab) { 0 -> tabGenerate(false); 1 -> tabPlaylist(); 2 -> tabCover(); 3 -> tabGenerate(true); 4 -> tabCommunity(); else -> tabSettings() }
+        when (tab) { 0 -> tabGenerate(false); 1 -> tabPlaylist(); 2 -> tabGenerate(true); 3 -> tabCommunity(); else -> tabSettings() }
 
         // No sticky action: export lives in-flow at the end of the generate flow (section 4).
         // floating solid bottom nav, fully rounded capsule
@@ -1662,11 +1721,11 @@ class MainActivity : Activity() {
             }
             navWrap.addView(blurLayer, FrameLayout.LayoutParams(-1, -1))
         }
-        val nav = NavView(this, listOf("生成", "歌单", "封面", "AI MV", "社区", "我的设置"), tab, accent, textC) { i ->
+        val nav = NavView(this, listOf("生成", "歌单", "AI MV", "社区", "我的设置"), tab, accent, textC) { i ->
             if (tab != i) {
                 tab = i; if (i != 5) settingsPage = null
                 buildUi(animate = true, preserveScroll = false)
-                if (i == 3) ensureRealFootage()
+                if (i == 2) ensureRealFootage()
             }
         }
         navWrap.addView(nav, FrameLayout.LayoutParams(-1, -1))
@@ -1714,10 +1773,9 @@ class MainActivity : Activity() {
     }
     private fun statusText(): String = when {
         song.title.isNotEmpty() -> "${song.title} - ${song.artist} · 歌词 ${song.cues.size} 行 · $transSource"
-        tab == 2 -> "先在生成页生成歌曲，这里只做封面与标题"
         tab == 1 -> "粘贴公开歌单链接，点一首直接生成"
-        tab == 3 -> "实景混剪：按歌词和曲风找真实素材，不生成图片"
-        tab == 4 -> if (comm.serverConfigured) "已配置服务器地址 · 数据仍在本机" else "本地模式 · 示例数据 + 你的本机数据"
+        tab == 2 -> "实景混剪：按歌词和曲风找真实素材，不生成图片"
+        tab == 3 -> "社区服务器 · ${comm.baseUrl}"
         else -> ""
     }
 
@@ -1728,6 +1786,7 @@ class MainActivity : Activity() {
             c.addView(linkWrap)
             fun applySong(s: Song) {
                 song = s; style = style.copy(footageImages = emptyList(), footageCredits = emptyList())
+                resetTrim()
                 playTime = max(0.0, (s.cues.firstOrNull()?.t ?: 0.0) - 2.0)
                 previewPlaying = previewAutoplay; previewLastMs = SystemClock.elapsedRealtime()
                 collapsed.addAll(listOf("s2","s3","s4")); collapsed.remove("s1")
@@ -1984,8 +2043,8 @@ class MainActivity : Activity() {
             imp.addView(smallBtn("导入翻译文件") {
                 startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).apply { type = "*/*" }, 3)
             })
-            imp.addView(smallBtn("导出 SRT") { saveText(exportSRT(song.cues, offset.toDouble()), "${song.title.ifEmpty { "lyrics" }}.srt") })
-            imp.addView(smallBtn("导出 LRC") { saveText(exportLRC(song.cues, offset.toDouble()), "${song.title.ifEmpty { "lyrics" }}.lrc") })
+            imp.addView(smallBtn("导出 SRT") { saveText(exportSRT(trimmedSongNow().cues, 0.0, trimRangeNow().duration), "${song.title.ifEmpty { "lyrics" }}.srt") })
+            imp.addView(smallBtn("导出 LRC") { saveText(exportLRC(trimmedSongNow().cues, 0.0), "${song.title.ifEmpty { "lyrics" }}.lrc") })
             c.addView(imp)
         }
 
@@ -2018,10 +2077,13 @@ class MainActivity : Activity() {
                 c.addView(fRow)
                 c.addView(fieldLabel("素材风格"))
                 val presets = listOf("夜景霓虹", "海边日落", "雨天街道", "山野公路",
-                    "复古胶片", "黑白极简", "森林晨雾", "城市天台")
+                    "复古胶片", "黑白极简", "森林晨雾", "城市天台",
+                    "人像写真", "动漫插画", "街头纪实", "建筑空间",
+                    "自然风光", "抽象纹理", "赛博朋克", "水墨国风",
+                    "油画艺术", "星空宇宙")
                 var row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
                 presets.forEachIndexed { idx, preset ->
-                    if (idx == 4) { c.addView(row); row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL } }
+                    if (idx > 0 && idx % 4 == 0) { c.addView(row); row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL } }
                     row.addView(smallBtn(if (style.footageStyle == preset) "✓ $preset" else preset) {
                         applyFootageStyle(preset)
                     })
@@ -2145,12 +2207,33 @@ class MainActivity : Activity() {
             segmented(c, listOf("192k", "256k", "320k"), listOf(192,256,320).indexOf(audioBitrateKbps).coerceAtLeast(0)) {
                 audioBitrateKbps = listOf(192,256,320)[it]; refreshExportSpec()
             }
-            c.addView(fieldLabel("生成时长"))
-            segmented(c, listOf("全曲", "15 秒", "30 秒", "60 秒"),
-                listOf(0, 15, 30, 60).indexOf(expLenSec).coerceAtLeast(0)) {
-                expLenSec = listOf(0, 15, 30, 60)[it]
+            c.addView(fieldLabel("剪切"))
+            val trimTv = tv(trimSummaryText(), 13f, a = 160)
+            trimSummaryTv = trimTv; c.addView(trimTv)
+            c.addView(tv("剪掉的段落不进视频，歌词自动删掉对应句，时长按保留段算。预览也只播保留段。", 12f, a = 145))
+            segmented(c, listOf("全曲", "15 秒", "30 秒", "60 秒", "自定义"),
+                when {
+                    !isTrimmed() -> 0
+                    kotlin.math.abs(trimRangeNow().duration - 15) < 1 -> 1
+                    kotlin.math.abs(trimRangeNow().duration - 30) < 1 -> 2
+                    kotlin.math.abs(trimRangeNow().duration - 60) < 1 -> 3
+                    else -> 4
+                }) { i ->
+                val len = listOf(0, 15, 30, 60, -1)[i]
+                if (len < 0) { /* 自定义：用下面滑杆 */ }
+                else if (len == 0) applyTrim(0.0, 0.0)
+                else applyTrim(trimRangeNow().start, trimRangeNow().start + len)
             }
-            slider(c, "从第几秒开始", expStartSec, 0f, 180f, { "%.0f 秒".format(it) }) { expStartSec = it }
+            val trimMax = maxOf(60f, previewDuration().toFloat())
+            slider(c, "开始剪切点", trimStartSec, 0f, trimMax,
+                { fmtTime(it.toDouble()) }) { applyTrim(it.toDouble(), trimEndSec.toDouble()) }
+            slider(c, "结束剪切点", trimRangeNow().end.toFloat(), 0f, trimMax,
+                { fmtTime(it.toDouble()) }) { applyTrim(trimStartSec.toDouble(), it.toDouble()) }
+            val trimBtns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            trimBtns.addView(smallBtn("从当前设开始") { applyTrim(playTime, trimEndSec.toDouble()) })
+            trimBtns.addView(smallBtn("到当前设结束") { applyTrim(trimStartSec.toDouble(), playTime) })
+            trimBtns.addView(smallBtn("重置全曲") { applyTrim(0.0, 0.0) })
+            c.addView(trimBtns)
             c.addView(btn("⤓  生成视频并保存", true) { exportVideo() })
             c.addView(tv("保存到系统「下载」。", 12f, a = 145))
             c.addView(fieldLabel("其他导出"))
@@ -2256,25 +2339,18 @@ class MainActivity : Activity() {
                     else -> (res * 16 / 9) to res
                 }
                 val tmp = File(cacheDir, "handsdb.mp4")
-                val start = expStartSec.toDouble()
+                val range = trimRangeNow()
+                val start = range.start
                 val segPcm = pcm?.let { p ->
                     val from = (start * p.sampleRate * p.channels).toInt().coerceIn(0, p.data.size)
-                    val to = if (expLenSec > 0)
-                        minOf(p.data.size, from + (expLenSec.toDouble() * p.sampleRate * p.channels).toInt())
-                        else p.data.size
+                    val to = minOf(p.data.size,
+                        (range.end * p.sampleRate * p.channels).toInt().coerceAtLeast(from))
                     Pcm(p.sampleRate, p.channels, p.data.copyOfRange(from, maxOf(from, to)), p.sourceBitrate,
                         p.floatData?.copyOfRange(from, maxOf(from, to)))
                 }
-                val shifted = song.copy(
-                    duration = when {
-                        segPcm != null -> segPcm.duration
-                        expLenSec > 0 -> expLenSec.toDouble()
-                        else -> max(0.0, song.duration - start)
-                    },
-                    cues = song.cues.map { c ->
-                        c.copy(t = c.t + offset - start,
-                            words = c.words.map { it.copy(start = it.start + offset - start, end = it.end + offset - start) })
-                    }.toMutableList())
+                // Cut lyrics disappear; kept lines/words shift to 0; duration = kept range.
+                val shifted = trimmedSong(song, range, previewDuration(), offset.toDouble())
+                    .copy(duration = segPcm?.duration ?: range.duration)
                 exportMp4(tmp, shifted, effectiveStyle(), segPcm, w / 2 * 2, h / 2 * 2, fps, normalize,
                     videoBitrateTier, audioBitrateKbps,
                     if (fade) fadeInSec.toDouble() else 0.0, if (fade) fadeOutSec.toDouble() else 0.0,
@@ -2493,7 +2569,7 @@ class MainActivity : Activity() {
                         try {
                             val s = fetchSong("${tr.title} ${tr.artist}".trim())
                             runOnUiThread {
-                                song = s; style = style.copy(footageImages = emptyList(), footageCredits = emptyList()); tab = 0
+                                song = s; style = style.copy(footageImages = emptyList(), footageCredits = emptyList()); resetTrim(); tab = 0
                                 playTime = max(0.0, (s.cues.firstOrNull()?.t ?: 0.0) - 2.0)
                                 previewPlaying = previewAutoplay; previewLastMs = SystemClock.elapsedRealtime()
                                 collapsed.addAll(listOf("s2","s3","s4")); collapsed.remove("s1") // after generate, 歌曲 stays open; transSource = transCoverage(s)
@@ -2707,6 +2783,12 @@ class MainActivity : Activity() {
 
     private fun tabCommunity() {
         if (commSection < 0) commSection = comm.section.coerceIn(0, 5)
+        // Direct-connect default backend: pull real plaza/works/chat, refresh in place.
+        thread {
+            if (comm.syncFromServer()) runOnUiThread {
+                if (tab == 3) { fillCommBody(); status("社区已同步") }
+            }
+        }
         commAccountCard()
         // sub-section chips
         val labels = listOf("广场", "聊天室", "作品", "讨论", "周榜", "编辑器")
@@ -2788,15 +2870,15 @@ class MainActivity : Activity() {
         }
         headRow.addView(dot)
         val headTitle = tv(
-            if (comm.serverConfigured) "已配置服务器地址 · 数据仍在本机" else "本地模式 · 未连接服务器",
+            "社区服务器 · ${comm.baseUrl}",
             15f, true)
         headRow.addView(headTitle)
         c.addView(headRow)
         val headDesc = tv(
             if (comm.serverConfigured)
-                "地址已保存，可点测试连接验证。同步要等 Altare 后端上线，当前发布、消息、点赞都只存在这台手机上。"
+                "已直连社区服务器：广场、作品、聊天室、点赞、账号都会同步。没网时先存本机，下次打开社区自动拉取。"
             else
-                "广场、聊天室、作品、讨论现在是本地示例数据；你的发布、消息和点赞只存在这台手机上，不会上传，也没人能看到。接上 Altare 后端后才会同步。",
+                "当前未连接服务器：只显示你本机的发布和消息。填回默认地址 https://hands-community.go.altare.global 就能同步。",
             12.5f, a = 150).apply {
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) }
         }
@@ -2812,21 +2894,39 @@ class MainActivity : Activity() {
                     orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                     layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) }
                 }
-                row.addView(AvatarView(this, comm.accountUsername, dark).apply {
+                row.addView(AvatarView(this, comm.displayName, dark, comm.avatarBase64).apply {
                     layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply { rightMargin = dp(12) }
                 })
                 val col = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
                     layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
                 }
-                col.addView(tv(comm.accountUsername, 16f, true))
-                col.addView(tv("社区账号 · 本地登录（后端上线后同步）", 12f, a = 140))
+                col.addView(tv(comm.displayName, 16f, true))
+                col.addView(tv("社区账号 · 已同步服务器", 12f, a = 140))
                 row.addView(col)
                 row.addView(smallBtn("退出登录") {
                     comm.logout(); Haptics.toggleOff(this)
                     status("已退出社区账号"); fillAccount()
                 }.apply { layoutParams = LinearLayout.LayoutParams(-2, -2) })
                 accountBox.addView(row)
+                accountBox.addView(fieldLabel("自定义 ID"))
+                val idEt = input("社区里显示的 ID", comm.customId.ifEmpty { comm.accountUsername })
+                accountBox.addView(idEt)
+                val idRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                idRow.addView(smallBtn("保存 ID") {
+                    comm.customId = idEt.text.toString()
+                    status("ID 已改为 ${comm.displayName}"); fillAccount()
+                })
+                idRow.addView(smallBtn("上传头像") {
+                    startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*" }, 6)
+                })
+                accountBox.addView(idRow)
+                accountBox.addView(tv(
+                    if (comm.avatarBase64.isEmpty()) "头像会自动压缩到几 KB 再上传。"
+                    else "头像已上传（约 ${comm.avatarBase64.length * 3 / 4096} KB，自动压缩）。",
+                    12f, a = 140).apply {
+                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) }
+                })
             } else {
                 accountBox.addView(fieldLabel("社区账号 · 只要用户名 + 密码"))
                 val userEt = input("用户名（2–16 个字）", comm.accountUsername)
@@ -2840,7 +2940,7 @@ class MainActivity : Activity() {
                     if (err != null) { Haptics.error(this); status(err) }
                     else {
                         Haptics.success(this)
-                        status("注册成功：${comm.accountUsername}（本地账号）")
+                        status("注册成功：${comm.accountUsername}")
                         fillAccount()
                     }
                 }.apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) } })
@@ -2855,8 +2955,7 @@ class MainActivity : Activity() {
                 }.apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f) })
                 accountBox.addView(btnRow)
                 accountBox.addView(tv(
-                    "不用邮箱、不用手机号。当前是本地账号：密码加盐哈希只存本机，不上传；" +
-                        "后端上线后同一套用户名+密码走服务器注册/登录。",
+                    "不用邮箱、不用手机号。只要用户名+密码，注册/登录同步到社区服务器。",
                     12f, a = 140).apply {
                     layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
                 })
@@ -2868,40 +2967,31 @@ class MainActivity : Activity() {
         fillAccount()
 
         // future backend address
-        c.addView(fieldLabel("社区服务器地址（Altare 后端，可留空）"))
-        val urlEt = input("https://…（留空 = 本地模式）", comm.baseUrl)
-        c.addView(urlEt)
+        c.addView(fieldLabel("社区服务器（已直连）"))
+        c.addView(tv(comm.baseUrl, 13f, a = 160))
         val resultTv = tv("", 12.5f, a = 150).apply {
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
         }
         val urlRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        urlRow.addView(smallBtn("保存地址") {
-            comm.baseUrl = urlEt.text.toString()
-            urlEt.setText(comm.baseUrl)
-            val configured = comm.serverConfigured
-            headTitle.text = if (configured) "已配置服务器地址 · 数据仍在本机" else "本地模式 · 未连接服务器"
-            headDesc.text = if (configured)
-                "地址已保存，可点测试连接验证。同步要等 Altare 后端上线，当前发布、消息、点赞都只存在这台手机上。"
-            else
-                "广场、聊天室、作品、讨论现在是本地示例数据；你的发布、消息和点赞只存在这台手机上，不会上传，也没人能看到。接上 Altare 后端后才会同步。"
-            dot.background = glass(if (configured) Color.rgb(52, 199, 89)
-                else if (dark) Color.rgb(120, 120, 125) else Color.rgb(170, 170, 175), 5)
-            resultTv.text = if (configured) "已保存：${comm.baseUrl}" else "已清空，回到本地模式"
-            status(resultTv.text.toString())
+        urlRow.addView(smallBtn("同步社区") {
+            resultTv.text = "同步中…"
+            thread {
+                val ok = comm.syncFromServer()
+                runOnUiThread {
+                    resultTv.text = if (ok) "已同步广场/作品/聊天室" else "同步失败，检查网络"
+                    status(resultTv.text.toString()); if (ok) fillCommBody()
+                }
+            }
         })
         urlRow.addView(smallBtn("测试连接") {
-            if (!comm.serverConfigured) {
-                resultTv.text = "未配置地址，当前是本地模式，没有可测的服务器。"
-                status(resultTv.text.toString()); return@smallBtn
-            }
             resultTv.text = "连接测试中…"
             val api = comm.api
             thread {
                 val msg = try {
                     val r = api.health()
-                    "连接成功：${api.baseUrl}/health 返回 ${r.toString().take(80)}"
+                    "连接成功：${api.baseUrl}/api/health 返回 ${r.toString().take(80)}"
                 } catch (e: Exception) {
-                    "连接失败：${e.message}（数据仍在本机，不受影响）"
+                    "连接失败：${e.message}"
                 }
                 runOnUiThread { resultTv.text = msg; status(msg) }
             }
@@ -3059,7 +3149,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) }
         }
-        row.addView(AvatarView(this, reply.author, dark).apply {
+        row.addView(AvatarView(this, reply.author, dark, reply.authorAvatar).apply {
             layoutParams = LinearLayout.LayoutParams(dp(30), dp(30)).apply { rightMargin = dp(10) }
         })
         val col = LinearLayout(this).apply {
@@ -3132,7 +3222,7 @@ class MainActivity : Activity() {
         val authorRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
         }
-        authorRow.addView(AvatarView(this, post.author, dark).apply {
+        authorRow.addView(AvatarView(this, post.author, dark, post.authorAvatar).apply {
             layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { rightMargin = dp(11) }
         })
         val authorCol = LinearLayout(this).apply {
@@ -3141,7 +3231,7 @@ class MainActivity : Activity() {
         }
         authorCol.addView(tv(post.author, 15f, true))
         authorCol.addView(tv(
-            "${commTimeAgo(post.createdAt)} · ${if (post.mine) "我的发布（本机）" else "示例"}",
+            "${commTimeAgo(post.createdAt)} · ${if (post.mine) "我的发布" else "社区"}",
             12f, a = 140))
         authorRow.addView(authorCol)
         authorRow.addView(tv(
@@ -3236,7 +3326,7 @@ class MainActivity : Activity() {
             }
         })
         sheet.addView(tv(heading, 18f, true))
-        sheet.addView(tv("以 ${comm.displayName} 发布 · 只存本机，后端上线后同步", 12.5f, a = 145).apply {
+        sheet.addView(tv("以 ${comm.displayName} 发布 · 同步到社区服务器", 12.5f, a = 145).apply {
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) }
         })
         val titleEt = input(titleHint, initialTitle)
@@ -3306,7 +3396,7 @@ class MainActivity : Activity() {
                     showIntroDots = style.showIntroDots, mine = true)
                 comm.addPost(post)
                 Haptics.success(this)
-                status("模板已发布到本机广场")
+                status("模板已发布到广场")
                 fillCommBody()
             }
         }
@@ -3421,10 +3511,10 @@ class MainActivity : Activity() {
         commSectionHeader(body, "聊天室", "清空我的消息") {
             comm.clearMyMessages()
             Haptics.toggleOff(this)
-            status("我的聊天记录已清空（示例消息保留）")
+            status("我的聊天记录已清空")
             fillCommBody()
         }
-        body.addView(tv("本地聊天室：示例消息 + 你发的消息只存本机，后端上线后才是真多人聊天。不会有人自动回复你。",
+        body.addView(tv("真多人聊天室：消息同步到社区服务器。打开社区会自动拉取最新消息。",
             12.5f, a = 145).apply {
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) }
         })
@@ -3471,7 +3561,7 @@ class MainActivity : Activity() {
             gravity = if (msg.mine) Gravity.END else Gravity.START
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) }
         }
-        if (!msg.mine) row.addView(AvatarView(this, msg.author, dark).apply {
+        if (!msg.mine) row.addView(AvatarView(this, msg.author, dark, msg.authorAvatar).apply {
             layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply { rightMargin = dp(9) }
         })
         val col = LinearLayout(this).apply {
@@ -3480,7 +3570,7 @@ class MainActivity : Activity() {
         }
         col.addView(tv(
             if (msg.mine) "${msg.author} · ${commTimeAgo(msg.createdAt)}"
-            else "${msg.author} · ${commTimeAgo(msg.createdAt)} · 示例",
+            else "${msg.author} · ${commTimeAgo(msg.createdAt)}",
             11.5f, true, 140).apply {
             layoutParams = LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(4) }
         })
@@ -3527,7 +3617,7 @@ class MainActivity : Activity() {
                 scrollView?.post { scrollView?.smoothScrollTo(0, 0) }
             }
         }
-        body.addView(tv("大家用 hANDs#dB 剪的歌词视频。当前为本地示例 + 你的本机作品。",
+        body.addView(tv("大家用 hANDs#dB 剪的歌词视频，来自社区服务器。",
             12.5f, a = 145).apply {
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) }
         })
@@ -3565,7 +3655,7 @@ class MainActivity : Activity() {
         val week = cal.get(java.util.Calendar.WEEK_OF_YEAR)
         val year = cal.get(java.util.Calendar.YEAR)
         commSectionHeader(body, "每周精选 · 周榜", null)
-        body.addView(tv("$year 年第 $week 周 · 按点赞 + 讨论热度排。当前是本地示例榜单，你的点赞会影响本机排序；后端上线后为全站周榜。",
+        body.addView(tv("$year 年第 $week 周 · 全站按点赞 + 讨论热度排。",
             12.5f, a = 145).apply {
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(16) }
         })
@@ -4122,7 +4212,7 @@ class MainActivity : Activity() {
                     startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).apply { type = "*/*" }, 4)
                 })
                 c.addView(btn("清除草稿 / 恢复默认") {
-                    song = Song(); style = Style(); res = 1440; fps = 60; videoBitrateTier = 1; audioBitrateKbps = 320; offset = 0f
+                    song = Song(); style = Style(); res = 1440; fps = 60; videoBitrateTier = 1; audioBitrateKbps = 320; offset = 0f; resetTrim()
                     coverTitles = ""; transSource = "—"; buildUi()
                     status("已恢复默认：2K60 大封面 翻译+频谱 水印 @hANDs_dB")
                 })
@@ -4132,7 +4222,7 @@ class MainActivity : Activity() {
                 subHeader("关于")
                 val c = card(); content.addView(c)
                 c.addView(tv("hANDs#dB", 20f, true))
-                c.addView(tv("版本 0.1.4\nKotlin 原生，Whisper 本地对齐：tiny 内置，base/small 首次下载后离线。\n强制对齐 + 逐词时间戳，歌词语言自动识别。\n音频本地上传，不提供在线下载。\n默认纯黑底 · 2K 60fps · 大封面 · 翻译+频谱 · 水印 @hANDs_dB", 13.5f, a = 170))
+                c.addView(tv("版本 0.1.5\nKotlin 原生，Whisper 本地对齐：tiny 内置，base/small 首次下载后离线。\n强制对齐 + 逐词时间戳，歌词语言自动识别。\n音频本地上传，不提供在线下载。\n默认纯黑底 · 2K 60fps · 大封面 · 翻译+频谱 · 水印 @hANDs_dB", 13.5f, a = 170))
             }
         }
     }
@@ -4159,7 +4249,7 @@ class MainActivity : Activity() {
     }
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (tab == 5 && settingsPage != null) { settingsPage = null; buildUi(animate = true, preserveScroll = false) }
+        if (tab == 4 && settingsPage != null) { settingsPage = null; buildUi(animate = true, preserveScroll = false) }
         else super.onBackPressed()
     }
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -4192,6 +4282,20 @@ class MainActivity : Activity() {
                         } else status("音频解码失败")
                     }
                 }
+            }
+            6 -> thread {
+                try {
+                    val bmp = contentResolver.openInputStream(uri)?.use {
+                        android.graphics.BitmapFactory.decodeStream(it)
+                    }
+                    runOnUiThread {
+                        if (bmp != null) {
+                            val bytes = comm.setAvatarFromBitmap(bmp)
+                            status("头像已上传（压缩到约 ${bytes / 1024} KB）")
+                            buildUi()
+                        } else status("头像读取失败")
+                    }
+                } catch (e: Exception) { runOnUiThread { status("头像读取失败") } }
             }
             5 -> thread {
                 try {

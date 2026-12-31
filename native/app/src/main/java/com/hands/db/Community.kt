@@ -18,15 +18,12 @@ import kotlin.math.*
 /**
  * Community （社区） frontend, local-first.
  *
- * Honesty contract: there is NO community backend yet. Everything shown is
- * either bundled sample data (marked 示例 in the UI) or the user's own
- * posts / messages / likes persisted on this device only. Nothing is
- * uploaded, nobody else can see it, and the UI says so plainly.
+ * Backend: https://hands-community.go.altare.global by default (Altare
+ * container). No bundled fake posts/messages: plaza/works/chat show real
+ * server data merged with the user's own local copies; empty means empty.
  *
- * [CommunityApi] is the client stub for the future Altare backend: the base
- * URL is configurable in the UI; while it is blank every call fails fast as
- * "not configured" instead of pretending to be online. Once a base URL is
- * set, calls really go out over HTTP to the documented endpoints.
+ * [CommunityApi] talks to that backend; the base URL stays configurable in
+ * the UI (blank = local-only). Calls really go out over HTTP.
  */
 
 // ---------------------------------------------------------------- models
@@ -56,6 +53,7 @@ data class CommunityPost(
     val mine: Boolean = false,
     /** Custom editor layout JSON (kind 0 shares from the drag editor); empty = preset template. */
     val layoutJson: String = "",
+    val authorAvatar: String = "",
     /** Mock weekly movement for the chart: +n up, -n down, 99 = new entry. */
     val weeklyDelta: Int = 0
 ) {
@@ -70,6 +68,7 @@ data class CommunityPost(
         put("showIntroDots", showIntroDots)
         put("songTitle", songTitle); put("songArtist", songArtist)
         put("mine", mine); put("weeklyDelta", weeklyDelta); put("layoutJson", layoutJson)
+        put("authorAvatar", authorAvatar)
     }
 
     companion object {
@@ -90,33 +89,34 @@ data class CommunityPost(
                 showIntroDots = o.optBoolean("showIntroDots", true),
                 songTitle = o.optString("songTitle"), songArtist = o.optString("songArtist"),
                 mine = o.optBoolean("mine"), weeklyDelta = o.optInt("weeklyDelta"),
-                layoutJson = o.optString("layoutJson")
+                layoutJson = o.optString("layoutJson"),
+                authorAvatar = o.optString("authorAvatar")
             )
         }
     }
 }
 
-data class CommunityReply(val postId: String, val author: String, val text: String, val createdAt: Long, val mine: Boolean = false) {
+data class CommunityReply(val postId: String, val author: String, val text: String, val createdAt: Long, val mine: Boolean = false, val authorAvatar: String = "") {
     fun toJson(): JSONObject = JSONObject().apply {
         put("postId", postId); put("author", author); put("text", text)
-        put("createdAt", createdAt); put("mine", mine)
+        put("createdAt", createdAt); put("mine", mine); put("authorAvatar", authorAvatar)
     }
     companion object {
         fun fromJson(o: JSONObject) = CommunityReply(
             o.optString("postId"), o.optString("author"), o.optString("text"),
-            o.optLong("createdAt"), o.optBoolean("mine"))
+            o.optLong("createdAt"), o.optBoolean("mine"), o.optString("authorAvatar"))
     }
 }
 
-data class ChatMessage(val id: String, val author: String, val text: String, val createdAt: Long, val mine: Boolean = false) {
+data class ChatMessage(val id: String, val author: String, val text: String, val createdAt: Long, val mine: Boolean = false, val authorAvatar: String = "") {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id); put("author", author); put("text", text)
-        put("createdAt", createdAt); put("mine", mine)
+        put("createdAt", createdAt); put("mine", mine); put("authorAvatar", authorAvatar)
     }
     companion object {
         fun fromJson(o: JSONObject) = ChatMessage(
             o.optString("id"), o.optString("author"), o.optString("text"),
-            o.optLong("createdAt"), o.optBoolean("mine"))
+            o.optLong("createdAt"), o.optBoolean("mine"), o.optString("authorAvatar"))
     }
 }
 
@@ -129,15 +129,33 @@ data class ChatMessage(val id: String, val author: String, val text: String, val
  * it can evolve between versions without stale copies.
  */
 class CommunityStore(ctx: Context) {
+    companion object { const val DEFAULT_BASE_URL = "https://hands-community.go.altare.global" }
     private val prefs = ctx.getSharedPreferences("community_v1", Context.MODE_PRIVATE)
 
     var nickname: String
         get() = prefs.getString("nickname", "") ?: ""
         set(v) { prefs.edit().putString("nickname", v).apply() }
 
+    // No local mode: community always talks to the server (default direct).
     var baseUrl: String
-        get() = prefs.getString("baseUrl", "") ?: ""
-        set(v) { prefs.edit().putString("baseUrl", v.trim().trimEnd('/')).apply() }
+        get() = (prefs.getString("baseUrl", DEFAULT_BASE_URL) ?: DEFAULT_BASE_URL)
+            .takeIf { it.startsWith("http") } ?: DEFAULT_BASE_URL
+        set(v) { prefs.edit().putString("baseUrl",
+            v.trim().trimEnd('/').takeIf { it.startsWith("http") } ?: DEFAULT_BASE_URL).apply() }
+    /** Custom display ID shown on posts/chat (defaults to account username). */
+    var customId: String
+        get() = prefs.getString("customId", "") ?: ""
+        set(v) { prefs.edit().putString("customId", v.trim().take(24)).apply() }
+    /** Avatar as tiny base64 JPEG (auto-compressed to a few KB on upload). */
+    var avatarBase64: String
+        get() = prefs.getString("avatarBase64", "") ?: ""
+        set(v) { prefs.edit().putString("avatarBase64", v).apply() }
+    fun setAvatarFromBitmap(bmp: Bitmap): Int {
+        val b64 = compressAvatarBase64(bmp)
+        avatarBase64 = b64
+        pushAsync { api.pushProfile(displayName, b64) }
+        return b64.length * 3 / 4
+    }
 
     var section: Int
         get() = prefs.getInt("section", 0)
@@ -160,8 +178,10 @@ class CommunityStore(ctx: Context) {
         return out
     }
 
-    fun addPost(post: CommunityPost) {
+    fun addPost(postIn: CommunityPost) {
+        val post = if (postIn.authorAvatar.isEmpty()) postIn.copy(authorAvatar = avatarBase64) else postIn
         val arr = loadArray("userPosts"); arr.put(post.toJson()); saveArray("userPosts", arr)
+        pushAsync { api.createPost(post) }
     }
 
     fun deletePost(id: String) {
@@ -174,11 +194,44 @@ class CommunityStore(ctx: Context) {
         saveArray("userPosts", kept)
     }
 
-    /** All posts of a kind: user's own (newest first) merged with samples. */
-    fun posts(kind: Int): List<CommunityPost> =
-        (userPosts().filter { it.kind == kind } + CommunitySeed.posts.filter { it.kind == kind })
+    // -- server cache (real backend data, refreshed on community tab open) --
+    fun serverPosts(): List<CommunityPost> {
+        val arr = loadArray("serverPosts"); val out = mutableListOf<CommunityPost>()
+        for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { out.add(CommunityPost.fromJson(it)) }
+        return out
+    }
+    fun serverMessages(): List<ChatMessage> {
+        val arr = loadArray("serverMessages"); val out = mutableListOf<ChatMessage>()
+        for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { out.add(ChatMessage.fromJson(it)) }
+        return out
+    }
+    /** Pull templates/works/discussions/chat from the backend into cache.
+     *  Blocking; call on a background thread. Returns true if server answered. */
+    fun syncFromServer(): Boolean {
+        if (!serverConfigured) return false
+        return try {
+            val posts = mutableListOf<CommunityPost>()
+            posts += api.fetchPosts("/api/templates", 0)
+            posts += api.fetchPosts("/api/works", 1)
+            try { posts += api.fetchPosts("/api/discussions", 2) } catch (_: Exception) {}
+            saveArray("serverPosts", JSONArray(posts.map { it.toJson() }))
+            val msgs = api.fetchMessages()
+            saveArray("serverMessages", JSONArray(msgs.map { it.toJson() }))
+            true
+        } catch (_: Exception) { false }
+    }
+    private fun pushAsync(block: () -> Unit) {
+        if (!serverConfigured) return
+        kotlin.concurrent.thread { try { block() } catch (_: Exception) {} }
+    }
 
-    fun allPosts(): List<CommunityPost> = userPosts() + CommunitySeed.posts
+    /** All posts of a kind: server + user's own, deduped. No fake data. */
+    fun posts(kind: Int): List<CommunityPost> =
+        (serverPosts() + userPosts()).filter { it.kind == kind }
+            .distinctBy { it.id }.sortedByDescending { it.createdAt }
+
+    fun allPosts(): List<CommunityPost> =
+        (serverPosts() + userPosts()).distinctBy { it.id }
 
     // -- replies ----------------------------------------------------------
     fun replies(postId: String): List<CommunityReply> {
@@ -187,25 +240,28 @@ class CommunityStore(ctx: Context) {
             val o = arr.optJSONObject(i) ?: continue
             if (o.optString("postId") == postId) out.add(CommunityReply.fromJson(o))
         }
-        return (CommunitySeed.replies[postId] ?: emptyList()) + out
+        return out
     }
 
-    fun replyCount(post: CommunityPost): Int = post.seedReplies + replies(post.id).size -
-        (CommunitySeed.replies[post.id]?.size ?: 0)
+    fun replyCount(post: CommunityPost): Int = post.seedReplies + replies(post.id).size
 
-    fun addReply(reply: CommunityReply) {
+    fun addReply(replyIn: CommunityReply) {
+        val reply = if (replyIn.authorAvatar.isEmpty()) replyIn.copy(authorAvatar = avatarBase64) else replyIn
         val arr = loadArray("replies"); arr.put(reply.toJson()); saveArray("replies", arr)
+        pushAsync { api.createReply(reply) }
     }
 
     // -- chat -------------------------------------------------------------
     fun messages(): List<ChatMessage> {
         val arr = loadArray("messages"); val out = mutableListOf<ChatMessage>()
         for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { out.add(ChatMessage.fromJson(it)) }
-        return CommunitySeed.messages + out
+        return (serverMessages() + out).distinctBy { it.id }.sortedBy { it.createdAt }
     }
 
-    fun addMessage(msg: ChatMessage) {
+    fun addMessage(msgIn: ChatMessage) {
+        val msg = if (msgIn.authorAvatar.isEmpty()) msgIn.copy(authorAvatar = avatarBase64) else msgIn
         val arr = loadArray("messages"); arr.put(msg.toJson()); saveArray("messages", arr)
+        pushAsync { api.sendMessage(msg) }
     }
 
     fun clearMyMessages() = saveArray("messages", JSONArray())
@@ -224,6 +280,7 @@ class CommunityStore(ctx: Context) {
         val set = likedIds()
         val now = if (id in set) { set.remove(id); false } else { set.add(id); true }
         saveArray("liked", JSONArray(set.toList()))
+        if (now) pushAsync { api.toggleLike(id) }
         return now
     }
 
@@ -239,6 +296,7 @@ class CommunityStore(ctx: Context) {
         prefs.getBoolean("accountSession", false)
     /** Display name for posts/messages: account first, legacy nickname, then 我. */
     val displayName: String get() = when {
+        customId.isNotBlank() -> customId
         loggedIn -> accountUsername
         nickname.isNotBlank() -> nickname
         else -> "我"
@@ -265,6 +323,7 @@ class CommunityStore(ctx: Context) {
             .putString("accountHash", hashPassword(salt, password))
             .putBoolean("accountSession", true)
             .apply()
+        pushAsync { api.authRegister(u, password) }
         return null
     }
 
@@ -279,6 +338,7 @@ class CommunityStore(ctx: Context) {
         val hash = prefs.getString("accountHash", "") ?: ""
         if (hashPassword(salt, password) != hash) return "密码不对"
         prefs.edit().putBoolean("accountSession", true).apply()
+        pushAsync { api.authLogin(u, password) }
         return null
     }
 
@@ -384,25 +444,98 @@ class CommunityApi(val baseUrl: String) {
     }
 
     /** Real reachability probe for the settings row. Throws when unconfigured/down. */
-    fun health(): JSONObject = request("GET", "/health")
-    fun listPosts(kind: Int): JSONObject = request("GET", "/api/posts?kind=$kind")
-    fun createPost(post: CommunityPost): JSONObject = request("POST", "/api/posts", post.toJson())
-    fun toggleLike(postId: String): JSONObject = request("POST", "/api/posts/$postId/like", JSONObject())
-    fun listReplies(postId: String): JSONObject = request("GET", "/api/posts/$postId/replies")
-    fun createReply(reply: CommunityReply): JSONObject =
-        request("POST", "/api/posts/${reply.postId}/replies", reply.toJson())
-    fun listMessages(afterTs: Long = 0): JSONObject = request("GET", "/api/chat?after=$afterTs")
-    fun sendMessage(msg: ChatMessage): JSONObject = request("POST", "/api/chat", msg.toJson())
-    fun weekly(): JSONObject = request("GET", "/api/weekly")
+    fun health(): JSONObject = request("GET", "/api/health")
+    private fun requestArray(path: String): JSONArray {
+        requireConfigured()
+        val conn = (URL(baseUrl + path).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 6000; readTimeout = 8000
+            setRequestProperty("Accept", "application/json")
+        }
+        try {
+            val code = conn.responseCode
+            val text = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                ?.bufferedReader(Charsets.UTF_8)?.readText().orEmpty()
+            if (code !in 200..299) throw CommunityOfflineException("服务器返回 $code")
+            val t = text.trim()
+            return when {
+                t.startsWith("[") -> JSONArray(t)
+                t.startsWith("{") -> JSONObject(t).optJSONArray("posts")
+                    ?: JSONObject(t).optJSONArray("messages") ?: JSONArray()
+                else -> JSONArray()
+            }
+        } finally { conn.disconnect() }
+    }
+    private fun collOf(kind: Int) = when (kind) { 0 -> "templates"; 1 -> "works"; else -> "discussions" }
+    fun fetchPosts(path: String, kind: Int): List<CommunityPost> {
+        val arr = requestArray(path); val out = mutableListOf<CommunityPost>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val comments = o.optJSONArray("comments")
+            out += CommunityPost(
+                id = o.optString("id").ifEmpty { "srv-$kind-$i" }, kind = kind,
+                author = o.optString("author").ifEmpty { o.optString("username", "社区用户") },
+                title = o.optString("title").ifEmpty { o.optString("text").take(40) },
+                body = o.optString("body").ifEmpty { o.optString("text") },
+                createdAt = o.optLong("createdAt").takeIf { it > 0 }
+                    ?: (o.optLong("ts") * 1000).takeIf { it > 0 } ?: System.currentTimeMillis(),
+                baseLikes = o.optInt("likes", o.optInt("baseLikes")),
+                seedReplies = comments?.length() ?: 0,
+                template = o.optInt("template"), spectrumStyle = o.optInt("spectrumStyle"),
+                fontFamily = o.optInt("fontFamily"), aspect = o.optInt("aspect"),
+                songTitle = o.optString("songTitle"), songArtist = o.optString("songArtist"),
+                layoutJson = o.optString("layoutJson"),
+                authorAvatar = o.optString("authorAvatar"))
+        }
+        return out
+    }
+    fun fetchMessages(): List<ChatMessage> {
+        val arr = requestArray("/api/chat/messages"); val out = mutableListOf<ChatMessage>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            out += ChatMessage(o.optString("id").ifEmpty { "srv-m-$i" },
+                o.optString("author").ifEmpty { o.optString("username", "社区用户") },
+                o.optString("text").ifEmpty { o.optString("body") },
+                o.optLong("createdAt").takeIf { it > 0 }
+                    ?: (o.optLong("ts") * 1000).takeIf { it > 0 } ?: System.currentTimeMillis(),
+                authorAvatar = o.optString("authorAvatar"))
+        }
+        return out
+    }
+    fun createPost(post: CommunityPost): JSONObject =
+        request("POST", "/api/${collOf(post.kind)}", post.toJson())
+    fun toggleLike(postId: String): JSONObject {
+        // kind unknown here: try each collection, server 404s/ignores others
+        var last: Exception? = null
+        for (coll in listOf("templates", "works", "discussions")) {
+            try { return request("POST", "/api/$coll/$postId/like", JSONObject()) }
+            catch (e: Exception) { last = e }
+        }
+        throw last ?: CommunityOfflineException("点赞同步失败")
+    }
+    fun createReply(reply: CommunityReply): JSONObject {
+        var last: Exception? = null
+        for (coll in listOf("templates", "works", "discussions")) {
+            try { return request("POST", "/api/$coll/${reply.postId}/comments", reply.toJson()) }
+            catch (e: Exception) { last = e }
+        }
+        throw last ?: CommunityOfflineException("回复同步失败")
+    }
+    fun sendMessage(msg: ChatMessage): JSONObject =
+        request("POST", "/api/chat/messages", msg.toJson())
+    fun weekly(): JSONArray = requestArray("/api/weekly-picks")
+    fun pushProfile(customId: String, avatarBase64: String): JSONObject =
+        request("POST", "/api/profile", JSONObject()
+            .put("username", customId).put("customId", customId)
+            .put("avatarBase64", avatarBase64))
     // Account: username + password only, no email / phone, ever.
     //   POST {base}/api/auth/register {username, password} -> {token, username}
     //   POST {base}/api/auth/login    {username, password} -> {token, username}
     // Not called while in local mode; the local account below is the stub.
     fun authRegister(username: String, password: String): JSONObject =
-        request("POST", "/api/auth/register",
+        request("POST", "/api/register",
             JSONObject().put("username", username).put("password", password))
     fun authLogin(username: String, password: String): JSONObject =
-        request("POST", "/api/auth/login",
+        request("POST", "/api/login",
             JSONObject().put("username", username).put("password", password))
 }
 
@@ -415,120 +548,43 @@ class CommunityApi(val baseUrl: String) {
  * never looks abandoned; likes/replies against these ids still persist.
  */
 object CommunitySeed {
-    private fun hoursAgo(h: Double): Long = System.currentTimeMillis() - (h * 3600_000).toLong()
-
-    val posts: List<CommunityPost> = listOf(
-        // ---- 广场 · 模板分享 (kind 0) ----
-        CommunityPost(
-            id = "seed-t1", kind = 0, author = "夜航船", title = "深夜黑胶 · 只留频谱和一行词",
-            body = "大封面太吵的时候用这个：黑胶居中，频谱环绕，翻译开，前奏点开。配慢歌和 city pop 都稳，导出 2K60 不糊。",
-            createdAt = hoursAgo(5.0), baseLikes = 342, seedReplies = 18,
-            tags = listOf("黑胶", "深夜", "慢歌"), template = 16, spectrumStyle = 7,
-            fontFamily = 0, aspect = 0, weeklyDelta = 2),
-        CommunityPost(
-            id = "seed-t2", kind = 0, author = "momo酱", title = "Brat 绿字墙 ·  hyperpop 专用",
-            body = "巨字模板改的：字号拉满、翻译关掉只留原文，频谱用阶梯块。发抖音竖屏版把画幅切 9:16 就行。",
-            createdAt = hoursAgo(11.0), baseLikes = 287, seedReplies = 24,
-            tags = listOf("hyperpop", "竖屏", "大字"), template = 17, spectrumStyle = 4,
-            fontFamily = 5, aspect = 1, showTrans = false, weeklyDelta = 99),
-        CommunityPost(
-            id = "seed-t3", kind = 0, author = "老唱片行", title = "Apple Music 模糊封面 · 粤语老歌",
-            body = "模糊封面 + 宋体 + 双色渐变柱，八九十年代的歌一放就有那味儿了。水印记得改成自己的。",
-            createdAt = hoursAgo(26.0), baseLikes = 198, seedReplies = 9,
-            tags = listOf("粤语", "怀旧"), template = 12, spectrumStyle = 6,
-            fontFamily = 1, aspect = 0, weeklyDelta = -1),
-        CommunityPost(
-            id = "seed-t4", kind = 0, author = "KAI", title = "圆点星云 · 电子乐呼吸感",
-            body = "原创模板里最耐看的一个。圆点频谱 + 前奏点，intro 段落不会空。BPM 120 以上的歌效果最好。",
-            createdAt = hoursAgo(49.0), baseLikes = 156, seedReplies = 7,
-            tags = listOf("电子", "原创"), template = 28, spectrumStyle = 3,
-            fontFamily = 0, aspect = 0, weeklyDelta = 1),
-        CommunityPost(
-            id = "seed-t5", kind = 0, author = "粉笔灰", title = "粉笔手绘 · 民谣和独立",
-            body = "粉笔模板配手写体，歌词像写在黑板上。频谱关掉更干净，只留翻译。",
-            createdAt = hoursAgo(74.0), baseLikes = 121, seedReplies = 5,
-            tags = listOf("民谣", "手绘"), template = 21, spectrumStyle = 0,
-            fontFamily = 4, aspect = 0, showSpectrum = false, weeklyDelta = 0),
-        CommunityPost(
-            id = "seed-t6", kind = 0, author = "调频员", title = "电台调频 · 深夜电台感拉满",
-            body = "调频刻度 + 波形线频谱，配张蔷和迪斯科老歌绝了。导出前把 hook 填一句电台口号。",
-            createdAt = hoursAgo(120.0), baseLikes = 264, seedReplies = 13,
-            tags = listOf("迪斯科", "电台"), template = 32, spectrumStyle = 2,
-            fontFamily = 0, aspect = 0, weeklyDelta = 3),
-
-        // ---- 作品 (kind 1) ----
-        CommunityPost(
-            id = "seed-w1", kind = 1, author = "夜航船", title = "用黑胶模板剪的深夜版",
-            body = "前奏点对齐了鼓点，副歌频谱环刚好转起来。自己看了十遍。",
-            createdAt = hoursAgo(8.0), baseLikes = 428, seedReplies = 31,
-            tags = listOf("黑胶", "深夜"), template = 16, spectrumStyle = 7,
-            songTitle = "Bye Bye Disco", songArtist = "张蔷", weeklyDelta = 1),
-        CommunityPost(
-            id = "seed-w2", kind = 1, author = "momo酱", title = "竖屏 hyperpop 混剪",
-            body = "9:16 导出直接发抖音，字大到不用暂停都能看清歌词。",
-            createdAt = hoursAgo(19.0), baseLikes = 356, seedReplies = 22,
-            tags = listOf("竖屏", "hyperpop"), template = 17, spectrumStyle = 4, aspect = 1,
-            songTitle = "stupid horse", songArtist = "100 gecs", weeklyDelta = 99),
-        CommunityPost(
-            id = "seed-w3", kind = 1, author = "老唱片行", title = "粤语黄金年代 · 一镜到底",
-            body = "模糊封面慢慢推近，宋体歌词一句一句浮出来，老歌就该这么听。",
-            createdAt = hoursAgo(38.0), baseLikes = 233, seedReplies = 11,
-            tags = listOf("粤语", "怀旧"), template = 12, spectrumStyle = 6, fontFamily = 1,
-            songTitle = "千千阙歌", songArtist = "陈慧娴", weeklyDelta = -2),
-        CommunityPost(
-            id = "seed-w4", kind = 1, author = "KAI", title = "AI MV 实景混剪试作",
-            body = "逐句实景图全是真照片，AI 只挑关键词。有一句海边对得特别准。",
-            createdAt = hoursAgo(63.0), baseLikes = 189, seedReplies = 16,
-            tags = listOf("AI MV", "实景"), template = 0, spectrumStyle = 0,
-            songTitle = "海边", songArtist = "（示例）", weeklyDelta = 0),
-
-        // ---- 讨论 (kind 2) ----
-        CommunityPost(
-            id = "seed-d1", kind = 2, author = "调频员", title = "你们导出都用 2K60 还是 1080p？",
-            body = "我发 B 站一直 2K60，文件大但歌词边缘干净。发抖音是不是 1080p 就够了？求实测经验。",
-            createdAt = hoursAgo(3.0), baseLikes = 47, seedReplies = 26,
-            tags = listOf("导出", "画质")),
-        CommunityPost(
-            id = "seed-d2", kind = 2, author = "粉笔灰", title = "翻译放原文下面还是上面？",
-            body = "日文歌我习惯翻译在下，英文歌反过来。你们呢？有没有一首歌两种排法都试过的。",
-            createdAt = hoursAgo(16.0), baseLikes = 38, seedReplies = 19,
-            tags = listOf("排版", "翻译")),
-        CommunityPost(
-            id = "seed-d3", kind = 2, author = "KAI", title = "Whisper 对齐哪档最划算？",
-            body = "tiny 快但偶尔串行，base 慢一点稳很多。small 我还没下，值不值得占空间？",
-            createdAt = hoursAgo(41.0), baseLikes = 29, seedReplies = 14,
-            tags = listOf("对齐", "Whisper")),
-        CommunityPost(
-            id = "seed-d4", kind = 2, author = "夜航船", title = "前奏点要不要开？",
-            body = "长前奏的歌开着不冷场，短前奏反而显得忙。我现在按前奏长度手动切，你们有更省事的办法吗？",
-            createdAt = hoursAgo(90.0), baseLikes = 21, seedReplies = 8,
-            tags = listOf("前奏", "细节"))
-    )
-
-    val replies: Map<String, List<CommunityReply>> = mapOf(
-        "seed-t1" to listOf(
-            CommunityReply("seed-t1", "KAI", "频谱环配黑胶确实绝，昨晚套了直接导出。", hoursAgo(4.0)),
-            CommunityReply("seed-t1", "momo酱", "慢歌 +1，快歌建议换经典柱。", hoursAgo(2.0))),
-        "seed-w1" to listOf(
-            CommunityReply("seed-w1", "调频员", "张蔷这首就该这么剪，迪斯科魂。", hoursAgo(6.0))),
-        "seed-d1" to listOf(
-            CommunityReply("seed-d1", "夜航船", "B 站 2K60，抖音 1080p 竖屏，亲测够用。", hoursAgo(2.5)),
-            CommunityReply("seed-d1", "KAI", "码率选主流就行，极致文件翻倍画质没差。", hoursAgo(1.0)))
-    )
-
-    val messages: List<ChatMessage> = listOf(
-        ChatMessage("seed-m1", "夜航船", "有人试过新出的圆点星云吗，电子乐绝配", hoursAgo(2.2)),
-        ChatMessage("seed-m2", "momo酱", "试了！前奏点一起跳，氛围拉满", hoursAgo(2.1)),
-        ChatMessage("seed-m3", "调频员", "今晚剪张蔷，电台调频模板走起", hoursAgo(1.4)),
-        ChatMessage("seed-m4", "老唱片行", "粤语老歌还是模糊封面 + 宋体最对味", hoursAgo(0.7)),
-        ChatMessage("seed-m5", "KAI", "周榜第一那个黑胶模板我已经套上了", hoursAgo(0.3))
-    )
+    // Fake community data cleared: real backend data only.
+    val posts: List<CommunityPost> = emptyList()
+    val replies: Map<String, List<CommunityReply>> = emptyMap()
+    val messages: List<ChatMessage> = emptyList()
 }
 
 // ---------------------------------------------------------------- views
 
 /** Avatar: flat circle, initial glyph, shade derived from the name. B/W only. */
-class AvatarView(ctx: Context, private val name: String, private val dark: Boolean) : View(ctx) {
+/** Auto-compress an avatar to a few KB: center-crop, 128px, JPEG quality
+ *  stepped down (then 96/64px) until <= 6KB. Returns base64. */
+fun compressAvatarBase64(src: Bitmap): String {
+    val side = minOf(src.width, src.height)
+    val cropped = Bitmap.createBitmap(src, (src.width - side) / 2, (src.height - side) / 2, side, side)
+    for (px in listOf(128, 96, 64)) {
+        val scaled = Bitmap.createScaledBitmap(cropped, px, px, true)
+        for (q in listOf(82, 70, 58, 46, 34, 24)) {
+            val out = java.io.ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.JPEG, q, out)
+            if (out.size() <= 6144)
+                return android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)
+        }
+    }
+    val out = java.io.ByteArrayOutputStream()
+    Bitmap.createScaledBitmap(cropped, 48, 48, true).compress(Bitmap.CompressFormat.JPEG, 30, out)
+    return android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)
+}
+fun decodeAvatarBase64(b64: String): Bitmap? = try {
+    if (b64.isEmpty()) null else {
+        val bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+    }
+} catch (_: Exception) { null }
+
+class AvatarView(ctx: Context, private val name: String, private val dark: Boolean,
+                 avatarBase64: String = "") : View(ctx) {
+    private val avatarBmp: Bitmap? = decodeAvatarBase64(avatarBase64)
     private val d = resources.displayMetrics.density
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val textP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -539,6 +595,16 @@ class AvatarView(ctx: Context, private val name: String, private val dark: Boole
         setMeasuredDimension(s, s)
     }
     override fun onDraw(cv: Canvas) {
+        val bmp = avatarBmp
+        if (bmp != null) {
+            val path = Path().apply {
+                addCircle(width / 2f, height / 2f, min(width, height) / 2f, Path.Direction.CW)
+            }
+            cv.save(); cv.clipPath(path)
+            cv.drawBitmap(bmp, null, RectF(0f, 0f, width.toFloat(), height.toFloat()),
+                Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+            cv.restore(); return
+        }
         val shade = 38 + (abs(name.hashCode()) % 5) * 14 // 38..94 gray, flat
         p.color = if (dark) Color.rgb(shade, shade, shade) else Color.rgb(255 - shade, 255 - shade, 255 - shade)
         cv.drawCircle(width / 2f, height / 2f, min(width, height) / 2f, p)

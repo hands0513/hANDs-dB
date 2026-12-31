@@ -545,6 +545,15 @@ private fun cueProgress(song: Song, idx: Int, t: Double): Double {
 }
 private fun easeOutCubic(x: Double): Double { val t = x.coerceIn(0.0, 1.0); return 1 - (1 - t) * (1 - t) * (1 - t) }
 private fun easeInOut(x: Double): Double { val t = x.coerceIn(0.0, 1.0); return t * t * (3 - 2 * t) }
+/** Smootherstep (quintic) for AI MV crossfades: no visible start/stop. */
+private fun smootherStep(x: Double): Double {
+    val t = x.coerceIn(0.0, 1.0); return t * t * t * (t * (t * 6 - 15) + 10)
+}
+/** Beat-aligned transition length: one ~0.5s beat snapped to the cue grid. */
+private fun beatTransDur(cueDur: Double): Double {
+    val beats = max(1.0, Math.round(cueDur / 0.5).toDouble())
+    return (cueDur / beats).coerceIn(0.45, 0.95)
+}
 /** 0..1 entry progress for the current cue (0.35s ease-out rise/fade). */
 private fun cueEnter(song: Song, idx: Int, time: Double): Double =
     if (idx < 0) 1.0
@@ -2130,43 +2139,70 @@ private fun drawTemplate(g: Graphics2D, w: Int, h: Int, song: Song, time: Double
                     cueIdx + 1 < song.cues.size -> song.cues[cueIdx + 1].t
                     else -> dur
                 }
-                val local = ((lt - cueStart) / max(0.5, cueEnd - cueStart)).coerceIn(0.0, 1.0)
-                val ken = easeInOut(local) // Ken Burns within the line, nonlinear
-                val panDir = if (cur % 2 == 0) 1f else -1f
+                // Beat-aligned preload crossfade centered on the lyric
+                // boundary (50% on the beat), length snapped to the beat
+                // grid; next image grade+blur caches warmed 1.6s ahead.
+                val transDur = beatTransDur(max(0.4, cueEnd - cueStart))
+                val nextStart = song.cues.getOrNull(cueIdx + 1)?.t
+                if (nextStart != null && nextStart - lt < 1.6) {
+                    val nImg = gradeImage(frameFor(imgIndexFor(cueIdx + 1)), st.footageStyle)
+                    blurredImage(nImg) // preload warm
+                }
+                val targetCue: Int
+                val tp: Double
+                when {
+                    nextStart != null && lt >= nextStart - transDur / 2 -> {
+                        targetCue = cueIdx + 1
+                        tp = ((lt - (nextStart - transDur / 2)) / transDur).coerceIn(0.0, 1.0)
+                    }
+                    cueIdx > 0 && lt < cueStart + transDur / 2 -> {
+                        targetCue = cueIdx
+                        tp = ((lt - (cueStart - transDur / 2)) / transDur).coerceIn(0.0, 1.0)
+                    }
+                    else -> { targetCue = max(0, cueIdx); tp = 1.0 }
+                }
+                val target = imgIndexFor(targetCue)
+                val targetStart = song.cues.getOrNull(targetCue)?.t ?: cueStart
+                val targetEnd = song.cues.getOrNull(targetCue + 1)?.t ?: dur
+                val local = ((lt - targetStart) / max(0.5, targetEnd - targetStart)).coerceIn(0.0, 1.0)
+                val ken = easeInOut(local)
+                val panDir = if (target % 2 == 0) 1f else -1f
                 val curZoom = (1.06 + 0.07 * ken).toFloat()
                 val curPan = ((ken - 0.5) * 28f * u * panDir).toFloat()
-                val transDur = min(0.65, max(0.2, (cueEnd - cueStart) * 0.35))
-                val inTrans = cueIdx > 0 && lt - cueStart < transDur
-                if (inTrans) {
-                    val prev = imgIndexFor(cueIdx - 1)
-                    // previous line settles at its Ken Burns end state
+                if (tp < 1.0 && targetCue > 0) {
+                    val prev = imgIndexFor(targetCue - 1)
+                    val prevStart = song.cues.getOrNull(targetCue - 1)?.t ?: 0.0
+                    val prevLocal = ((lt - prevStart) / max(0.4, targetStart - prevStart)).coerceIn(0.0, 1.15)
+                    val prevKen = easeInOut(min(1.0, prevLocal))
                     drawFull(g, gradeImage(frameFor(prev), st.footageStyle), w, h,
-                        1.13f, 14f * u * (if (prev % 2 == 0) 1f else -1f))
-                    val p = easeInOut(((lt - cueStart) / transDur).coerceIn(0.0, 1.0))
+                        (1.06 + 0.07 * prevKen + 0.02 * tp).toFloat(),
+                        ((prevKen - 0.5) * 28f * u * (if (prev % 2 == 0) 1f else -1f)).toFloat())
+                    val p = smootherStep(tp)
                     val style = if (st.footageTransition in 1..5) st.footageTransition
-                                else 1 + (cueIdx % 5) // 自动轮换
-                    val img = gradeImage(frameFor(cur), st.footageStyle)
+                                else 1 + (targetCue % 5)
+                    val img = gradeImage(frameFor(target), st.footageStyle)
                     when (style) {
-                        2 -> drawFull(g, img, w, h, // 缩放: settle from 1.24 to Ken Burns zoom
-                            (1.24 - 0.18 * p).toFloat(), curPan, min(1.0, p * 1.7).toFloat())
-                        3 -> drawFull(g, img, w, h, // 平移: internal pan across overscan
-                            1.14f, ((1 - p) * 64f * u * panDir + curPan).toFloat(),
-                            (0.25 + 0.75 * p).toFloat())
-                        4 -> { // 滑动: whole frame slides in over the previous
+                        2 -> drawFull(g, img, w, h,
+                            (1.20 - 0.14 * p).toFloat(), curPan, p.toFloat())
+                        3 -> drawFull(g, img, w, h,
+                            1.12f, ((1 - p) * 48f * u * panDir + curPan).toFloat(), p.toFloat())
+                        4 -> {
                             val savedT = g.transform
-                            g.translate((1 - p) * w * panDir, 0.0)
-                            drawFull(g, img, w, h, curZoom, curPan)
+                            g.translate((1 - p) * w * 0.30 * panDir, 0.0)
+                            drawFull(g, img, w, h, curZoom, curPan, (0.35 + 0.65 * p).toFloat())
                             g.transform = savedT
                         }
-                        5 -> { // 模糊: blurred reveal sharpening into focus
+                        5 -> {
                             drawFull(g, blurredImage(img), w, h,
                                 (1.12 - 0.06 * p).toFloat(), curPan, p.toFloat())
-                            drawFull(g, img, w, h, curZoom, curPan, (p * p).toFloat())
+                            drawFull(g, img, w, h, curZoom, curPan,
+                                smootherStep(((tp - 0.30) / 0.70).coerceIn(0.0, 1.0)).toFloat())
                         }
-                        else -> drawFull(g, img, w, h, curZoom, curPan, p.toFloat()) // 淡入淡出
+                        else -> drawFull(g, img, w, h,
+                            curZoom + (0.03 * (1 - p)).toFloat(), curPan, p.toFloat())
                     }
                 } else {
-                    drawFull(g, gradeImage(frameFor(cur), st.footageStyle), w, h, curZoom, curPan)
+                    drawFull(g, gradeImage(frameFor(target), st.footageStyle), w, h, curZoom, curPan)
                 }
                 g.paint = LinearGradientPaint(0f, h * 0.52f, 0f, h.toFloat(),
                     floatArrayOf(0f, 1f), arrayOf(argb(0, 0, 0, 0), argb(205, 0, 0, 0)))

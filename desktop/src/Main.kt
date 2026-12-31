@@ -29,7 +29,7 @@ import kotlin.math.*
 // align / merge-translation / draft JSON / default titles / MV commands are
 // ported from the Android sources.
 
-private const val VERSION = "0.1.6"
+private const val VERSION = "0.1.7"
 
 // ---------- palette (appearance: 0 follow system, 1 dark, 2 light) ----------
 object Pal {
@@ -692,8 +692,11 @@ val fontCats = listOf(
         FontOpt("둥근고딕", 32, "가사 Aa"), FontOpt("고정폭", 33, "가사 Aa"))
 )
 val footagePresets = listOf("夜景霓虹", "海边日落", "雨天街道", "山野公路",
-    "复古胶片", "黑白极简", "森林晨雾", "城市天台")
-val tabNames = listOf("生成", "歌单", "封面", "AI MV", "社区", "我的设置")
+    "复古胶片", "黑白极简", "森林晨雾", "城市天台",
+    "人像写真", "动漫插画", "街头纪实", "建筑空间",
+    "自然风光", "抽象纹理", "赛博朋克", "水墨国风",
+    "油画艺术", "星空宇宙")
+val tabNames = listOf("生成", "歌单", "AI MV", "社区", "我的设置")
 val tabIcons = listOf("♪", "☰", "▧", "▶", "◎", "⚙")
 
 /** Waveform canvas: envelope bars or lyric timeline, click/drag seek. */
@@ -723,6 +726,15 @@ class WaveCanvas(private val app: App) : JComponent() {
             return
         }
         val playT = app.now(); val frac = (playT / dur).coerceIn(0.0, 1.0)
+        val tr = app.trimRangeNow()
+        if (app.isTrimmed()) { // dim the cut head/tail, rose handles at the cut points
+            g2.color = Color(0, 0, 0, 150)
+            g2.fillRect(0, 0, (tr.start / dur * width).toInt(), height)
+            g2.fillRect((tr.end / dur * width).toInt(), 0, width, height)
+            g2.color = Pal.rose
+            g2.fillRect((tr.start / dur * width).toInt() - 1, 0, 3, height)
+            g2.fillRect((tr.end / dur * width).toInt() - 1, 0, 3, height)
+        }
         val env = app.env
         if (env == null || env.isEmpty()) {
             val cy = height / 2f
@@ -807,8 +819,9 @@ class PreviewPanel(private val app: App) : JPanel() {
         return e.y > r.y + r.height - 34 && e.x in r.x..(r.x + r.width)
     }
     private fun scrub(e: MouseEvent) {
-        val r = frameRect(); val dur = app.previewDuration()
-        if (dur > 0) app.seekTo(((e.x - r.x).toDouble() / r.width * dur).coerceIn(0.0, dur))
+        val r = frameRect(); val tr = app.trimRangeNow()
+        if (tr.duration > 0) app.seekTo(tr.start +
+            ((e.x - r.x).toDouble() / r.width * tr.duration).coerceIn(0.0, tr.duration))
     }
     fun showProgress() {
         progressTimer?.stop()
@@ -844,7 +857,8 @@ class PreviewPanel(private val app: App) : JPanel() {
     fun renderFrame(w: Int, h: Int): BufferedImage {
         val img = BufferedImage(w.coerceAtLeast(2), h.coerceAtLeast(2), BufferedImage.TYPE_INT_RGB)
         val g = img.createGraphics()
-        drawFrame(g, img.width, img.height, app.song, app.now(), app.offset,
+        drawFrame(g, img.width, img.height, app.trimmedSongNow(),
+            maxOf(0.0, app.now() - app.trimRangeNow().start), 0.0,
             app.effectiveStyle(), app.spectrumAt(app.now()), 1f)
         g.dispose()
         return img
@@ -868,8 +882,8 @@ class PreviewPanel(private val app: App) : JPanel() {
         }
         // embedded progress overlay
         if (progressAlpha > 0.02f) {
-            val dur = app.previewDuration()
-            val frac = if (dur > 0) (app.now() / dur).coerceIn(0.0, 1.0) else 0.0
+            val tr = app.trimRangeNow(); val dur = tr.duration
+            val frac = if (dur > 0) ((app.now() - tr.start) / dur).coerceIn(0.0, 1.0) else 0.0
             val py = r.y + r.height - 22f
             val px = r.x + 18f; val pw = r.width - 36f
             val a = (progressAlpha * 255).roundToInt().coerceIn(0, 255)
@@ -880,7 +894,7 @@ class PreviewPanel(private val app: App) : JPanel() {
             g2.color = Color(255, 255, 255, a)
             g2.fill(java.awt.geom.Ellipse2D.Float(tx - 6f, py - 3.5f, 12f, 12f))
             g2.font = uiFont(12f, true)
-            val timeStr = "${app.fmtTime(app.now())} / ${app.fmtTime(dur)}"
+            val timeStr = "${app.fmtTime(maxOf(0.0, app.now() - tr.start))} / ${app.fmtTime(dur)}"
             g2.color = Color(255, 255, 255, a)
             g2.drawString(timeStr, px, py - 10f)
         }
@@ -965,7 +979,7 @@ class NavRail(private val app: App) : JPanel() {
         g2.roundFill(16f, pillY, (width - 32).toFloat(), 56f, 18f, Pal.primary)
         // version footer
         g2.font = uiFont(11.5f); g2.color = Pal.muted
-        g2.drawString("Ctrl+1..6 切页 · F1 快捷键", 24, height - 24)
+        g2.drawString("Ctrl+1..5 切页 · F1 快捷键", 24, height - 24)
     }
 }
 
@@ -981,7 +995,47 @@ class App {
     var videoBitrateTier = 1; var audioBitrateKbps = 320
     var normalize = true; var fade = true
     var fadeInSec = 1f; var fadeOutSec = 1.5f
-    var expLenSec = 0; var expStartSec = 0f
+    // Trim （剪切）: keep [trimStartSec, trimEndSec); trimEndSec<=0 = to end.
+    var trimStartSec = 0f; var trimEndSec = 0f
+    var trimSummaryLabel: JLabel? = null
+    private var cachedTrimSong: Song? = null; private var cachedTrimKey = ""
+    fun trimRangeNow(): TrimRange =
+        trimRange(previewDuration(), trimStartSec.toDouble(), trimEndSec.toDouble())
+    fun isTrimmed(): Boolean {
+        val r = trimRangeNow(); val full = previewDuration()
+        return full > 0 && (r.start > 0.05 || r.end < full - 0.05)
+    }
+    fun trimmedSongNow(): Song {
+        val r = trimRangeNow(); val full = previewDuration()
+        val key = "${song.title}|${song.cues.size}|${song.cues.firstOrNull()?.t}|" +
+            "${song.cues.lastOrNull()?.t}|${song.cues.sumOf { it.t + it.en.length }}|" +
+            "$full|${r.start}|${r.end}|$offset"
+        if (cachedTrimSong == null || key != cachedTrimKey) {
+            cachedTrimSong = trimmedSong(song, r, full, offset); cachedTrimKey = key
+        }
+        return cachedTrimSong!!
+    }
+    fun trimSummaryText(): String {
+        val full = previewDuration(); val r = trimRangeNow()
+        if (full <= 0) return "生成歌曲后可剪切：只保留选中的一段，歌词和时长自动跟随。"
+        val kept = trimmedSongNow().cues.size
+        return if (!isTrimmed()) "全曲 ${fmtTime(full)} · 歌词 ${song.cues.size} 句"
+        else "保留 ${fmtTime(r.start)}–${fmtTime(r.end)} · 共 ${fmtTime(r.duration)}" +
+            " · 歌词 $kept/${song.cues.size} 句（剪掉 ${song.cues.size - kept} 句）"
+    }
+    fun applyTrim(startSec: Double, endSec: Double) {
+        val full = previewDuration()
+        if (full > 0) {
+            val r = trimRange(full, startSec, endSec)
+            trimStartSec = r.start.toFloat()
+            trimEndSec = if (r.end >= full - 0.05) 0f else r.end.toFloat()
+            seekTo(now().coerceIn(r.start, maxOf(r.start, r.end - 0.05)))
+        } else { trimStartSec = startSec.toFloat(); trimEndSec = endSec.toFloat() }
+        cachedTrimSong = null
+        trimSummaryLabel?.text = trimSummaryText()
+        saveProps(); refreshPlayUi(); updatePreview(); wave?.repaint()
+    }
+    fun resetTrim() { trimStartSec = 0f; trimEndSec = 0f; cachedTrimSong = null }
     var accordionExclusive = true
     var previewAutoplay = true
     var linkText = ""
@@ -999,7 +1053,7 @@ class App {
     var aiProviderId = "custom"
     var communitySection = 0
     var communityThreadId: String? = null
-    var communityApiBase = ""
+    var communityApiBase = COMMUNITY_DEFAULT_BASE
     var communityOnline = false
     var communityAssetKind = "全部"
     var communityStoreRef: CommunityStore? = null
@@ -1036,8 +1090,8 @@ class App {
     val cacheDir = File(System.getProperty("user.home"), ".cache/hands-db-desktop")
 
     fun aiConfig() = AiConfig(aiBase, aiModel, aiKey, aiProviderId)
-    val aiMv get() = tab == 3
-    fun effectiveStyle(): DStyle = if (tab == 3) style.copy(template = 26) else style
+    val aiMv get() = tab == 2
+    fun effectiveStyle(): DStyle = if (tab == 2) style.copy(template = 26) else style
     fun templateName() = templateCats.flatMap { it.second }
         .firstOrNull { it.third == style.template }?.second ?: "大封面"
     fun fontName() = fontCats.flatMap { it.second }
@@ -1087,13 +1141,15 @@ class App {
             accordionExclusive = b("accordionExclusive", true)
             normalize = b("normalize", true); fade = b("fade", true)
             fadeInSec = f("fadeInSec", 1f); fadeOutSec = f("fadeOutSec", 1.5f)
-            expLenSec = i("expLenSec", 0); expStartSec = f("expStartSec", 0f)
+            trimStartSec = f("trimStartSec", f("expStartSec", 0f))
+            trimEndSec = f("trimEndSec", 0f)
+            if (trimEndSec <= 0f && i("expLenSec", 0) > 0) trimEndSec = trimStartSec + i("expLenSec", 0)
             previewAutoplay = b("previewAutoplay", true)
             alignTier = i("alignTier", 1).coerceIn(0, 2)
             spotifyClientId = s("spotifyClientId", "")
             aiBase = s("aiBaseUrl", ""); aiModel = s("aiModel", "")
             aiProviderId = s("aiProvider", "custom")
-            communityApiBase = s("communityApiBase", "")
+            communityApiBase = s("communityApiBase", COMMUNITY_DEFAULT_BASE)
             rememberKey = b("rememberKey", false)
             if (rememberKey) aiKey = s("aiKey", "")
             linkText = s("linkText", ""); playlistLink = s("playlistLink", "")
@@ -1131,7 +1187,7 @@ class App {
         put("accordionExclusive", accordionExclusive)
         put("normalize", normalize); put("fade", fade)
         put("fadeInSec", fadeInSec); put("fadeOutSec", fadeOutSec)
-        put("expLenSec", expLenSec); put("expStartSec", expStartSec)
+        put("trimStartSec", trimStartSec); put("trimEndSec", trimEndSec)
         put("previewAutoplay", previewAutoplay)
         put("alignTier", alignTier)
         put("spotifyClientId", spotifyClientId)
@@ -1163,15 +1219,16 @@ class App {
     // ---------- playback ----------
     fun togglePlay() {
         if (song.title.isEmpty()) { status("先生成歌曲"); return }
-        val c = clip
+        val c = clip; val r = trimRangeNow()
         if (c != null) {
             if (playing) { c.stop(); playing = false }
             else {
-                if (c.microsecondPosition >= c.microsecondLength - 100_000) c.microsecondPosition = 0
+                if (now() >= r.end - 0.1 || now() < r.start) seekTo(r.start)
                 c.start(); playing = true
             }
         } else {
-            if (!playing && previewClock >= previewDuration() - 0.1) previewClock = 0.0
+            if (!playing && (previewClock >= r.end - 0.1 || previewClock < r.start))
+                previewClock = r.start
             playing = !playing
         }
         refreshPlayUi(); updatePreview()
@@ -1184,7 +1241,7 @@ class App {
     }
     fun refreshPlayUi() {
         playBtn?.label = if (playing) "⏸ 暂停" else "▶ 预览"
-        timeLabel?.text = "${fmtTime(now())} / ${fmtTime(previewDuration())}"
+        timeLabel?.text = "${fmtTime(maxOf(0.0, now() - trimRangeNow().start))} / ${fmtTime(trimRangeNow().duration)}"
     }
     fun fileDropHandler(): TransferHandler = object : TransferHandler() {
         override fun canImport(s: TransferSupport) =
@@ -1257,7 +1314,7 @@ class App {
 
     // ---------- generate (link or search candidates) ----------
     fun applySong(s: Song) {
-        song = s
+        song = s; resetTrim()
         style = style.copy(footageImages = emptyList(), footageCredits = emptyList(), footageFrames = emptyList())
         previewClock = max(0.0, (s.cues.firstOrNull()?.t ?: 0.0) - 2.0)
         clip?.microsecondPosition = (previewClock * 1e6).toLong()
@@ -1268,7 +1325,7 @@ class App {
         transSource = transCoverage(s)
         status("已生成：${s.title} - ${s.artist}，歌词 ${s.cues.size} 行 · $transSource")
         rebuildControl(); transitionPreview(); refreshPlayUi()
-        if (tab == 3) ensureRealFootage()
+        if (tab == 2) ensureRealFootage()
     }
     fun generate() {
         val input = (linkFieldRef?.text ?: linkText).trim()
@@ -1655,7 +1712,7 @@ class App {
                     status("逐句实景素材就绪（${footage.size} 句，其中 $animated 句真实视频/GIF 循环，" +
                         "已缓存；来源见「素材来源」，画面上也有署名）")
                     transitionPreview()
-                    if (tab == 3) rebuildControl()
+                    if (tab == 2) rebuildControl()
                 } else status("实景素材没找到，先用专辑融化背景")
             }
         }
@@ -1676,7 +1733,7 @@ class App {
         saveProps()
         status(if (newStyle.isEmpty()) "素材风格：按歌词自动" else "素材风格：$newStyle")
         transitionPreview()
-        if (tab == 3) rebuildControl()
+        if (tab == 2) rebuildControl()
         if (song.title.isNotEmpty()) ensureRealFootage()
     }
     fun showCredits() {
@@ -1710,7 +1767,7 @@ class App {
         if (cmd.isEmpty()) return
         fun done(msg: String) {
             saveProps(); transitionPreview(); status("指令：$msg")
-            if (tab == 3) rebuildControl()
+            if (tab == 2) rebuildControl()
         }
         when {
             cmd.contains("导出") || cmd.contains("生成视频") -> { status("指令：导出"); exportVideo() }
@@ -2053,14 +2110,13 @@ class App {
         val out = chooser.selectedFile
         val (w0, h0) = exportSize()
         val w = w0 - w0 % 2; val h = h0 - h0 % 2
-        val fullDur = previewDuration().coerceAtLeast(1.0)
-        val start = expStartSec.toDouble().coerceIn(0.0, max(0.0, fullDur - 1))
-        val len = if (expLenSec > 0) min(expLenSec.toDouble(), fullDur - start)
-                  else fullDur - start
+        val range = trimRangeNow()
+        val start = range.start
+        val len = range.duration.coerceAtLeast(0.1)
         val mbps = estVideoMbps()
         val audio = audioFile
         val st = effectiveStyle()
-        val songSnap = song; val offSnap = offset; val envSnap = env
+        val songSnap = trimmedSongNow(); val offSnap = 0.0; val envSnap = env
         exporting = true
         playing = false; clip?.stop(); refreshPlayUi()
         SwingUtilities.invokeLater {
@@ -2103,15 +2159,15 @@ class App {
                 proc.outputStream.buffered(1 shl 20).use { os ->
                     for (i in 0 until total) {
                         if (!exporting) break
-                        val t = start + i.toDouble() / fps
-                        val local = i.toDouble() / fps
+                        val t = i.toDouble() / fps // trimmed timeline; lyrics already cut/shifted
+                        val local = t
                         val fadeAlpha = if (fade) min(
                             if (fadeInSec > 0) local / fadeInSec else 1.0,
                             if (fadeOutSec > 0) (len - local) / fadeOutSec else 1.0)
                             .coerceIn(0.0, 1.0) else 1.0
                         val g = frame.createGraphics()
                         drawFrame(g, w, h, songSnap, t, offSnap, st,
-                            spectrumAtExport(envSnap, t), fadeAlpha.toFloat())
+                            spectrumAtExport(envSnap, start + t), fadeAlpha.toFloat())
                         g.dispose()
                         val data = (frame.raster.dataBuffer as java.awt.image.DataBufferByte).data
                         os.write(data)
@@ -2333,7 +2389,7 @@ class App {
         song = Song(); style = DStyle(); res = 1440; fps = 60
         videoBitrateTier = 1; audioBitrateKbps = 320; offset = 0.0
         normalize = true; fade = true; fadeInSec = 1f; fadeOutSec = 1.5f
-        expLenSec = 0; expStartSec = 0f
+        resetTrim()
         coverTitles = ""; coverBatch = 0; transSource = "—"
         collapsed = mutableSetOf("s2", "s3", "s4")
         previewClock = 0.0; playing = false
@@ -2371,10 +2427,16 @@ class App {
         Timer(33, null).apply {
             addActionListener {
                 val t = System.currentTimeMillis()
+                if (playing && clip != null && isTrimmed() && now() >= trimRangeNow().end - 0.03) {
+                    clip?.stop(); playing = false; previewClock = trimRangeNow().end
+                    refreshPlayUi()
+                }
                 if (playing && clip == null) {
+                    val r = trimRangeNow()
+                    if (previewClock < r.start) previewClock = r.start
                     previewClock += (t - lastTick) / 1000.0
-                    if (previewClock >= previewDuration()) {
-                        previewClock = previewDuration(); playing = false; refreshPlayUi()
+                    if (previewClock >= r.end) {
+                        previewClock = r.end; playing = false; refreshPlayUi()
                     }
                 }
                 lastTick = t
@@ -2390,10 +2452,9 @@ class App {
     fun statusText(): String = when {
         song.title.isNotEmpty() ->
             "${song.title} - ${song.artist} · 歌词 ${song.cues.size} 行 · $transSource"
-        tab == 2 -> "先在生成页生成歌曲，这里只做封面与标题"
         tab == 1 -> "粘贴公开歌单链接，点一首直接生成"
-        tab == 3 -> "实景混剪：按歌词和曲风找真实素材，不生成图片"
-        tab == 4 -> if (communityOnline) "社区已连接" else "社区离线本地模式：广场/聊天室/作品/讨论/周榜"
+        tab == 2 -> "实景混剪：按歌词和曲风找真实素材，不生成图片"
+        tab == 3 -> if (communityOnline) "社区已连接" else "社区服务器：$communityApiBase"
         else -> "粘贴链接生成，或拖入音频文件"
     }
     fun installShortcuts(root: JPanel) {
@@ -2408,10 +2469,10 @@ class App {
         bind("ctrl O", "open") { pickAudio() }
         bind("ctrl E", "export") { exportVideo() }
         bind("ctrl L", "link") {
-            if (tab != 0 && tab != 3) switchTab(0)
+            if (tab != 0 && tab != 2) switchTab(0)
             linkFieldRef?.requestFocusInWindow(); linkFieldRef?.selectAll()
         }
-        for (i in 0..5) bind("ctrl ${i + 1}", "tab$i") { switchTab(i) }
+        for (i in 0..4) bind("ctrl ${i + 1}", "tab$i") { switchTab(i) }
         bind("F1", "help") { showShortcuts() }
         fun typing(): Boolean {
             val fo = KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner
@@ -2459,9 +2520,8 @@ class App {
         val content = when (tab) {
             0 -> buildFlow(aiMv = false)
             1 -> buildPlaylistControl()
-            2 -> buildCoverControl()
-            3 -> buildFlow(aiMv = true)
-            4 -> buildCommunityControl()
+            2 -> buildFlow(aiMv = true)
+            3 -> buildCommunityControl()
             else -> buildSettingsControl()
         }
         val scroll = scrollOf(content)
@@ -2488,8 +2548,7 @@ class App {
     }
     fun buildCenter(): JComponent = when (tab) {
         1 -> buildPlaylistCenter()
-        2 -> buildCoverCenter()
-        4 -> buildCommunityCenter()
+        3 -> buildCommunityCenter()
         else -> {
             // pinned preview + transport
             val wrap = JPanel(BorderLayout()).apply { background = Pal.bg }
@@ -2686,11 +2745,11 @@ class App {
                 SmallButton("导入歌词文件", "LRC / SRT / 纯文本，也可拖入") { pickLyricsFile(false) },
                 SmallButton("导入翻译文件") { pickLyricsFile(true) },
                 SmallButton("导出 SRT") {
-                    saveTextFile(exportSRT(song.cues, offset),
+                    saveTextFile(exportSRT(trimmedSongNow().cues, 0.0, trimRangeNow().duration),
                         "${song.title.ifEmpty { "lyrics" }}.srt")
                 },
                 SmallButton("导出 LRC") {
-                    saveTextFile(exportLRC(song.cues, offset),
+                    saveTextFile(exportLRC(trimmedSongNow().cues, 0.0),
                         "${song.title.ifEmpty { "lyrics" }}.lrc")
                 }))
         })
@@ -2866,15 +2925,34 @@ class App {
                 listOf(192, 256, 320).indexOf(audioBitrateKbps).coerceAtLeast(0)) { i ->
                 audioBitrateKbps = listOf(192, 256, 320)[i]; saveProps(); refreshEstimate()
             })
-            c.add(fieldLabel("生成时长"))
-            c.add(Segmented(listOf("全曲", "15 秒", "30 秒", "60 秒"),
-                listOf(0, 15, 30, 60).indexOf(expLenSec).coerceAtLeast(0)) { i ->
-                expLenSec = listOf(0, 15, 30, 60)[i]; saveProps()
+            c.add(fieldLabel("剪切"))
+            val trimLbl = wrapLabel(trimSummaryText(), 13f, muted = false)
+            trimSummaryLabel = trimLbl; c.add(trimLbl)
+            c.add(wrapLabel("剪掉的段落不进视频，歌词自动删掉对应句，时长按保留段算。预览也只播保留段，波形上变暗的就是剪掉的。"))
+            c.add(Box.createVerticalStrut(6))
+            c.add(Segmented(listOf("全曲", "15 秒", "30 秒", "60 秒", "自定义"),
+                when {
+                    !isTrimmed() -> 0
+                    kotlin.math.abs(trimRangeNow().duration - 15) < 1 -> 1
+                    kotlin.math.abs(trimRangeNow().duration - 30) < 1 -> 2
+                    kotlin.math.abs(trimRangeNow().duration - 60) < 1 -> 3
+                    else -> 4
+                }) { i ->
+                val len = listOf(0, 15, 30, 60, -1)[i]
+                if (len < 0) { /* 自定义：用下面滑杆 */ }
+                else if (len == 0) applyTrim(0.0, 0.0)
+                else applyTrim(trimRangeNow().start, trimRangeNow().start + len)
             })
             c.add(Box.createVerticalStrut(6))
-            c.add(SliderRow("从第几秒开始", expStartSec, 0f, 180f, { "%.0f 秒".format(it) }) { v ->
-                expStartSec = v; saveProps()
-            })
+            val trimMax = maxOf(60f, previewDuration().toFloat())
+            c.add(SliderRow("开始剪切点", trimStartSec, 0f, trimMax,
+                { fmtTime(it.toDouble()) }) { v -> applyTrim(v.toDouble(), trimEndSec.toDouble()) })
+            c.add(SliderRow("结束剪切点", trimRangeNow().end.toFloat(), 0f, trimMax,
+                { fmtTime(it.toDouble()) }) { v -> applyTrim(trimStartSec.toDouble(), v.toDouble()) })
+            c.add(rowOf(
+                SmallButton("从当前设开始") { applyTrim(now(), trimEndSec.toDouble()) },
+                SmallButton("到当前设结束") { applyTrim(trimStartSec.toDouble(), now()) },
+                SmallButton("重置全曲") { applyTrim(0.0, 0.0) }))
             val prog = JProgressBar(0, 100).apply {
                 isVisible = exporting; maximumSize = Dimension(Int.MAX_VALUE, 10)
                 alignmentX = Component.LEFT_ALIGNMENT
@@ -3377,7 +3455,7 @@ class App {
         pickerDialog("快捷键") { box, _ ->
             val lines = listOf(
                 "Ctrl+O  打开音频", "Ctrl+E  导出视频",
-                "Ctrl+L  聚焦链接框（回车生成）", "Ctrl+1..6  切换 生成/歌单/封面/AI MV/社区/我的设置",
+                "Ctrl+L  聚焦链接框（回车生成）", "Ctrl+1..5  切换 生成/歌单/AI MV/社区/我的设置",
                 "空格  播放/暂停", "← / →  快退/快进 5 秒",
                 "↑ / ↓  上一句/下一句歌词", "滚轮在预览上快退快进",
                 "拖放：音频、歌词（.lrc/.srt/.txt）、封面图、草稿 .json 直接拖进窗口",
@@ -3439,7 +3517,7 @@ class App {
             add(item("快捷键", "F1") { showShortcuts() })
             add(item("素材来源") { showCredits() })
             add(item("关于 hANDs#dB") {
-                tab = 5; settingsPage = "about"; nav.animatePill(); rebuildAll()
+                tab = 4; settingsPage = "about"; nav.animatePill(); rebuildAll()
             })
         })
         return bar
@@ -3502,7 +3580,7 @@ fun main(args: Array<String>) {
         }
         for (i in tabNames.indices) {
             app.tab = i
-            if (i != 5) app.settingsPage = null
+            if (i != 4) app.settingsPage = null
             app.rebuildAll(animate = false)
             panel.setSize(1440, 900)
             layoutAll(panel)
@@ -3521,9 +3599,17 @@ fun main(args: Array<String>) {
         val alignImg = BufferedImage(1440, 900, BufferedImage.TYPE_INT_RGB)
         val ag = alignImg.createGraphics(); panel.paint(ag); ag.dispose()
         ImageIO.write(alignImg, "png", File(outDir, "desktop-align.png"))
+        // trim demo: keep 4s..16s, export section open, cut lyrics gone
+        app.applyTrim(4.0, 16.0); app.seekTo(8.0)
+        app.collapsed = mutableSetOf("s1", "s2", "s3")
+        app.rebuildAll(animate = false); panel.setSize(1440, 900); layoutAll(panel)
+        val trimImg = BufferedImage(1440, 900, BufferedImage.TYPE_INT_RGB)
+        val tg = trimImg.createGraphics(); panel.paint(tg); tg.dispose()
+        ImageIO.write(trimImg, "png", File(outDir, "desktop-trim.png"))
+        println("trim selftest: range=${app.trimRangeNow()} kept=${app.trimmedSongNow().cues.map { it.t to it.en }}")
         val frame = BufferedImage(1280, 720, BufferedImage.TYPE_INT_RGB)
         val fg = frame.createGraphics()
-        drawFrame(fg, 1280, 720, app.song, 5.0, 0.0, app.style, null, 1f)
+        drawFrame(fg, 1280, 720, app.trimmedSongNow(), 4.0, 0.0, app.style, null, 1f)
         fg.dispose()
         ImageIO.write(frame, "png", File(outDir, "desktop-frame.png"))
         println("screenshots written to ${outDir.absolutePath}")
