@@ -1,5 +1,5 @@
 {
-  "hotVersion": 15,
+  "hotVersion": 16,
   "announcement": "更新已开启：小组件云端下发，不用重装；大版本在 设置→关于→更新 里直接下载安装。",
   "notes": [
     "0.1.5.13 安卓先行：修自动 shader 背景导出视频发黑/不动（AGSL 软件画布不渲染，改 Canvas 等价动态背景）",
@@ -24,12 +24,12 @@
     "inspirationDice": true
   },
   "apk": {
-    "versionCode": 27,
-    "versionName": "0.1.5.12",
-    "url": "https://github.com/hands0513/hANDs-dB/releases/download/v0.1.5.12/hANDs-dB-v0.1.5.12.apk",
-    "size": 47880051,
-    "sha256": "a9c51767c457e0defc2e6b89f6f03d3a78c8b94cc9f6a29ec6f67465035bf897",
-    "notes": "shader移出模板改背景效果/API真实调用测试/修AI生成/解说清理/片头每模板定制"
+    "versionCode": 28,
+    "versionName": "0.1.5.13",
+    "url": "https://github.com/hands0513/hANDs-dB/releases/download/v0.1.5.13/hANDs-dB-v0.1.5.13.apk",
+    "size": 47884147,
+    "sha256": "e2c5955334ae0b00eba3e6f0b1f25086feba5973c48f01a18ef3d9709906d023",
+    "notes": "修自动shader背景导出视频发黑/不动，预览导出一致"
   },
   "desktop": {
     "versionName": "0.1.5.8",
