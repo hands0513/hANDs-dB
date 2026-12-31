@@ -634,12 +634,6 @@ fun pollinationsCopy(song: Song, ai: AiConfig? = null): String {
             .removePrefix("标签：").removePrefix("标签:").trim()
     }.joinToString("\n").replace(Regex("\n{3,}"), "\n\n").trim()
 }
-fun pollinationsBg(song: Song): Bitmap? {
-    val prompt = "minimal liquid glass abstract background, gaussian blur soft color halos, " +
-        "pure black base with rose pink and deep indigo glow, translucent glass, generous negative space, " +
-        "song mood: ${song.title} ${song.artist}, no text, no letters, no watermark, no people, no clutter, no collage"
-    return loadBitmap("https://image.pollinations.ai/prompt/${enc(prompt)}?width=1280&height=800&nologo=true&seed=${(Math.random() * 99999).toInt()}")
-}
 
 /** AI MV · 实景混剪: REAL internet footage, not generated images.
  *  AI only turns lyric mood into English search keywords; the pictures come

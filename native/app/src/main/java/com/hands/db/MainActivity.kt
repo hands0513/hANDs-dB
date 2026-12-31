@@ -636,8 +636,8 @@ class MainActivity : Activity() {
         "原创" to listOf(
             Triple("波", "波形舞台", 27), Triple("星", "圆点星云", 28),
             Triple("镜", "镜像剧场", 29), Triple("极", "极光幕", 30),
-            Triple("拍", "拍立得", 31), Triple("频", "电台调频", 32), Triple("夜", "深蓝夜幕", 34), Triple("海", "夜海 dB", 35), Triple("紫", "紫夜卡片", 36), Triple("✦", "自动 shader", 37))
-        // AI MV (26) is NOT a template: it has its own bottom tab.
+            Triple("拍", "拍立得", 31), Triple("频", "电台调频", 32), Triple("夜", "深蓝夜幕", 34), Triple("海", "夜海 dB", 35), Triple("紫", "紫夜卡片", 36))
+        // AI MV (26) is NOT a template: own bottom tab. 自动 shader (37) is NOT a template either (0.1.5.12): 背景效果层, 见 bgEffectSection.
     )
     // Font picker categories by language; ids encode language+style
     // (0-5 中文, 10-15 English, 20-23 日本語, 30-33 한국어), system families only.
@@ -1525,18 +1525,58 @@ class MainActivity : Activity() {
     private fun shaderDecisionText(): String {
         val e = ANIM_LIBRARY.firstOrNull { it.id == style.shaderChoice }
             ?: animLibraryRanked(song).firstOrNull()?.first
-        return "当前 shader：${e?.name ?: "-"} · 速度 ${"%.1f".format(style.shaderSpeed)} · 颗粒 ${"%.0f%%".format(style.shaderGrain*100)} · 强度 ${"%.0f%%".format(style.shaderIntensity*100)}（套「自动 shader」模板生效）"
+        return "当前背景效果：${e?.name ?: "-"} · 速度 ${"%.1f".format(style.shaderSpeed)} · 颗粒 ${"%.0f%%".format(style.shaderGrain*100)} · 强度 ${"%.0f%%".format(style.shaderIntensity*100)}" +
+            if (style.bgShader) "（已开启，叠加在当前模板上）" else "（未开启，打开上面开关生效）"
     }
     private fun applyShaderDecision(d: ShaderDecision) {
         style = style.copy(shaderChoice = d.entryId, shaderSpeed = d.speed.toFloat(),
-            shaderGrain = d.grain.toFloat(), shaderIntensity = d.intensity.toFloat(), aiTemplate = 37)
+            shaderGrain = d.grain.toFloat(), shaderIntensity = d.intensity.toFloat(), bgShader = true)
         saveSettings(); transitionPreview()
     }
+    /** 背景效果区 (0.1.5.12): shader 生成独立入口, 不再塞进模板。
+     *  模板管版式骨架, 这里管背景动画, 两者自由组合。 */
+    private fun bgEffectSection(c: LinearLayout) {
+        c.addView(fieldLabel("背景效果（shader / 动画背景）"))
+        switchRow(c, "自动 shader 背景", style.bgShader) {
+            style = style.copy(bgShader = it); saveSettings(); transitionPreview()
+            status(if (it) "背景效果已开启：按封面适合度自动选效，叠加在当前模板上" else "背景效果已关，用模板自带背景")
+        }
+        val info = tv(shaderDecisionText(), 12.5f, a = 160); c.addView(info)
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row.addView(smallBtn("AI 重新分析") {
+            val key = getSecret("zhipu_key")
+            if (key.isBlank()) {
+                val top = animLibraryRanked(song).firstOrNull()?.first
+                if (top != null) style = style.copy(shaderChoice = top.id, bgShader = true)
+                saveSettings(); info.text = shaderDecisionText(); transitionPreview()
+                status("没填智谱 Key，已按本地适合度规则选效")
+            } else { status("AI 看封面选背景效果中…")
+                thread { val d = glmShaderDecision(song, key)
+                    runOnUiThread { applyShaderDecision(d); info.text = shaderDecisionText()
+                        status(if (d.byAi) "AI 已选效：${d.reason}" else "AI 调用失败，已降级本地规则选效") } } }
+        })
+        row.addView(smallBtn("换一个") {
+            val ranked = animLibraryRanked(song).map { it.first }
+            val cur = ranked.indexOfFirst { it.id == style.shaderChoice }
+            val next = ranked[(cur + 1).mod(ranked.size)]
+            style = style.copy(shaderChoice = next.id, bgShader = true); saveSettings()
+            info.text = shaderDecisionText(); transitionPreview()
+            status("背景效果：${next.name}")
+        })
+        c.addView(row)
+        slider(c, "效果速度", style.shaderSpeed, 0.3f, 2f, { "%.1f×".format(it) }) {
+            style = style.copy(shaderSpeed = it) }
+        slider(c, "颗粒", style.shaderGrain, 0f, 1f, { "%.0f%%".format(it * 100) }) {
+            style = style.copy(shaderGrain = it) }
+        slider(c, "效果强度", style.shaderIntensity, 0.2f, 1f, { "%.0f%%".format(it * 100) }) {
+            style = style.copy(shaderIntensity = it) }
+    }
     private fun startAiBgPipeline() {
-        val key = getSecret("zhipu_key").ifBlank { getSecret("siliconflow_key") }
-            .ifBlank { getSecret("bailian_key") }
+        val key = getSecret("zhipu_key")
         if (key.isBlank()) {
-            status("没填智谱 Key：设置 → AI 接口填自己的 Key（bigmodel.cn 免费申请）；已降级程序化动画，照样出片")
+            val hasBackup = getSecret("siliconflow_key").isNotBlank() || getSecret("bailian_key").isNotBlank()
+            status(if (hasBackup) "生图/生视频只走智谱接口，备用 Key 调不了：设置 → AI 接口填智谱 Key（bigmodel.cn 免费）。AI 生成未启动，程序化动画照常出片"
+                   else "没填智谱 Key，AI 生成未启动：设置 → AI 接口填自己的 Key（bigmodel.cn 免费申请）；程序化动画照常出片")
             return
         }
         aiBgCancelled = false
@@ -1586,6 +1626,9 @@ class MainActivity : Activity() {
             .putBoolean("hapticsOn", hapticsOn).putFloat("hapticIntensity", hapticIntensity)
             .putString("spotifyClientId", spotifyClientId).putString("aiProvider", aiProviderId).putString("aiBaseUrl", aiBaseUrl).putString("aiModel", aiModel).putInt("appearanceMode", appearanceMode).putInt("schemeIdx", schemeIdx).putBoolean("karaoke", style.karaoke)
             .putInt("template", style.template).putInt("aiTemplate", style.aiTemplate)
+            .putBoolean("bgShader", style.bgShader).putInt("shaderChoice", style.shaderChoice)
+            .putFloat("shaderSpeed", style.shaderSpeed).putFloat("shaderGrain", style.shaderGrain)
+            .putFloat("shaderIntensity", style.shaderIntensity)
             .putBoolean("autoCoverColor", style.autoCoverColor).putFloat("coverColorStrength", style.coverColorStrength)
             .putInt("aiBgMode", aiBgMode).putInt("aiBgTier", aiBgTier).putInt("fontFamily", style.fontFamily).putString("footageStyle", style.footageStyle)
             .putInt("spectrumStyle", style.spectrumStyle).putInt("footageTransition", style.footageTransition).putBoolean("footageSingle", style.footageSingle)
@@ -1631,8 +1674,16 @@ class MainActivity : Activity() {
                 align = sp.getInt("align", 0), transFirst = sp.getBoolean("transFirst", false),
                 aspect = sp.getInt("aspect", 0), vertical = sp.getInt("aspect", 0) == 1 || sp.getInt("aspect", 0) == 3,
                 // 26 (AI MV) is a bottom tab, not a template: migrate old saves.
-                template = sp.getInt("template", 0).takeIf { it in 0..25 || it in 27..37 } ?: 0,
-                aiTemplate = sp.getInt("aiTemplate", 36).takeIf { it in 0..25 || it in 27..37 } ?: 36,
+                // 37 旧「自动 shader 模板」迁移为背景效果层 + 紫夜卡片骨架
+                template = sp.getInt("template", 0).let { if (it == 37) 36 else it }
+                    .takeIf { it in 0..25 || it in 27..36 } ?: 0,
+                aiTemplate = sp.getInt("aiTemplate", 36).let { if (it == 37) 36 else it }
+                    .takeIf { it in 0..25 || it in 27..36 } ?: 36,
+                bgShader = sp.getBoolean("bgShader", sp.getInt("template", 0) == 37 || sp.getInt("aiTemplate", 36) == 37),
+                shaderChoice = sp.getInt("shaderChoice", -1),
+                shaderSpeed = sp.getFloat("shaderSpeed", 1f),
+                shaderGrain = sp.getFloat("shaderGrain", 0.5f),
+                shaderIntensity = sp.getFloat("shaderIntensity", 0.75f),
                 autoCoverColor = sp.getBoolean("autoCoverColor", true),
                 coverColorStrength = sp.getFloat("coverColorStrength", 0.75f),
                 spectrumStyle = sp.getInt("spectrumStyle", 0).coerceIn(0, 7),
@@ -1996,7 +2047,7 @@ class MainActivity : Activity() {
     private fun statusText(): String = when {
         song.title.isNotEmpty() -> "${song.title} - ${song.artist} · 歌词 ${song.cues.size} 行 · $transSource"
         tab == 1 -> "粘贴公开歌单链接，点一首直接生成"
-        tab == 2 -> "实景混剪：按歌词和曲风找真实素材，不生成图片"
+        tab == 2 -> "AI 全自动：选模板 + 背景生成，一键出片"
         tab == 3 -> "封面图 + 标题文案，横竖三种尺寸保存"
         tab == 4 -> "社区 · 广场 / 聊天室 / 作品"
         else -> ""
@@ -2292,8 +2343,8 @@ class MainActivity : Activity() {
                 c.addView(fieldLabel("AI 全自动生成"))
                 aiTemplateEntry(c)
                 c.addView(fieldLabel("背景生成方式"))
-                segmented(c, listOf("程序化", "生图+动效", "AI 视频片段"), aiBgMode) { aiBgMode = it }
-                segmented(c, listOf("极速·1段", "标准·3段", "精细·6段"), aiBgTier) { aiBgTier = it }
+                segmented(c, listOf("程序化", "生图+动效", "AI 视频片段"), aiBgMode) { aiBgMode = it; saveSettings() }
+                segmented(c, listOf("极速·1段", "标准·3段", "精细·6段"), aiBgTier) { aiBgTier = it; saveSettings() }
                 c.addView(tv("生图/视频走智谱免费接口（CogView/CogVideoX-Flash），需在设置→AI 接口填自己的 Key（本机加密直连官方）；没填自动降级程序化，照样出片。生成中程序化预览先行，可先导出，片段回来自动替换。", 12f, a = 140))
                 c.addView(tv("一套固定模板，全自动生成：背景动画按每句歌词意境切场景色调与元素、按曲风能量控制推镜/涟漪/辉光，转场卡底鼓；左上歌名、右上 BPM、右侧计数随拍跳变、中文大字幕逐句卡点高亮、底部三组分频 dB HUD + 波形段落线。离线程序化动画，不用等找图。选歌、传音频，点下面一键生成，预览满意直接导出（默认 2K60）。", 13.5f, a = 190))
                 c.addView(btn("✦ 一键全自动生成", true) {
@@ -2305,7 +2356,8 @@ class MainActivity : Activity() {
                             aspect = 0, vertical = false,
                             showTrans = true, showSpectrum = true, footageStyle = "AI 全自动")
                         res = 1440; fps = 60; saveSettings(); buildUi(); transitionPreview()
-                        status("已全自动生成（${aiTemplateName()}）：≈${seaEstBpm(song)} BPM · 预览中，满意点导出")
+                        status("版式已套用（${aiTemplateName()}）：≈${seaEstBpm(song)} BPM · 预览中" +
+                            if (aiBgMode == 0) "，程序化背景，满意点导出" else "，AI 背景生成中…")
                         if (aiBgMode > 0) startAiBgPipeline()
                     }
                 })
@@ -2314,8 +2366,10 @@ class MainActivity : Activity() {
                 c.addView(tv("适合度看主色和谐、明暗对比、纹理类型、复杂度不打架、主体不遮挡；换歌换封面自动重排，点一个手动套用，一键全自动用最高分。", 12f, a = 140))
                 animLibraryRanked(song).take(6).forEachIndexed { i, (entry, score) ->
                     c.addView(smallBtn((if (i == 0) "★推荐 " else "") + "${entry.name} · 适合度 $score") {
-                        style = style.copy(aiTemplate = entry.template, animEffect = entry.state + 1, showIntroCard = entry.template == 36 || style.showIntroCard,
-                            aspect = 0, vertical = false, showTrans = true, showSpectrum = true)
+                        style = if (entry.template == 37) style.copy(shaderChoice = entry.id, bgShader = true,
+                                aspect = 0, vertical = false, showTrans = true, showSpectrum = true)
+                            else style.copy(aiTemplate = entry.template, animEffect = entry.state + 1, showIntroCard = entry.template == 36 || style.showIntroCard,
+                                aspect = 0, vertical = false, showTrans = true, showSpectrum = true)
                         saveSettings(); buildUi(); transitionPreview()
                         status("已套用动画「${entry.name}」（适合度 $score）：${entry.desc}")
                     })
@@ -2341,30 +2395,13 @@ class MainActivity : Activity() {
                     }
                 })
                 c.addView(tv("管线：视觉看封面 → 文本统筹 → CogView 生图 → CogVideoX 图生视频 → 视觉质检；无 Key 全降级本地规则。", 12f, a = 140))
-                c.addView(fieldLabel("自动 shader AI 选效"))
-                val shaderInfo = tv(shaderDecisionText(), 12.5f, a = 160); c.addView(shaderInfo)
-                val shaderRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                shaderRow.addView(smallBtn("AI 重新分析") {
-                    val key = getSecret("zhipu_key")
-                    if (key.isBlank()) { status("没填智谱 Key，走本地适合度规则"); shaderInfo.text = shaderDecisionText() }
-                    else { status("AI 看封面选 shader 中…")
-                        thread { val d = glmShaderDecision(song, key)
-                            runOnUiThread { applyShaderDecision(d); shaderInfo.text = shaderDecisionText()
-                                status(if (d.byAi) "AI 已选效" else "AI 失败，已降级规则") } } }
-                })
-                shaderRow.addView(smallBtn("换一个") {
-                    val ranked = animLibraryRanked(song).map { it.first }
-                    val cur = ranked.indexOfFirst { it.id == style.shaderChoice }
-                    val next = ranked[(cur + 1).mod(ranked.size)]
-                    style = style.copy(shaderChoice = next.id, aiTemplate = 37); saveSettings()
-                    shaderInfo.text = shaderDecisionText(); transitionPreview()
-                })
-                c.addView(shaderRow)
+                bgEffectSection(c)
                 c.addView(smallBtn("取消 AI 背景生成") { aiBgCancelled = true; status("正在取消…已生成段落保留，其余程序化补") })
             } else {
                 c.addView(fieldLabel("版式"))
                 segmented(c, listOf("大封面", "黑胶", "居中字幕"), style.layout) { style = style.copy(layout = it) }
                 templateEntry(c)
+                bgEffectSection(c)
             }
             c.addView(fieldLabel("画幅"))
             segmented(c, listOf("16:9", "9:16", "1:1", "安全 9:16"), style.aspect) {
@@ -2915,35 +2952,42 @@ class MainActivity : Activity() {
                     }
                 }
             })
-            c.addView(btn("AI 生成文案 + 背景") {
-                status("AI 生成中…")
+            c.addView(btn("AI 生成文案") {
+                if (song.title.isEmpty()) { status("先在生成页生成歌曲"); return@btn }
+                status("AI 文案生成中…")
                 thread {
                     try {
                         val copy = pollinationsCopy(song, aiConfig())
-                        val bgBmp = pollinationsBg(song)
                         runOnUiThread {
                             coverTitles = copy; titlesTv.text = copy
-                            if (bgBmp != null) style = style.copy(aiBg = bgBmp)
-                            coverIv.setImageBitmap(drawCover(song, 1280, 800, style))
-                            status(if (bgBmp != null) "AI 文案与液态玻璃背景已生成" else "AI 文案已生成，背景失败保留专辑融化")
-                            buildUi()
+                            status("AI 文案已生成")
                         }
                     } catch (e: Exception) {
                         runOnUiThread {
                             coverTitles = defaultTitles(); titlesTv.text = coverTitles
-                            status("AI 失败，已用模板文案：${e.message}")
+                            status("AI 文案失败，已用模板文案：${e.message}")
                         }
                     }
                 }
             })
-            c.addView(btn("只换 AI 背景") {
-                status("AI 背景生成中…")
-                thread {
-                    val bgBmp = pollinationsBg(song)
-                    runOnUiThread {
-                        if (bgBmp != null) { style = style.copy(aiBg = bgBmp); status("AI 背景已换") }
-                        else status("AI 背景失败，保留专辑融化背景")
-                        buildUi()
+            c.addView(btn("只换 AI 背景（智谱生图）") {
+                val key = getSecret("zhipu_key")
+                if (song.title.isEmpty()) status("先在生成页生成歌曲")
+                else if (key.isBlank()) status("没填智谱 Key，AI 背景未生成：设置 → AI 接口填 Key（bigmodel.cn 免费）；当前保留专辑融化背景")
+                else {
+                    status("AI 背景生成中（智谱 CogView）…")
+                    val snap = song; val si = coverStyleIdx
+                    thread {
+                        try {
+                            val bmp = AiBgPipeline.cogView(aiCoverPrompt(snap, si), key)
+                            runOnUiThread {
+                                style = style.copy(aiBg = bmp)
+                                coverIv.setImageBitmap(drawCover(song, 1280, 800, style))
+                                status("AI 背景已换（智谱 CogView）")
+                            }
+                        } catch (e: Exception) {
+                            runOnUiThread { status("AI 背景失败（${e.message}），保留专辑融化背景") }
+                        }
                     }
                 }
             })
@@ -3637,7 +3681,8 @@ class MainActivity : Activity() {
                 applyBtn.layoutParams = LinearLayout.LayoutParams(-2, -2)
                 applyBtn.setOnClickListener {
                     style = style.copy(
-                        template = post.template, spectrumStyle = post.spectrumStyle,
+                        template = if (post.template == 37) 36 else post.template,
+                        bgShader = post.template == 37 || style.bgShader, spectrumStyle = post.spectrumStyle,
                         fontFamily = post.fontFamily, aspect = post.aspect,
                         vertical = post.aspect == 1 || post.aspect == 3, showTrans = post.showTrans,
                         showSpectrum = post.showSpectrum, showIntroDots = post.showIntroDots)
@@ -4655,9 +4700,9 @@ class MainActivity : Activity() {
             "ai" -> {
                 subHeader("AI 接口")
                 val c = card(); content.addView(c)
-                c.addView(tv("官方 API Key 接口，只用于歌词分析（逐句实景关键词）、标题文案和 MV 指令，" +
-                    "绝不生成图片；AI MV 素材永远是真实图片/视频。选「免费接口」则不用 Key。" +
-                    "Key 按服务商用 AndroidKeyStore AES-GCM 加密只存在本机，只发给该服务商官方地址。", 12.5f, a = 150))
+                c.addView(tv("两套接口分工：上面是文本 AI（歌词分析/标题文案/MV 指令，可选免费接口）；" +
+                    "下面多 Key 多模型是生成管线（智谱视觉/生图/生视频 + 备用文本）。" +
+                    "Key 全部用 AndroidKeyStore AES-GCM 加密只存在本机，只发给服务商官方地址，不内嵌、不上传。", 12.5f, a = 150))
                 val baseEt = input("https://api.openai.com/v1", aiBaseUrl)
                 val modelEt = input("模型名，可手填", aiModel)
                 val keyEt = input("sk-…", "")
@@ -4771,24 +4816,11 @@ class MainActivity : Activity() {
                     refreshKeyHint(); status("已清除 ${aiProvider(aiProviderId).label} 的 Key")
                 })
                 c.addView(aiRow)
-                c.addView(fieldLabel("智谱 CogVideoX-Flash（可选，免费生视频）"))
-                c.addView(tv("AI MV 夜海全自动默认用离线程序化动画，永远能出片。填自己的智谱 API Key 后，可选让 CogVideoX-Flash 按歌词意境生成背景片段；Key 只加密存本机，不上传社区、不进仓库。申请入口：open.bigmodel.cn（控制台 → API Keys）。免费政策可能变化，生成失败/限流自动降级程序化动画。", 12.5f, a = 160))
-                val zhipuEt = input(if (getSecret("zhipu_key").isNotEmpty()) "已保存（输入新 Key 可替换）" else "智谱 API Key", "")
-                c.addView(zhipuEt)
-                val zRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                zRow.addView(smallBtn("保存智谱 Key") {
-                    val k = zhipuEt.text.toString().trim()
-                    if (k.isNotEmpty()) { putSecret("zhipu_key", k); zhipuEt.setText("") }
-                    status(if (getSecret("zhipu_key").isNotEmpty()) "智谱 Key 已保存（本机加密）" else "未填智谱 Key，AI MV 用程序化动画")
-                })
-                zRow.addView(smallBtn("打开申请入口") {
-                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://open.bigmodel.cn/")))
-                })
-                zRow.addView(smallBtn("清除") { putSecret("zhipu_key", ""); status("智谱 Key 已清除") })
-                c.addView(zRow)
                 // 多 key 多模型: 每 provider 一槽, 逐个保存/测试, 状态逐项显示
                 c.addView(fieldLabel("多 Key 多模型（智谱默认，备用自动切换）"))
-                c.addView(tv("管线环节默认走智谱一套（文本/视觉/生图/生视频）；智谱限流或失效时自动切备用 Key 的文本模型，其余环节降级本地规则。Key 全部本机加密，不上传。粘贴自动去空格。", 12.5f, a = 160))
+                c.addView(tv("生成管线走智谱一套（文本/视觉/生图/生视频，bigmodel.cn 免费申请）；备用槽只有文本模型，" +
+                    "生图/生视频调不了备用 Key。测试连接会逐个模型发一次真实最小调用，显示可用/不可用+原因+耗时" +
+                    "（生视频只提交任务确认受理，不等生成）。粘贴自动去空格。", 12.5f, a = 160))
                 for (slot in AI_PROVIDER_SLOTS) {
                     val saved = getSecret(slot.secret)
                     val stateTv = tv("${slot.label}：${if (saved.isBlank()) "未填" else "已保存，点测试连接验证"}", 12.5f, a = 170)
@@ -4804,7 +4836,7 @@ class MainActivity : Activity() {
                     row.addView(smallBtn("测试连接") {
                         val k = et.text.toString().replace(Regex("\\s+"), "")
                             .ifEmpty { getSecret(slot.secret) }
-                        stateTv.text = "${slot.label}：测试中…逐个模型验证"
+                        stateTv.text = "${slot.label}：测试中…逐个模型真实调用（生图/生视频稍慢）"
                         thread { val r = testProviderKey(slot, k)
                             runOnUiThread { stateTv.text = r } }
                     })

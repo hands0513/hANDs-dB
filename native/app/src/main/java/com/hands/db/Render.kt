@@ -31,6 +31,7 @@ data class Style(
     var animEffect: Int = 0, // animation library: 0 auto 1 single 2 grid 3 stack
     var autoCoverColor: Boolean = true, var coverColorStrength: Float = 0.75f,
     var aiTemplate: Int = 36, // AI MV template (default 紫夜卡片), user-switchable
+    var bgShader: Boolean = false, // 背景效果层(独立于模板): 自动 shader 背景开关
     var shaderChoice: Int = -1, var shaderSpeed: Float = 1f, var shaderGrain: Float = 0.5f, var shaderIntensity: Float = 0.75f,
     var spectrumStyle: Int = 0 // 0经典柱 1镜像柱 2波形线 3圆点 4阶梯块 5霓虹线 6双色渐变柱 7环形波点
 )
@@ -769,51 +770,81 @@ private fun drawAiBg(cv: Canvas, w: Int, h: Int, song: Song, time: Double, st: S
 }
 
 private fun drawIntroCardOverlay(cv: Canvas, w: Int, h: Int, song: Song, time: Double, st: Style, accent: Int, u: Float) {
-    // 片头丝滑接入: last 0.8s morphs card/title/BPM into skeleton positions,
-    // bg wash fades revealing main video underneath (drawn by caller).
+    // 片头衔接: 每模板定制 morph 路径 (0.1.5.12)
+    // 36 紫夜卡片: 卡片原地沉入背景三态, 歌名->左上, BPM->右上
+    // 34 深蓝夜幕: 卡片缩成右侧辉光圆盘位, 歌名->左侧大标题位, BPM 淡出
+    // 35 夜海 dB: 卡片升向右上满月位并淡出, 歌名->左上, BPM->右上
+    // 0 经典大封面: 卡片->左侧大封面位(竖屏->顶部居中), 歌名->右侧标题列
+    // 其他模板: 卡片->左上小卡, 歌名/BPM->顶部骨架
     val cs = coverStyle(song); val bpm = seaEstBpm(song)
     val beatSec = 60.0 / bpm
     val introEnd = (kotlin.math.round(st.introCardSec / beatSec) * beatSec).coerceAtLeast(1.2)
     val q = easeInOut((time - (introEnd - 0.8)) / 0.8)
     val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    val stacked = h >= w
     if (q < 1.0) {
-        drawCardBg(cv, w, h, song, time, 0.5, accent, u, -1)
-        if (!cs.light) { p.color = rgba(coverBg(Color.rgb(40,24,90)), 90/255.0); cv.drawRect(0f,0f,w.toFloat(),h.toFloat(),p) }
-        if (q > 0.0) { // wash out to reveal main
-            p.color = Color.argb((q * 255).roundToInt(), 0, 0, 0)
-            // use saveLayer alpha trick via translucent black is wrong; instead
-            // caller draws main first and we fade overlay by alpha below
+        // intro backdrop follows the template's own world, not always card bg
+        when (st.template) {
+            34 -> drawNightBg(cv, w, h, time)
+            35 -> drawSeaBg(cv, w, h, time, 0.5, 0, u, seaScene(song).first)
+            36 -> { drawCardBg(cv, w, h, song, time, 0.5, accent, u, -1)
+                if (!cs.light) { p.color = rgba(coverBg(Color.rgb(40,24,90)), 90/255.0); cv.drawRect(0f,0f,w.toFloat(),h.toFloat(),p) } }
+            else -> { // classic/others: melted-cover world is under us; soft wash
+                p.color = rgba(coverBg(Color.rgb(16,14,24)), (1-q)*0.55)
+                cv.drawRect(0f,0f,w.toFloat(),h.toFloat(),p) }
         }
     }
     val enter = (time / 0.6).coerceIn(0.0, 1.0)
     val pad = 52f * u
     val cardFrom = h * 0.45f * (0.94f + 0.06f * enter.toFloat())
-    val cardTo = if (st.template == 36) h * 0.46f else h * 0.20f
-    val cardSize = (cardFrom + (cardTo - cardFrom) * q).toFloat()
-    val cardCx = (w/2f + ((if (st.template == 36) w/2f else pad + cardTo/2) - w/2f) * q).toFloat()
-    val cardCy = (h*0.40f + ((if (st.template == 36) h*0.40f else pad + cardTo/2) - h*0.40f) * q).toFloat()
-    val alpha = (255 * enter * (1 - q * if (st.template == 36) 0.25 else 0.85)).roundToInt().coerceIn(0,255)
-    drawCoverCardImg(cv, song, cardCx, cardCy, cardSize, alpha, Color.argb(180,255,255,255), u)
+    // morph targets per template: card cx/cy/size, title cx/cy/size, bpm cx/cy, card end alpha
+    data class Tgt(val cx: Float, val cy: Float, val size: Float, val tx: Float, val ty: Float,
+                   val tSize: Float, val bx: Float, val by: Float, val cardAlpha: Double, val bpmAlpha: Double)
+    val tgt = when (st.template) {
+        36 -> Tgt(w/2f, h*0.40f, h*0.46f, pad + w*0.21f, pad + 18f*u, 40f*u,
+                  w - pad - 60f*u, pad + 18f*u, 0.75, 1.0)
+        34 -> if (stacked) Tgt(w/2f, h*0.47f, min(w*0.54f, h*0.29f), w/2f, h*0.20f, 52f*u,
+                  w - pad - 60f*u, pad + 18f*u, 0.0, 0.0)
+              else Tgt(w*0.795f, h*0.435f, h*0.41f, w*0.055f + w*0.27f, h*0.335f + 60f*u, 62f*u,
+                  w - pad - 60f*u, pad + 18f*u, 0.0, 0.0)
+        35 -> Tgt(w*0.70f, h*0.30f, h*0.296f, pad + w*0.135f, pad + 18f*u, 40f*u,
+                  w - pad - 60f*u, pad + 18f*u, 0.0, 1.0)
+        0 -> if (stacked) Tgt(w/2f, h*0.09f + min(w*0.28f, h*0.17f), min(w*0.56f, h*0.34f),
+                  w/2f, h*0.09f + min(w*0.56f, h*0.34f) + 52f*u, 44f*u,
+                  w - pad - 60f*u, pad + 18f*u, 0.0, 0.0)
+             else Tgt(w*0.265f, h*0.50f, h*0.542f, max(w*0.505f, w*0.265f + h*0.27f + 36f*u) + w*0.20f,
+                  h*0.235f, 48f*u, w - pad - 60f*u, pad + 18f*u, 0.0, 0.0)
+        else -> Tgt(pad + h*0.10f, pad + h*0.10f, h*0.20f, pad + w*0.21f, pad + 18f*u, 40f*u,
+                  w - pad - 60f*u, pad + 18f*u, 0.15, 1.0)
+    }
+    // arc lift on the way (night/sea rise, classic slides) for a non-linear path
+    val lift = when (st.template) { 34, 35 -> -h*0.05f; 0 -> h*0.02f; else -> 0f }
+    val arc = (sin(q * PI) * lift).toFloat()
+    val cardSize = (cardFrom + (tgt.size - cardFrom) * q).toFloat()
+    val cardCx = (w/2f + (tgt.cx - w/2f) * q).toFloat()
+    val cardCy = (h*0.40f + (tgt.cy - h*0.40f) * q).toFloat() + arc
+    val alpha = (255 * enter * (1 - q * (1 - tgt.cardAlpha))).roundToInt().coerceIn(0,255)
+    if (alpha > 0) drawCoverCardImg(cv, song, cardCx, cardCy, cardSize, alpha,
+        Color.argb(180,255,255,255), u, rot = if (st.template == 34) (q * 24).toFloat() else 0f)
     val titleUp = song.title.ifEmpty { "UNTITLED" }.uppercase()
     val (tsI, _) = shrinkWrap(p, false, 900, 52f*u, 28f*u, titleUp, w*0.8f)
-    // title morph: center big -> top-left skeleton
-    val titleSize = (tsI + (40f*u - tsI) * q).toFloat()
+    val titleSize = (tsI + (tgt.tSize - tsI) * q).toFloat()
     p.setFont(false, 900, titleSize)
-    val titleFromX = w/2f; val titleToX = pad + p.measureText(titleUp)/2
-    val titleX = (titleFromX + (titleToX - titleFromX) * q).toFloat()
-    val titleFromY = h*0.40f + cardFrom/2 + 78f*u; val titleToY = pad + 18f*u
-    val titleY = (titleFromY + (titleToY - titleFromY) * q).toFloat()
-    p.textAlign = Paint.Align.CENTER; p.color = cs.text
+    val titleX = (w/2f + (tgt.tx - w/2f) * q).toFloat()
+    val titleY = (h*0.40f + cardFrom/2 + 78f*u + (tgt.ty - (h*0.40f + cardFrom/2 + 78f*u)) * q).toFloat()
+    p.textAlign = Paint.Align.CENTER
+    p.color = Color.argb((255 * (1 - q * 0.15)).roundToInt().coerceIn(0,255),
+        Color.red(cs.text), Color.green(cs.text), Color.blue(cs.text))
     cv.drawTextMid(titleUp, titleX, titleY, p)
-    // BPM morph: under card center -> top-right
-    val bpmSize = (30f*u + (30f*u - 30f*u) * q).toFloat()
-    p.setFont(false, 700, bpmSize)
-    val bpmFromX = w/2f; val bpmToX = w - pad - p.measureText("$bpm BPM")/2
-    val bpmX = (bpmFromX + (bpmToX - bpmFromX) * q).toFloat()
-    val bpmFromY = h*0.40f + cardFrom/2 + 36f*u; val bpmToY = pad + 18f*u
-    val bpmY = (bpmFromY + (bpmToY - bpmFromY) * q).toFloat()
-    p.color = if (q > 0.5) cs.text else cs.accent
-    cv.drawTextMid("$bpm BPM", bpmX, bpmY, p)
+    val bpmA = (255 * enter * (1 - q * (1 - tgt.bpmAlpha))).roundToInt().coerceIn(0,255)
+    if (bpmA > 0) {
+        p.setFont(false, 700, 30f*u)
+        val bpmX = (w/2f + (tgt.bx - w/2f) * q).toFloat()
+        val bpmY = (h*0.40f + cardFrom/2 + 36f*u + (tgt.by - (h*0.40f + cardFrom/2 + 36f*u)) * q).toFloat()
+        val bc = if (q > 0.5) cs.text else cs.accent
+        p.color = Color.argb(bpmA, Color.red(bc), Color.green(bc), Color.blue(bc))
+        cv.drawTextMid("$bpm BPM", bpmX, bpmY, p)
+    }
     if (song.artist.isNotEmpty() && q < 0.7) {
         p.setFont(false, 500, 22f*u)
         p.color = Color.argb(((1-q/0.7)*255).roundToInt().coerceIn(0,255),
@@ -906,6 +937,27 @@ private fun drawPremiumBg(cv: Canvas, w: Int, h: Int, song: Song, time: Double, 
     cv.drawRect(0f,0f,w.toFloat(),h.toFloat(),p); p.shader=null
 }
 
+/** 背景效果层 (0.1.5.12): shader/动画背景独立于模板, 任意模板可叠加。
+ *  画完置 premiumBgActive 让模板自带背景让位。 */
+private fun drawBgEffectLayer(cv: Canvas, w: Int, h: Int, song: Song, time: Double,
+                              st: Style, accent: Int, u: Float) {
+    val top = ANIM_LIBRARY.firstOrNull { it.id == st.shaderChoice }
+        ?: animLibraryRanked(song).firstOrNull()?.first
+    curShaderGrain = st.shaderGrain.toDouble()
+    val t = time * st.shaderSpeed
+    when {
+        top == null -> drawPremiumBg(cv, w, h, song, t, 0, u)
+        top.template == 37 -> drawPremiumBg(cv, w, h, song, t, top.state, u)
+        top.template == 35 -> drawSeaBg(cv, w, h, t, 0.5, 0, u, seaScene(song).first)
+        top.template == 34 -> drawNightBg(cv, w, h, t)
+        else -> drawCardBg(cv, w, h, song, t, 0.5, accent, u, top.state)
+    }
+    // intensity: dim the effect layer toward template readability
+    if (st.shaderIntensity < 0.98f)
+        cv.drawColor(Color.argb(((1 - st.shaderIntensity) * 140).roundToInt().coerceIn(0,140), 6, 6, 12))
+    premiumBgActive = true
+}
+
 private fun drawTemplate(cv: Canvas, w: Int, h: Int, song: Song, time: Double, st: Style,
                          spectrum: FloatArray?, accent: Int, accent2: Int, u: Float) {
     val portrait = h > w
@@ -917,20 +969,11 @@ private fun drawTemplate(cv: Canvas, w: Int, h: Int, song: Song, time: Double, s
     // Douyin safe rect (portrait): content top >= 0.09h, bottom <= 0.72h.
     val lyricBottom = if (portrait) h * 0.72f else h - 70f * u
     val contentTop = if (portrait) h * 0.09f else 36f * u
-    if (st.template == 37) { // 自动 shader: cover-fit top anim, zero choice
-        val top = ANIM_LIBRARY.firstOrNull { it.id == st.shaderChoice } ?: animLibraryRanked(song).firstOrNull()?.first
-        if (top != null && top.template == 37) { // premium shader bg + card skeleton
-            curShaderGrain = st.shaderGrain.toDouble()
-            drawPremiumBg(cv, w, h, song, time * st.shaderSpeed, top.state, u)
-            premiumBgActive = true
-            drawTemplate(cv, w, h, song, time,
-                st.copy(template = 36, showIntroCard = true),
-                spectrum, accent, accent2, u)
-            premiumBgActive = false
-        } else drawTemplate(cv, w, h, song, time,
-            st.copy(template = top?.template ?: 36, animEffect = (top?.state ?: 0) + 1,
-                showIntroCard = (top?.template ?: 36) == 36 || st.showIntroCard),
+    if (st.template == 37) { // legacy 自动 shader 模板 (0.1.5.12 起是背景效果层): 兼容旧存档/市场帖
+        drawBgEffectLayer(cv, w, h, song, time, st, accent, u)
+        drawTemplate(cv, w, h, song, time, st.copy(template = 36, bgShader = false),
             spectrum, accent, accent2, u)
+        premiumBgActive = false
         return
     }
     when (st.template) {
@@ -2333,7 +2376,7 @@ private fun drawTemplate(cv: Canvas, w: Int, h: Int, song: Song, time: Double, s
                     if (i == 0) path.moveTo(x, yy) else path.lineTo(x, yy)
                 }
                 cv.drawPath(path, p); p.style = Paint.Style.FILL
-                val nodes = listOf(0.18 to "低音抽", 0.30 to "鼓进", 0.76 to "人声让", 0.93 to "三连", 0.985 to "亮")
+                val nodes = listOf(0.0 to "前奏", 0.22 to "主歌", 0.48 to "副歌", 0.72 to "间奏", 0.92 to "尾奏")
                 p.textAlign = Paint.Align.CENTER; p.setFont(false, 500, 17f*u); p.color = cs36.sub
                 for ((f, label) in nodes) {
                     val x = tlL + (tlR - tlL) * f.toFloat()
@@ -2403,7 +2446,13 @@ val ANIM_LIBRARY = listOf(
     AnimEntry(15,"取色渐变","氛围",36,0,listOf(0,1,3),0.55,0.65,0.2,"Paper Shaders式封面取色渐变"),
     AnimEntry(16,"CRT/VHS叠层","纹理",36,1,listOf(0,1),0.35,0.6,0.6,"扫描线+色散+噪点叠层"),
     AnimEntry(17,"粒子字片头","封面卡",36,0,listOf(0,3),0.3,0.6,0.5,"PixelWeave式粒子汇聚标题"),
-    AnimEntry(18,"律动弹跳层","氛围",36,0,listOf(0,1,3),0.5,0.7,0.4,"FNF bop式随拍弹跳")
+    AnimEntry(18,"律动弹跳层","氛围",36,0,listOf(0,1,3),0.5,0.7,0.4,"FNF bop式随拍弹跳"),
+    AnimEntry(19,"Mesh/Grain 渐变","高级感",37,0,listOf(0,1,2,3),0.45,0.55,0.25,"取封面三色细腻渐变+颗粒"),
+    AnimEntry(20,"长虹玻璃","高级感",37,1,listOf(0,3),0.4,0.5,0.4,"封面竖条折射,比模糊高级一档"),
+    AnimEntry(21,"极光幕/逆光雾","高级感",37,2,listOf(0,1,3),0.55,0.45,0.2,"留白雾光,浅色封面救星"),
+    AnimEntry(22,"磨砂透射","高级感",37,3,listOf(1,3),0.8,0.4,0.2,"磨砂玻璃透出封面色"),
+    AnimEntry(23,"珍珠虹彩","高级感",37,4,listOf(0,1,3),0.6,0.35,0.3,"薄膜干涉虹彩带"),
+    AnimEntry(24,"丝绸 sheen","高级感",37,5,listOf(0,2),0.3,0.45,0.3,"斜向丝绸光泽带")
 )
 fun animLibraryRanked(song: Song): List<Pair<AnimEntry, Int>> {
     val cs = coverStyle(song)
@@ -2517,24 +2566,16 @@ private fun drawCardBg(cv: Canvas, w: Int, h: Int, song: Song, time: Double, ene
     }
 }
 private fun cardCommentary(time: Double, count: Int, energy: Double, dur: Double): Pair<String,String> {
+    // 只保留报数/段落类文案 (0.1.5.12 清理矫情解说句)
     val frac = if (dur > 0) time/dur else 0.0
     return when {
-        count in 23..25 -> "数着：" to "${count}下了"
-        count in 57..59 -> "数着：" to "${count}下了"
-        count in 95..97 -> "到这里" to "${count}下"
-        time < 6 -> "先听" to "人声和低音先出来"
-        frac < 0.16 -> "低音" to "越来越重"
-        frac < 0.24 -> "低音" to "突然抽掉了"
-        frac < 0.30 -> "注意" to "鼓要来了"
-        frac < 0.38 -> "" to "砸下来了"
-        frac < 0.48 -> "底鼓一拍一下" to "一小节四下"
-        frac < 0.58 -> "人声贴着鼓" to "一直唱"
-        frac < 0.66 -> "" to "一下都没歪"
-        frac < 0.74 -> "旋律变薄" to "人声更靠前"
-        frac < 0.82 -> "人声让开了" to "只剩鼓和低音"
-        frac < 0.90 -> "" to "人声回来了"
-        frac < 0.96 -> "注意听最后" to "连着三下"
-        else -> "" to "最后那三下你接住了吗"
+        count in 23..25 || count in 57..59 || count in 95..97 -> "数着：" to "${count}下了"
+        time < 6 -> "前奏" to " · 第 ${count} 下"
+        frac < 0.22 -> "主歌" to " · 第 ${count} 下"
+        frac < 0.48 -> "副歌" to " · 第 ${count} 下"
+        frac < 0.72 -> "间奏" to " · 第 ${count} 下"
+        frac < 0.92 -> "副歌" to " · 第 ${count} 下"
+        else -> "尾奏" to " · 第 ${count} 下"
     }
 }
 
@@ -2831,18 +2872,21 @@ fun drawFrame(cv: Canvas, w: Int, h: Int, song: Song, time: Double, st: Style,
         return
     }
     if (st.template == 34 || st.template == 35 || st.template == 36) {
-        if (st.template == 34 && !drawAiBg(cv, w, h, song, time, st, u)) drawNightBg(cv, w, h, time)
+        if (st.bgShader) drawBgEffectLayer(cv, w, h, song, time, st, accent, u)
+        else if (st.template == 34 && !drawAiBg(cv, w, h, song, time, st, u)) drawNightBg(cv, w, h, time)
         cv.drawBitmap(overlayCache(w, h), 0f, 0f, null)
         currentFontFamily = st.fontFamily
         drawTemplate(cv, w, h, song, time, st, spectrum, accent, accent2, u)
+        premiumBgActive = false
         if (fadeAlpha < 1f) cv.drawColor(Color.argb(((1 - fadeAlpha) * 255).roundToInt(), 0, 0, 0))
         return
     }
-    val bg = buildBgComposite(w, h, st, song, accent, accent2)
+    if (st.bgShader && st.template != 37) drawBgEffectLayer(cv, w, h, song, time, st, accent, u)
+    val bg = if (st.bgShader) null else buildBgComposite(w, h, st, song, accent, accent2)
     val zoom = (1.04 + 0.035 * sin(wall * 0.00007)).toFloat()
     cv.save()
     cv.translate(w / 2f, h / 2f); cv.scale(zoom, zoom); cv.translate(-w / 2f, -h / 2f)
-    if (st.liquefy && song.cover != null) {
+    if (st.liquefy && song.cover != null && bg != null) {
         val slice = max(4, (7 * u).roundToInt())
         var y = 0
         while (y < h) {
@@ -2851,7 +2895,7 @@ fun drawFrame(cv: Canvas, w: Int, h: Int, song: Song, time: Double, st: Style,
                 RectF(off, y.toFloat(), off + w, min(h, y + slice).toFloat()), null)
             y += slice
         }
-    } else cv.drawBitmap(bg, 0f, 0f, null)
+    } else if (bg != null) cv.drawBitmap(bg, 0f, 0f, null)
     cv.restore()
     cv.drawBitmap(overlayCache(w, h), 0f, 0f, null)
     currentFontFamily = st.fontFamily
@@ -2865,6 +2909,7 @@ fun drawFrame(cv: Canvas, w: Int, h: Int, song: Song, time: Double, st: Style,
             shader.setLocalMatrix(m); pp.shader = shader
             cv.drawRect(0f, 0f, w.toFloat(), h.toFloat(), pp)
         }
+        premiumBgActive = false
         if (fadeAlpha < 1f) cv.drawColor(Color.argb(((1 - fadeAlpha) * 255).roundToInt(), 0, 0, 0))
         return
     }

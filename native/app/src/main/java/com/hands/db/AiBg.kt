@@ -56,6 +56,21 @@ fun ruleMotif(song: Song): Motif {
     }
 }
 
+/** 接口错误说人话: 状态码 -> 原因 + 下一步。 */
+fun apiErrText(code: Int, body: String): String {
+    val msg = try { JSONObject(body).optJSONObject("error")?.optString("message") ?: "" }
+        catch (e: Exception) { "" }
+    val why = when (code) {
+        400 -> "请求参数不对（模型名/尺寸/提示词）"
+        401, 403 -> "Key 无效或没开通该模型"
+        404 -> "模型不存在或地址不对"
+        429 -> "限流或额度不足，稍后再试"
+        in 500..599 -> "服务商服务器错误，稍后再试"
+        else -> "调用失败"
+    }
+    return "智谱 $code $why" + if (msg.isNotEmpty()) "：${msg.take(120)}" else ""
+}
+
 object AiBgPipeline {
     /** SSE 流式: thinking 开启时 reasoning_content 先到, 逐段回调进度。 */
     fun httpStream(url: String, key: String, body: JSONObject,
@@ -69,7 +84,7 @@ object AiBgPipeline {
         c.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
         if (c.responseCode !in 200..299) {
             val t = c.errorStream?.bufferedReader(Charsets.UTF_8)?.readText() ?: ""
-            throw Exception("智谱 ${c.responseCode}：${t.take(160)}")
+            throw Exception(apiErrText(c.responseCode, t))
         }
         val full = StringBuilder()
         c.inputStream.bufferedReader(Charsets.UTF_8).forEachLine { line ->
@@ -101,7 +116,7 @@ object AiBgPipeline {
         }
         val text = (if (c.responseCode in 200..299) c.inputStream else c.errorStream)
             ?.bufferedReader(Charsets.UTF_8)?.readText() ?: ""
-        if (c.responseCode !in 200..299) throw Exception("智谱 ${c.responseCode}：${text.take(160)}")
+        if (c.responseCode !in 200..299) throw Exception(apiErrText(c.responseCode, text))
         return text
     }
     private fun download(url: String): ByteArray {
@@ -164,10 +179,15 @@ object AiBgPipeline {
         }
         return bmp
     }
-    fun cogView(prompt: String, key: String): Bitmap {
+    fun cogView(prompt: String, key: String, size: String = "1440x720"): Bitmap {
+        // CogView-3-Flash 合法尺寸: 1024x1024/768x1344/864x1152/1344x768/1152x864/1440x720/720x1440
+        // (旧版写 1920x1080 必被拒, 这是 AI 生成不好使的主因)
         val body = JSONObject().put("model", "cogview-3-flash").put("prompt", prompt.take(500))
-            .put("size", "1920x1080")
-        val r = JSONObject(http("https://open.bigmodel.cn/api/paas/v4/images/generations", key, body))
+            .put("size", size)
+        val r = try { JSONObject(http("https://open.bigmodel.cn/api/paas/v4/images/generations", key, body)) }
+            catch (e: Exception) {
+                if (size != "1024x1024") return cogView(prompt, key, "1024x1024") else throw e
+            }
         val url = r.optJSONArray("data")?.optJSONObject(0)?.optString("url") ?: ""
         if (url.isEmpty()) throw Exception("CogView 未返回图片地址")
         val bytes = download(url)
@@ -180,12 +200,18 @@ object AiBgPipeline {
         val scaled = Bitmap.createScaledBitmap(firstFrame, 1280, 720, true)
         scaled.compress(Bitmap.CompressFormat.JPEG, 82, bos)
         val b64 = "data:image/jpeg;base64," + Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP)
-        val body = JSONObject().put("model", "cogvideox-flash")
-            .put("prompt", ("the image slowly comes alive, gentle zoom in, light shimmering, " +
-                "particles drifting, keep composition unchanged, " + prompt).take(500))
-            .put("image_url", b64).put("duration", 5).put("size", "1920x1080")
-            .put("fps", 30).put("with_audio", false)
-        val task = JSONObject(http("https://open.bigmodel.cn/api/paas/v4/videos/generations", key, body))
+        val fullPrompt = ("the image slowly comes alive, gentle zoom in, light shimmering, " +
+            "particles drifting, keep composition unchanged, " + prompt).take(500)
+        fun submit(withSize: Boolean): JSONObject {
+            val body = JSONObject().put("model", "cogvideox-flash")
+                .put("prompt", fullPrompt).put("image_url", b64).put("duration", 5)
+            if (withSize) body.put("size", "1920x1080").put("fps", 30).put("with_audio", false)
+            return JSONObject(http("https://open.bigmodel.cn/api/paas/v4/videos/generations", key, body))
+        }
+        // 参数被拒时退到最小参数集重试一次, 不整段失败
+        val task = try { submit(true) } catch (e: Exception) {
+            if ((e.message ?: "").contains("400")) submit(false) else throw e
+        }
         val id = task.optString("id").ifEmpty { throw Exception("CogVideoX 未返回任务 id") }
         val deadline = System.currentTimeMillis() + 10 * 60_000L
         while (System.currentTimeMillis() < deadline) {
@@ -198,7 +224,8 @@ object AiBgPipeline {
                     if (url.isEmpty()) throw Exception("CogVideoX 成功但无视频地址")
                     return download(url) // URL 约1天过期，立刻缓存
                 }
-                "FAIL" -> throw Exception("CogVideoX 生成失败")
+                "FAIL" -> throw Exception("CogVideoX 生成失败：" +
+                    (r.optString("error").ifEmpty { r.toString().take(140) }))
                 else -> onStatus("CogVideoX 生成中…")
             }
         }
@@ -226,6 +253,7 @@ object AiBgPipeline {
     fun generate(song: Song, key: String, mode: Int, tier: Int, cacheDir: File,
                  cancelled: () -> Boolean, onStatus: (String) -> Unit,
                  useVision: Boolean = true, useQc: Boolean = true): List<Footage> {
+        if (key.isBlank()) throw Exception("没填智谱 Key，AI 生成未启动（设置→AI 接口填 Key；程序化动画照常出片）")
         onStatus("环节 1/5 视觉理解看封面（GLM-4.6V）…")
         val coverDesc = if (useVision && key.isNotBlank()) visionDescribeCover(song, key) else ""
         onStatus("环节 2/5 深度思考总结+文本统筹（GLM-4.7）…")
@@ -361,32 +389,69 @@ val AI_PROVIDER_SLOTS = listOf(
     AiProviderSlot("bailian","百炼（备用）","bailian_key","https://dashscope.aliyuncs.com/compatible-mode/v1",
         "qwen-turbo","","","","https://bailian.console.aliyun.com/")
 )
-/** 逐模型测连接: GET /models 列可用, 逐项通/不通; 错误说人话。 */
+/** 逐模型真实调用测试 (0.1.5.12): 每模型发一次最小真实请求,
+ *  显示可用/不可用+原因+耗时, 不再只看 /models 列表。
+ *  生视频只提交最小任务拿到 id 即算通(不等待生成, 避免烧额度等几分钟)。 */
 fun testProviderKey(slot: AiProviderSlot, key: String): String {
     if (key.isBlank()) return "${slot.label}：未填 Key"
-    return try {
-        val c = java.net.URL(slot.baseUrl + "/models").openConnection() as java.net.HttpURLConnection
-        c.connectTimeout = 15000; c.readTimeout = 30000
-        c.setRequestProperty("Authorization", "Bearer " + key.trim())
-        val code = c.responseCode
-        val text = (if (code in 200..299) c.inputStream else c.errorStream)
+    val k = key.trim()
+    fun timed(label: String, block: () -> String): String {
+        val t0 = System.currentTimeMillis()
+        return try { "$label ✓可用 ${System.currentTimeMillis() - t0}ms ${block()}" }
+        catch (e: Exception) { "$label ✗不可用 ${System.currentTimeMillis() - t0}ms（${e.message?.take(110)}）" }
+    }
+    fun post(path: String, body: JSONObject): JSONObject {
+        val c = java.net.URL(slot.baseUrl + path).openConnection() as java.net.HttpURLConnection
+        c.connectTimeout = 15000; c.readTimeout = 60000
+        c.requestMethod = "POST"; c.doOutput = true
+        c.setRequestProperty("Authorization", "Bearer $k")
+        c.setRequestProperty("Content-Type", "application/json")
+        c.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+        val text = (if (c.responseCode in 200..299) c.inputStream else c.errorStream)
             ?.bufferedReader(Charsets.UTF_8)?.readText() ?: ""
-        when {
-            code == 401 || code == 403 -> "${slot.label}：Key 无效（$code），检查是否复制完整"
-            code == 429 -> "${slot.label}：限流/额度不足（429），稍后再试或换备用 Key"
-            code !in 200..299 -> "${slot.label}：连接失败（$code）${text.take(80)}"
-            else -> {
-                val ids = Regex("\"id\"\\s*:\\s*\"([^\"]+)\"").findAll(text)
-                    .map { it.groupValues[1].lowercase() }.toSet()
-                fun mark(m: String) = if (m.isEmpty()) "—" else if (ids.any { it.contains(m.lowercase()) }) "✓通" else "?未列出"
-                "${slot.label} 已连接 · 文本 ${slot.textModel} ${mark(slot.textModel)} · " +
-                "视觉 ${slot.visionModel.ifEmpty{"-"}} ${mark(slot.visionModel)} · " +
-                "生图 ${slot.imageModel.ifEmpty{"-"}} ${mark(slot.imageModel)} · " +
-                "生视频 ${slot.videoModel.ifEmpty{"-"}} ${mark(slot.videoModel)}" +
-                "（不通的环节单独降级，不拖垮管线）"
-            }
-        }
-    } catch (e: Exception) { "${slot.label}：网络失败（${e.message}），检查网络后重试" }
+        if (c.responseCode !in 200..299) throw Exception(apiErrText(c.responseCode, text))
+        return JSONObject(text)
+    }
+    val lines = mutableListOf("${slot.label} 真实调用测试：")
+    if (slot.textModel.isNotEmpty()) lines += timed("文本 ${slot.textModel}") {
+        val r = post("/chat/completions", JSONObject().put("model", slot.textModel)
+            .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", "Reply with exactly: ok")))
+            .put("max_tokens", 8))
+        val txt = r.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
+            ?.optString("content")?.trim()?.take(20) ?: ""
+        if (txt.isEmpty()) throw Exception("接口无回复内容") else "回复「$txt」"
+    }
+    if (slot.visionModel.isNotEmpty()) lines += timed("视觉 ${slot.visionModel}") {
+        // 1x1 红色 JPEG 真实喂图
+        val bmp = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
+        bmp.eraseColor(android.graphics.Color.RED)
+        val bos = ByteArrayOutputStream(); bmp.compress(Bitmap.CompressFormat.JPEG, 80, bos)
+        val b64 = Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP)
+        val r = post("/chat/completions", JSONObject().put("model", slot.visionModel)
+            .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", JSONArray()
+                .put(JSONObject().put("type", "image_url")
+                    .put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$b64")))
+                .put(JSONObject().put("type", "text").put("text", "What color? One word.")))))
+            .put("max_tokens", 16))
+        val txt = r.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
+            ?.optString("content")?.trim()?.take(24) ?: ""
+        if (txt.isEmpty()) throw Exception("视觉模型无回复") else "回复「$txt」"
+    }
+    if (slot.imageModel.isNotEmpty()) lines += timed("生图 ${slot.imageModel}") {
+        val r = post("/images/generations", JSONObject().put("model", slot.imageModel)
+            .put("prompt", "a red circle on white background, minimal").put("size", "1024x1024"))
+        val url = r.optJSONArray("data")?.optJSONObject(0)?.optString("url") ?: ""
+        if (url.isEmpty()) throw Exception("未返回图片地址") else "已出图"
+    }
+    if (slot.videoModel.isNotEmpty()) lines += timed("生视频 ${slot.videoModel}") {
+        val r = post("/videos/generations", JSONObject().put("model", slot.videoModel)
+            .put("prompt", "a red circle slowly pulsing on white background").put("duration", 5))
+        val id = r.optString("id")
+        if (id.isEmpty()) throw Exception("未返回任务 id") else "任务已受理 id=${id.take(10)}…（不等生成）"
+    }
+    if (slot.visionModel.isEmpty() && slot.imageModel.isEmpty())
+        lines += "（此备用槽只有文本模型，视觉/生图/生视频环节走智谱或本地规则）"
+    return lines.joinToString("\n")
 }
 
 /** 深度思考总结: 视觉+歌词汇总 -> 结构化总结驱动母题/shader/生成。 */
