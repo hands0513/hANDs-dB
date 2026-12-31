@@ -413,7 +413,7 @@ class NavView(ctx: Context, private val labels: List<String>, selected: Int,
     private var dragging = false; private var downX = 0f; private var dragMoved = false
     private var lastFrac = selected.toFloat(); private var lastMoveMs = 0L
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val textP = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 11.5f * d; textAlign = Paint.Align.CENTER }
+    private val textP = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 11f * d; textAlign = Paint.Align.CENTER }
     init { isClickable = true }
     override fun onMeasure(wSpec: Int, hSpec: Int) =
         setMeasuredDimension(MeasureSpec.getSize(wSpec), (62 * d).roundToInt())
@@ -456,7 +456,7 @@ class NavView(ctx: Context, private val labels: List<String>, selected: Int,
                     p.style = Paint.Style.FILL; cv.drawCircle(cx - 8 * d, yy, 1.7f * d, p); p.style = Paint.Style.STROKE
                 }
             }
-            2 -> { // image / cover
+            3 -> { // image / cover
                 cv.drawRoundRect(RectF(cx - 9 * d, cy - 8 * d, cx + 9 * d, cy + 8 * d), 5.5f * d, 5.5f * d, p)
                 p.style = Paint.Style.FILL; cv.drawCircle(cx - 4 * d, cy - 3.5f * d, 1.8f * d, p)
                 p.style = Paint.Style.STROKE
@@ -466,7 +466,7 @@ class NavView(ctx: Context, private val labels: List<String>, selected: Int,
                 }
                 cv.drawPath(path, p)
             }
-            3 -> { // AI MV: film frame + play triangle
+            2 -> { // AI MV: film frame + play triangle
                 cv.drawRoundRect(RectF(cx - 10 * d, cy - 8 * d, cx + 10 * d, cy + 8 * d), 4.5f * d, 4.5f * d, p)
                 cv.drawLine(cx - 6 * d, cy - 8 * d, cx - 6 * d, cy + 8 * d, p)
                 cv.drawLine(cx + 6 * d, cy - 8 * d, cx + 6 * d, cy + 8 * d, p)
@@ -749,7 +749,7 @@ class TrimTimelineView(ctx: Context) : View(ctx) {
             p.style = Paint.Style.FILL
         }
         // time labels under handles + kept duration centered
-        p.color = withAlpha(fg, 190); p.textSize = 11.5f * d
+        p.color = withAlpha(fg, 190); p.textSize = 11f * d
         p.typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         p.textAlign = Paint.Align.CENTER
         val close = ex - sx < 76f * d

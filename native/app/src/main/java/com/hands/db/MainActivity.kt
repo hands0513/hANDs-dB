@@ -348,11 +348,11 @@ class MainActivity : Activity() {
     private var commDice: IntArray? = null // template, spectrum, font, aspect
     private val commSyncRunnable = object : Runnable {
         override fun run() {
-            if (tab != 3) return
+            if (tab != 4) return
             thread {
                 // No change on the server -> touch nothing at all.
                 if (comm.syncFromServer() && comm.lastSyncChanged) runOnUiThread {
-                    if (tab == 3) refreshCommInPlace()
+                    if (tab == 4) refreshCommInPlace()
                 }
             }
             handler.postDelayed(this, 12_000)
@@ -1791,7 +1791,7 @@ class MainActivity : Activity() {
         scroll.addView(content); main.addView(scroll); root.addView(main)
 
         // iOS large title per tab
-        val titles = listOf("生成", "歌单", "AI MV", "社区", "我的设置")
+        val titles = listOf("生成", "歌单", "AI MV", "封面", "社区", "我的设置")
         content.addView(tv("hANDs#dB", 15f, true).apply {
             setTextColor(Color.rgb(255, 45, 85)) // logo: all red, bold
             letterSpacing = 0.08f
@@ -1875,13 +1875,13 @@ class MainActivity : Activity() {
         }
 
         currentStickyTopPad = stickyTopPad
-        when (tab) { 0 -> tabGenerate(false); 1 -> tabPlaylist(); 2 -> tabGenerate(true); 3 -> tabCommunity(); else -> tabSettings() }
+        when (tab) { 0 -> tabGenerate(false); 1 -> tabPlaylist(); 2 -> tabGenerate(true); 3 -> tabCover(); 4 -> tabCommunity(); else -> tabSettings() }
 
         // No sticky action: export lives in-flow at the end of the generate flow (section 4).
         // floating solid bottom nav, fully rounded capsule
         val navWrap = FrameLayout(this).apply {
             layoutParams = FrameLayout.LayoutParams(-1, dp(66)).apply {
-                gravity = Gravity.BOTTOM; leftMargin = dp(34); rightMargin = dp(34); bottomMargin = dp(18)
+                gravity = Gravity.BOTTOM; leftMargin = dp(16); rightMargin = dp(16); bottomMargin = dp(18)
             }
             outlineProvider = object : ViewOutlineProvider() {
                 override fun getOutline(v: View, o: Outline) =
@@ -1900,7 +1900,7 @@ class MainActivity : Activity() {
             }
             navWrap.addView(blurLayer, FrameLayout.LayoutParams(-1, -1))
         }
-        val nav = NavView(this, listOf("生成", "歌单", "AI MV", "社区", "我的设置"), tab, accent, textC) { i ->
+        val nav = NavView(this, listOf("生成", "歌单", "AI MV", "封面", "社区", "我的设置"), tab, accent, textC) { i ->
             if (tab != i) {
                 prevTab = tab
                 tab = i; if (i != 5) settingsPage = null
@@ -1954,7 +1954,8 @@ class MainActivity : Activity() {
         song.title.isNotEmpty() -> "${song.title} - ${song.artist} · 歌词 ${song.cues.size} 行 · $transSource"
         tab == 1 -> "粘贴公开歌单链接，点一首直接生成"
         tab == 2 -> "实景混剪：按歌词和曲风找真实素材，不生成图片"
-        tab == 3 -> "社区 · 广场 / 聊天室 / 作品"
+        tab == 3 -> "封面图 + 标题文案，横竖三种尺寸保存"
+        tab == 4 -> "社区 · 广场 / 聊天室 / 作品"
         else -> ""
     }
 
@@ -2823,7 +2824,7 @@ class MainActivity : Activity() {
             row.addView(smallBtn("换一批") {
                 coverBatch++; style = style.copy(coverLayout = coverBatch % 3)
                 coverIv.setImageBitmap(drawCover(song, 1280, 800, style))
-                coverTitles = defaultTitles(); titlesTv.text = coverTitles; buildUi()
+                coverTitles = defaultTitles(); titlesTv.text = coverTitles
             })
             row.addView(smallBtn("复制标题") { copyText(coverTitles.lineSequence().firstOrNull() ?: ""); status("标题已复制") })
             row.addView(smallBtn("复制标题+简介") { copyText(coverTitles); status("已复制") })
@@ -2996,7 +2997,7 @@ class MainActivity : Activity() {
         // Auto-sync: pull now, then every 12s while the community tab is open.
         thread {
             if (comm.syncFromServer() && comm.lastSyncChanged) runOnUiThread {
-                if (tab == 3) refreshCommInPlace()
+                if (tab == 4) refreshCommInPlace()
             }
         }
         handler.removeCallbacks(commSyncRunnable)
@@ -3253,7 +3254,7 @@ class MainActivity : Activity() {
      *  Chat appends new bubbles inside its fixed box; editor is never
      *  touched (would eat the draft); typing in a reply box defers. */
     private fun refreshCommInPlace() {
-        if (tab != 3 || commBody == null) return
+        if (tab != 4 || commBody == null) return
         if (commSection == 5) return
         if (commSection == 1 && commChatMsgBox != null) { refreshChatBox(); return }
         if (currentFocus is EditText) return
@@ -3484,7 +3485,7 @@ class MainActivity : Activity() {
             // pull the server copy back so local+server dedupe to one bubble
             handler.postDelayed({
                 thread { if (comm.syncFromServer() && comm.lastSyncChanged) runOnUiThread {
-                    if (tab == 3) refreshCommInPlace() } }
+                    if (tab == 4) refreshCommInPlace() } }
             }, 1500)
             Haptics.success(this)
             status("回复已存本机")
@@ -3966,9 +3967,17 @@ class MainActivity : Activity() {
         if (!msg.mine) row.addView(AvatarView(this, msg.author, dark, msg.authorAvatar).apply {
             layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply { rightMargin = dp(9) }
         })
+        // Spacer with weight pins the bubble column to its side and gives it
+        // the full remaining width to measure against; without it the wrap
+        // column was measured against the author line and CJK text (break
+        // opportunity at every character) collapsed to a few characters wide.
+        if (msg.mine) row.addView(Space(this).apply {
+            layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+        })
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = if (msg.mine) Gravity.END else Gravity.START
+            layoutParams = LinearLayout.LayoutParams(-2, -2)
         }
         col.addView(tv(
             if (msg.mine) "${msg.author} · ${commTimeAgo(msg.createdAt)}"
@@ -3982,9 +3991,16 @@ class MainActivity : Activity() {
             background = glass(bubbleBg, 20)
             setTextColor(if (msg.mine) (if (dark) Color.BLACK else Color.WHITE) else textC)
             setPadding(dp(14), dp(10), dp(14), dp(10))
-            maxWidth = (resources.displayMetrics.widthPixels * 0.68f).toInt()
+            layoutParams = LinearLayout.LayoutParams(-2, -2)
+            minWidth = dp(52)
+            maxWidth = (resources.displayMetrics.widthPixels * 0.72f).toInt()
+            breakStrategy = android.text.Layout.BREAK_STRATEGY_SIMPLE
+            hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NONE
         })
         row.addView(col)
+        if (!msg.mine) row.addView(Space(this).apply {
+            layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+        })
         return row
     }
 
@@ -4426,7 +4442,7 @@ class MainActivity : Activity() {
             settingsRow(g2, "◉", "震动与预览", if (hapticsOn) "震动开" else "震动关", "haptics")
             settingsRow(g2, "▤", "草稿", if (song.title.isEmpty()) "无" else song.title, "draft")
             settingsRow(g2, "✦", "AI 接口", if (aiConfig().valid) "${aiProvider(aiProviderId).label} · $aiModel" else "免费接口", "ai")
-            settingsRow(g2, "ⓘ", "关于", "0.1.5.6 · 更新", "about", last = true)
+            settingsRow(g2, "ⓘ", "关于", "0.1.5.8 · 更新", "about", last = true)
             return
         }
         when (page) {
@@ -4685,7 +4701,7 @@ class MainActivity : Activity() {
                 subHeader("关于")
                 val c = card(); content.addView(c)
                 c.addView(tv("hANDs#dB", 20f, true))
-                c.addView(tv("版本 0.1.5.7\nKotlin 原生，Whisper 本地对齐：tiny 内置，base/small 首次下载后离线。\n强制对齐 + 逐词时间戳，歌词语言自动识别。\n音频本地上传，不提供在线下载。\n默认纯黑底 · 2K 60fps · 大封面 · 翻译+频谱 · 水印 @hANDs_dB", 13.5f, a = 170))
+                c.addView(tv("版本 0.1.5.8\nKotlin 原生，Whisper 本地对齐：tiny 内置，base/small 首次下载后离线。\n强制对齐 + 逐词时间戳，歌词语言自动识别。\n音频本地上传，不提供在线下载。\n默认纯黑底 · 2K 60fps · 大封面 · 翻译+频谱 · 水印 @hANDs_dB", 13.5f, a = 170))
                 val m = HotUpdate.current
                 c.addView(tv("更新", 17f, true).apply {
                     layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(18) }
@@ -4770,7 +4786,7 @@ class MainActivity : Activity() {
                     }.apply { visibility = View.GONE }
                     c.addView(dlBtn); c.addView(dlBar); c.addView(dlStatus); c.addView(cancelBtn)
                     if (already) dlStatus.text = "安装包已在本机，点上面直接安装。"
-                } else c.addView(tv("安装包已是最新（0.1.5.7）。", 13f, a = 150))
+                } else c.addView(tv("安装包已是最新（0.1.5.8）。", 13f, a = 150))
             }
         }
     }
@@ -4820,7 +4836,7 @@ class MainActivity : Activity() {
     }
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (tab == 4 && settingsPage != null) { settingsPage = null; buildUi(animate = true, preserveScroll = false) }
+        if (tab == 5 && settingsPage != null) { settingsPage = null; buildUi(animate = true, preserveScroll = false) }
         else super.onBackPressed()
     }
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -4863,7 +4879,7 @@ class MainActivity : Activity() {
                         if (bmp != null) {
                             val bytes = comm.setAvatarFromBitmap(bmp)
                             status("头像已上传（压缩到约 ${bytes / 1024} KB）")
-                            if (tab == 3) commFillAccount?.invoke() else buildUi()
+                            if (tab == 4) commFillAccount?.invoke() else buildUi()
                         } else status("头像读取失败")
                     }
                 } catch (e: Exception) { runOnUiThread { status("头像读取失败") } }

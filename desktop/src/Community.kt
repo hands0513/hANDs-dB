@@ -445,7 +445,7 @@ fun App.communityStore(): CommunityStore {
                     if (added > 0 || !wasOnline) SwingUtilities.invokeLater {
                         val focus = java.awt.KeyboardFocusManager
                             .getCurrentKeyboardFocusManager().focusOwner
-                        if (tab == 3 && focus !is javax.swing.text.JTextComponent)
+                        if (tab == 4 && focus !is javax.swing.text.JTextComponent)
                             refreshCommunity()
                     }
                 } catch (_: Exception) { communityOnline = false }
@@ -460,7 +460,7 @@ fun App.currentUser(): String =
     communityStore().customId.ifEmpty { communityStore().loggedInUser.ifEmpty { "hands" } }
 
 fun App.refreshCommunity() {
-    if (tab != 3) return
+    if (tab != 4) return
     // In place: keep the scroll position, never flash back to the top.
     val old = if (centerHost.componentCount > 0) centerHost.getComponent(0) as? JScrollPane else null
     val y = old?.viewport?.viewPosition?.y ?: 0
@@ -645,8 +645,19 @@ fun App.buildCommunityCenter(): JComponent {
                     flatLabel(if (msg.mine) "我" else msg.author, 14f, true),
                     flatLabel(relTime(msg.time), 11.5f, false, true)), BorderLayout.CENTER)
                 card.add(head); card.gap(6)
-                card.add(wrapLabel(msg.text, 14.5f, muted = false))
-                card.maximumSize = Dimension(560, card.preferredSize.height)
+                // Bubble width follows the message: measure the text, cap at
+                // 420px and wrap beyond that; short messages stay narrow
+                // instead of the old fixed 380px label width.
+                val fm = card.getFontMetrics(uiFont(14.5f))
+                val textW = msg.text.lines().maxOfOrNull { fm.stringWidth(it) } ?: 0
+                val bubbleW = textW.coerceIn(48, 420)
+                val esc = msg.text.replace("&", "&amp;").replace("<", "&lt;")
+                    .replace(">", "&gt;").replace("\n", "<br>")
+                card.add(JLabel("<html><body style='width:${bubbleW}px'>$esc</body></html>").apply {
+                    font = uiFont(14.5f); foreground = Pal.text
+                    alignmentX = Component.LEFT_ALIGNMENT
+                })
+                card.maximumSize = Dimension(bubbleW + 40, card.preferredSize.height)
                 val row = JPanel().apply {
                     layout = BoxLayout(this, BoxLayout.X_AXIS); isOpaque = false
                     alignmentX = Component.LEFT_ALIGNMENT

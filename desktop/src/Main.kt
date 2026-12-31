@@ -29,7 +29,7 @@ import kotlin.math.*
 // align / merge-translation / draft JSON / default titles / MV commands are
 // ported from the Android sources.
 
-private const val VERSION = "0.1.5.7"
+private const val VERSION = "0.1.5.8"
 
 // ---------- palette (appearance: 0 follow system, 1 dark, 2 light) ----------
 object Pal {
@@ -783,8 +783,8 @@ val footagePresets = listOf("夜景霓虹", "海边日落", "雨天街道", "山
     "人像写真", "动漫插画", "街头纪实", "建筑空间",
     "自然风光", "抽象纹理", "赛博朋克", "水墨国风",
     "油画艺术", "星空宇宙")
-val tabNames = listOf("生成", "歌单", "AI MV", "社区", "我的设置")
-val tabIcons = listOf("♪", "☰", "▧", "▶", "◎", "⚙")
+val tabNames = listOf("生成", "歌单", "AI MV", "封面", "社区", "我的设置")
+val tabIcons = listOf("♪", "☰", "▶", "▧", "◎", "⚙")
 
 /** Waveform canvas: envelope bars or lyric timeline, click/drag seek. */
 class WaveCanvas(private val app: App) : JComponent() {
@@ -1211,7 +1211,7 @@ class NavRail(private val app: App) : JPanel() {
         g2.roundFill(width / 2f - pw / 2, pillY + 28f - ph / 2, pw, ph, 18f, Pal.primary)
         // version footer
         g2.font = uiFont(11.5f); g2.color = Pal.muted
-        g2.drawString("Ctrl+1..5 切页 · F1 快捷键", 24, height - 24)
+        g2.drawString("Ctrl+1..6 切页 · F1 快捷键", 24, height - 24)
     }
 }
 
@@ -2926,7 +2926,8 @@ class App {
             "${song.title} - ${song.artist} · 歌词 ${song.cues.size} 行 · $transSource"
         tab == 1 -> "粘贴公开歌单链接，点一首直接生成"
         tab == 2 -> "实景混剪：按歌词和曲风找真实素材，不生成图片"
-        tab == 3 -> if (communityOnline) "☁ 已连接" else "☁ 未连接"
+        tab == 3 -> "封面图 + 标题文案，横竖三种尺寸保存"
+        tab == 4 -> if (communityOnline) "☁ 已连接" else "☁ 未连接"
         else -> "粘贴链接生成，或拖入音频文件"
     }
     fun installShortcuts(root: JPanel) {
@@ -2944,7 +2945,7 @@ class App {
             if (tab != 0 && tab != 2) switchTab(0)
             linkFieldRef?.requestFocusInWindow(); linkFieldRef?.selectAll()
         }
-        for (i in 0..4) bind("ctrl ${i + 1}", "tab$i") { switchTab(i) }
+        for (i in 0..5) bind("ctrl ${i + 1}", "tab$i") { switchTab(i) }
         bind("F1", "help") { showShortcuts() }
         fun typing(): Boolean {
             val fo = KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner
@@ -2999,7 +3000,8 @@ class App {
             0 -> buildFlow(aiMv = false)
             1 -> buildPlaylistControl()
             2 -> buildFlow(aiMv = true)
-            3 -> buildCommunityControl()
+            3 -> buildCoverControl()
+            4 -> buildCommunityControl()
             else -> buildSettingsControl()
         }
         val scroll = scrollOf(content)
@@ -3043,7 +3045,8 @@ class App {
     }
     fun buildCenter(): JComponent = when (tab) {
         1 -> buildPlaylistCenter()
-        3 -> scrollOf(buildCommunityCenter()).apply { viewport.background = Pal.bg }
+        3 -> buildCoverCenter()
+        4 -> scrollOf(buildCommunityCenter()).apply { viewport.background = Pal.bg }
         else -> {
             // pinned preview + transport
             val wrap = JPanel(BorderLayout()).apply { background = Pal.bg }
@@ -4073,7 +4076,7 @@ class App {
         pickerDialog("快捷键") { box, _ ->
             val lines = listOf(
                 "Ctrl+O  打开音频", "Ctrl+E  导出视频",
-                "Ctrl+L  聚焦链接框（回车生成）", "Ctrl+1..5  切换 生成/歌单/AI MV/社区/我的设置",
+                "Ctrl+L  聚焦链接框（回车生成）", "Ctrl+1..6  切换 生成/歌单/AI MV/封面/社区/我的设置",
                 "空格  播放/暂停", "← / →  快退/快进 5 秒",
                 "↑ / ↓  上一句/下一句歌词", "滚轮在预览上快退快进",
                 "拖放：音频、歌词（.lrc/.srt/.txt）、封面图、草稿 .json 直接拖进窗口",
@@ -4135,7 +4138,7 @@ class App {
             add(item("快捷键", "F1") { showShortcuts() })
             add(item("素材来源") { showCredits() })
             add(item("关于 hANDs#dB") {
-                tab = 4; settingsPage = "about"; nav.animatePill(); rebuildAll()
+                tab = 5; settingsPage = "about"; nav.animatePill(); rebuildAll()
             })
         })
         return bar
@@ -4209,7 +4212,7 @@ fun main(args: Array<String>) {
         }
         for (i in tabNames.indices) {
             app.tab = i
-            if (i != 4) app.settingsPage = null
+            if (i != 5) app.settingsPage = null
             app.rebuildAll(animate = false)
             panel.setSize(1440, 900)
             layoutAll(panel)

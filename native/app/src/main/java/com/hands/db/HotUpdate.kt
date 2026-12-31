@@ -25,7 +25,7 @@ import org.json.JSONObject
 object HotUpdate {
     const val MANIFEST_URL =
         "https://raw.githubusercontent.com/hands0513/hANDs-dB/main/hotupdate.json"
-    const val CURRENT_VERSION_CODE = 22
+    const val CURRENT_VERSION_CODE = 23
     const val FALLBACK_URL = "https://hands-community.go.altare.global/api/hotupdate"
 
     data class Manifest(
