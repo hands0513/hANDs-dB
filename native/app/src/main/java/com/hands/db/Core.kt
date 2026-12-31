@@ -342,33 +342,107 @@ fun exportLRC(cues: List<Cue>, offset: Double): String =
     }
 
 
-/** Custom OpenAI-compatible AI endpoint (user-supplied, key stored encrypted
- *  on device by the UI layer). Used ONLY for text analysis / copywriting:
- *  lyric-mood keywords for real-footage search and title/intro copy.
- *  It never generates images; AI MV pictures are always real footage. */
-data class AiConfig(val baseUrl: String = "", val model: String = "", val apiKey: String = "") {
-    val valid: Boolean get() = baseUrl.startsWith("http") && model.isNotBlank() && apiKey.isNotBlank()
+/**
+ * AI providers (official API-key endpoints only; no keys in code — the user
+ * pastes their own key, stored AES-GCM encrypted on device by the UI layer).
+ * Used ONLY for text analysis / copywriting: lyric-mood keywords for
+ * real-footage search, title/intro copy, MV commands. It never generates
+ * images; AI MV pictures are always real footage.
+ * Claude uses Anthropic's native Messages API; the rest use each vendor's
+ * official OpenAI-compatible chat-completions endpoint.
+ */
+data class AiProvider(val id: String, val label: String, val baseUrl: String,
+                      val models: List<String>, val keyHint: String)
+val AI_PROVIDERS = listOf(
+    AiProvider("free", "免费接口（免 Key）", "", emptyList(), ""),
+    AiProvider("openai", "OpenAI", "https://api.openai.com/v1",
+        listOf("gpt-4o-mini", "gpt-4o", "gpt-4.1-mini"), "sk-…"),
+    AiProvider("claude", "Claude（Anthropic）", "https://api.anthropic.com/v1",
+        listOf("claude-sonnet-4-5", "claude-haiku-4-5", "claude-3-5-sonnet-latest"), "sk-ant-…"),
+    AiProvider("gemini", "Gemini（Google）", "https://generativelanguage.googleapis.com/v1beta/openai",
+        listOf("gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.5-pro"), "AIza…"),
+    AiProvider("deepseek", "DeepSeek", "https://api.deepseek.com/v1",
+        listOf("deepseek-chat", "deepseek-reasoner"), "sk-…"),
+    AiProvider("qwen", "Qwen（通义千问）", "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        listOf("qwen-plus", "qwen-turbo", "qwen-max"), "sk-…"),
+    AiProvider("kimi", "Kimi（Moonshot）", "https://api.moonshot.cn/v1",
+        listOf("moonshot-v1-8k", "moonshot-v1-32k", "kimi-k2-0711-preview"), "sk-…"),
+    AiProvider("glm", "GLM（智谱）", "https://open.bigmodel.cn/api/paas/v4",
+        listOf("glm-4-flash", "glm-4-air", "glm-4-plus"), "…"),
+    AiProvider("openrouter", "OpenRouter", "https://openrouter.ai/api/v1",
+        listOf("openai/gpt-4o-mini", "anthropic/claude-sonnet-4.5", "google/gemini-2.5-flash"), "sk-or-…"),
+    AiProvider("custom", "自定义 OpenAI 兼容", "",
+        listOf("gpt-4o-mini"), "sk-…")
+)
+fun aiProvider(id: String): AiProvider = AI_PROVIDERS.firstOrNull { it.id == id } ?: AI_PROVIDERS.last()
+data class AiConfig(val baseUrl: String = "", val model: String = "", val apiKey: String = "",
+                    val provider: String = "custom") {
+    val valid: Boolean get() = provider != "free" && baseUrl.startsWith("http") &&
+        model.isNotBlank() && apiKey.isNotBlank()
+}
+private fun aiHttp(url: String, ai: AiConfig, body: JSONObject?): String {
+    val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+    c.requestMethod = if (body == null) "GET" else "POST"
+    c.connectTimeout = 20000; c.readTimeout = 60000
+    c.setRequestProperty("Content-Type", "application/json")
+    if (ai.provider == "claude") {
+        c.setRequestProperty("x-api-key", ai.apiKey)
+        c.setRequestProperty("anthropic-version", "2023-06-01")
+    } else c.setRequestProperty("Authorization", "Bearer ${ai.apiKey}")
+    if (body != null) {
+        c.doOutput = true
+        c.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+    }
+    val text = (if (c.responseCode in 200..299) c.inputStream else c.errorStream)
+        ?.bufferedReader(Charsets.UTF_8)?.readText() ?: ""
+    if (c.responseCode !in 200..299)
+        throw Exception("${aiProvider(ai.provider).label} 接口 ${c.responseCode}：${text.take(160)}")
+    return text
 }
 fun aiChat(ai: AiConfig?, prompt: String): String? {
     if (ai == null || !ai.valid) return null
     val base = ai.baseUrl.trim().trimEnd('/')
-    val url = if (base.endsWith("/chat/completions")) base else "$base/chat/completions"
-    val body = JSONObject()
-        .put("model", ai.model)
-        .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", prompt)))
-        .put("temperature", 0.7)
-    val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
-    c.requestMethod = "POST"; c.connectTimeout = 20000; c.readTimeout = 60000
-    c.setRequestProperty("Content-Type", "application/json")
-    c.setRequestProperty("Authorization", "Bearer ${ai.apiKey}")
-    c.doOutput = true
-    c.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
-    val text = (if (c.responseCode in 200..299) c.inputStream else c.errorStream)
-        ?.bufferedReader(Charsets.UTF_8)?.readText() ?: return null
-    if (c.responseCode !in 200..299) throw Exception("AI 接口 ${c.responseCode}：${text.take(160)}")
-    val content = JSONObject(text).optJSONArray("choices")?.optJSONObject(0)
-        ?.optJSONObject("message")?.optString("content") ?: ""
-    return content.ifBlank { null }
+    return if (ai.provider == "claude") {
+        // Anthropic native Messages API (official endpoint + headers)
+        val url = if (base.endsWith("/messages")) base else "$base/messages"
+        val body = JSONObject().put("model", ai.model).put("max_tokens", 1024)
+            .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", prompt)))
+        val content = JSONObject(aiHttp(url, ai, body)).optJSONArray("content")
+        val sb = StringBuilder()
+        if (content != null) for (i in 0 until content.length()) {
+            val block = content.optJSONObject(i) ?: continue
+            if (block.optString("type") == "text") sb.append(block.optString("text"))
+        }
+        sb.toString().ifBlank { null }
+    } else {
+        val url = if (base.endsWith("/chat/completions")) base else "$base/chat/completions"
+        val body = JSONObject().put("model", ai.model)
+            .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", prompt)))
+            .put("temperature", 0.7)
+        val content = JSONObject(aiHttp(url, ai, body)).optJSONArray("choices")
+            ?.optJSONObject(0)?.optJSONObject("message")?.optString("content") ?: ""
+        content.ifBlank { null }
+    }
+}
+/** Live model list from the provider's official /models endpoint. */
+fun aiListModels(ai: AiConfig): List<String> {
+    if (!ai.valid && ai.apiKey.isBlank()) throw Exception("先填 API Key")
+    val base = ai.baseUrl.trim().trimEnd('/')
+        .removeSuffix("/chat/completions").removeSuffix("/messages")
+    val data = JSONObject(aiHttp("$base/models", ai, null)).optJSONArray("data") ?: return emptyList()
+    val out = mutableListOf<String>()
+    for (i in 0 until data.length()) {
+        val id = data.optJSONObject(i)?.optString("id")?.takeIf { it.isNotBlank() } ?: continue
+        out.add(id)
+    }
+    return out.distinct().sorted()
+}
+/** Connection test: one tiny chat round-trip; returns latency + reply. */
+fun aiTestConnection(ai: AiConfig): String {
+    if (!ai.valid) throw Exception("先选服务商并填模型和 Key")
+    val t0 = System.currentTimeMillis()
+    val r = aiChat(ai, "Reply with exactly: ok") ?: throw Exception("接口无回复")
+    return "${aiProvider(ai.provider).label} · ${ai.model} · ${System.currentTimeMillis() - t0}ms · ${r.trim().take(24)}"
 }
 /** Custom AI first, free Pollinations fallback. Text only. */
 fun aiText(ai: AiConfig?, prompt: String): String =
@@ -428,7 +502,12 @@ fun pollinationsBg(song: Song): Bitmap? {
  *  Every item carries a credit line (source · title · author · license · URL)
  *  shown in-app via 素材来源. Cached on disk by song+section. Any failure
  *  yields fewer/no images; renderer falls back to cover melt. */
-data class Footage(val bmp: Bitmap, val credit: String)
+/** Real footage for one lyric line: a still, or looping GIF/video frames. */
+data class Footage(val frames: List<Bitmap>, val frameMs: Int, val credit: String) {
+    constructor(bmp: Bitmap, credit: String) : this(listOf(bmp), 0, credit)
+    val bmp: Bitmap get() = frames.first()
+    val animated: Boolean get() = frames.size > 1
+}
 
 private fun stripHtml(s: String): String =
     s.replace(Regex("<[^>]+>"), " ").replace("&amp;", "&").replace("&quot;", "\"")
@@ -441,78 +520,171 @@ private fun licenseOk(lic: String): Boolean {
         l.startsWith("cc by") || l == "by"
 }
 
-private fun wikimediaFootage(keywords: String, video: Boolean): Footage? {
-    val kind = if (video) "filetype:video" else "filetype:bitmap"
+private data class WikiCand(val info: JSONObject, val credit: String)
+private fun wikimediaCandidates(keywords: String, suffix: String): List<WikiCand> {
     val url = "https://commons.wikimedia.org/w/api.php?action=query&format=json" +
-        "&generator=search&gsrsearch=${enc("$keywords $kind")}&gsrnamespace=6&gsrlimit=10" +
+        "&generator=search&gsrsearch=${enc("$keywords $suffix")}&gsrnamespace=6&gsrlimit=10" +
         "&prop=imageinfo&iiprop=${enc("url|size|mime|extmetadata")}&iiurlwidth=1280"
-    val pages = (httpJson(url) as? JSONObject)?.optJSONObject("query")?.optJSONObject("pages") ?: return null
+    val pages = (httpJson(url) as? JSONObject)?.optJSONObject("query")
+        ?.optJSONObject("pages") ?: return emptyList()
     val items = mutableListOf<JSONObject>()
     val keys = pages.keys()
     while (keys.hasNext()) pages.optJSONObject(keys.next())?.let { items.add(it) }
     items.sortBy { it.optInt("index", 99) }
+    val out = mutableListOf<WikiCand>()
     for (page in items) {
         val info = page.optJSONArray("imageinfo")?.optJSONObject(0) ?: continue
-        val mime = info.optString("mime")
         val meta = info.optJSONObject("extmetadata")
         val lic = meta?.optJSONObject("LicenseShortName")?.optString("value") ?: ""
         if (!licenseOk(lic)) continue
-        val artist = stripHtml(meta?.optJSONObject("Artist")?.optString("value") ?: "").ifEmpty { "Unknown" }
+        val artist = stripHtml(meta?.optJSONObject("Artist")?.optString("value") ?: "")
+            .ifEmpty { "Unknown" }
         val title = page.optString("title").removePrefix("File:")
-        val pageUrl = info.optString("descriptionurl")
-        val credit = "Wikimedia Commons · $title · $artist · $lic · $pageUrl"
-        if (!video) {
-            if (mime != "image/jpeg" && mime != "image/png") continue
-            if (info.optInt("width") < 800) continue
-            val thumb = info.optString("thumburl").ifEmpty { info.optString("url") }
-            val bmp = loadBitmap(thumb) ?: continue
-            if (bmp.width >= 640) return Footage(bmp, credit)
-        } else {
-            // Real video file: small only, extract a mid frame for the montage.
-            if (!mime.startsWith("video/")) continue
-            if (info.optLong("size") !in 1..12_000_000L) continue
-            val frame = videoFrame(info.optString("url")) ?: continue
-            return Footage(frame, credit + "（视频帧）")
-        }
+        out.add(WikiCand(info,
+            "Wikimedia Commons · $title · $artist · $lic · ${info.optString("descriptionurl")}"))
     }
-    return null
+    return out
 }
 
-private fun videoFrame(url: String): Bitmap? {
+private fun downloadBytes(url: String, maxBytes: Long): ByteArray? = try {
+    val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+    c.connectTimeout = 15000; c.readTimeout = 30000
+    c.setRequestProperty("User-Agent", "Mozilla/5.0 hANDs-dB")
+    val out = java.io.ByteArrayOutputStream()
+    c.inputStream.use { input ->
+        val buf = ByteArray(64 * 1024); var total = 0L
+        while (true) {
+            val n = input.read(buf); if (n < 0) break
+            total += n; if (total > maxBytes) return null
+            out.write(buf, 0, n)
+        }
+    }
+    out.toByteArray()
+} catch (e: Exception) { null }
+
+private fun scaleToWidth(bmp: Bitmap, maxW: Int): Bitmap =
+    if (bmp.width <= maxW) bmp
+    else Bitmap.createScaledBitmap(bmp, maxW, maxOf(8, maxW * bmp.height / bmp.width), true)
+
+/** Extract up to 8 looping frames from a real GIF (Movie decoder). */
+@Suppress("DEPRECATION")
+private fun gifFrames(bytes: ByteArray): Pair<List<Bitmap>, Int>? = try {
+    val movie = android.graphics.Movie.decodeByteArray(bytes, 0, bytes.size)
+    if (movie == null || movie.width() < 320 || movie.height() < 180) null
+    else {
+        val dur = movie.duration().takeIf { it > 0 } ?: 1600
+        val n = 8
+        val outW = minOf(640, movie.width())
+        val outH = maxOf(8, outW * movie.height() / movie.width())
+        val frames = (0 until n).map { i ->
+            val bmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+            val cv = android.graphics.Canvas(bmp)
+            cv.scale(outW.toFloat() / movie.width(), outH.toFloat() / movie.height())
+            movie.setTime(dur * i / n)
+            movie.draw(cv, 0f, 0f)
+            bmp
+        }
+        // a "GIF" whose frames are all identical is a still; treat as such
+        if (frames.zipWithNext().all { (a, b) -> a.sameAs(b) }) null
+        else frames to (dur / n).coerceIn(70, 300)
+    }
+} catch (e: Exception) { null }
+
+/** Extract up to 8 looping frames from a real video file (small files only). */
+private fun videoFrames(url: String): Pair<List<Bitmap>, Int>? {
     var tmp: File? = null
     return try {
+        val bytes = downloadBytes(url, 8_000_000L) ?: return null
         tmp = File.createTempFile("footage", ".webm")
-        val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
-        c.connectTimeout = 15000; c.readTimeout = 30000
-        c.setRequestProperty("User-Agent", "Mozilla/5.0 hANDs-dB")
-        c.inputStream.use { input -> FileOutputStream(tmp).use { input.copyTo(it, 64 * 1024) } }
+        tmp.writeBytes(bytes)
         val r = android.media.MediaMetadataRetriever()
         r.setDataSource(tmp.absolutePath)
         val durMs = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
             ?.toLongOrNull() ?: 0L
-        val bmp = r.getFrameAtTime(maxOf(0L, durMs / 2) * 1000,
-            android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+        if (durMs < 800) { r.release(); return null }
+        val segMs = minOf(durMs, 4000L)
+        val startMs = (durMs - segMs) / 5
+        val n = 8
+        val frames = (0 until n).mapNotNull { i ->
+            r.getFrameAtTime((startMs + segMs * i / n) * 1000,
+                android.media.MediaMetadataRetriever.OPTION_CLOSEST)
+                ?.let { scaleToWidth(it, 640) }
+        }
         r.release()
-        bmp
+        if (frames.size < 4 || frames.first().width < 320) null
+        else frames to (segMs / n).toInt().coerceIn(90, 450)
     } catch (e: Exception) { null } finally { tmp?.delete() }
 }
 
-private fun openverseFootage(keywords: String): Footage? {
+/** Real animated footage for a line: Wikimedia GIF, then Wikimedia video. */
+private fun wikimediaMotion(keywords: String): Footage? {
+    for (cand in wikimediaCandidates(keywords, "filetype:bitmap gif")) {
+        if (cand.info.optString("mime") != "image/gif") continue
+        if (cand.info.optLong("size") !in 1..4_000_000L) continue
+        if (cand.info.optInt("width") < 320) continue
+        val bytes = downloadBytes(cand.info.optString("url"), 4_000_000L) ?: continue
+        val (frames, ms) = gifFrames(bytes) ?: continue
+        return Footage(frames, ms, cand.credit + "（GIF 动图）")
+    }
+    for (cand in wikimediaCandidates(keywords, "filetype:video")) {
+        if (!cand.info.optString("mime").startsWith("video/")) continue
+        if (cand.info.optLong("size") !in 1..8_000_000L) continue
+        val (frames, ms) = videoFrames(cand.info.optString("url")) ?: continue
+        return Footage(frames, ms, cand.credit + "（视频片段）")
+    }
+    return null
+}
+
+private fun wikimediaFootage(keywords: String, video: Boolean): Footage? {
+    if (video) return wikimediaMotion(keywords)
+    for (cand in wikimediaCandidates(keywords, "filetype:bitmap")) {
+        val mime = cand.info.optString("mime")
+        if (mime != "image/jpeg" && mime != "image/png") continue
+        if (cand.info.optInt("width") < 800) continue
+        val thumb = cand.info.optString("thumburl").ifEmpty { cand.info.optString("url") }
+        val bmp = loadBitmap(thumb) ?: continue
+        if (bmp.width >= 640) return Footage(bmp, cand.credit)
+    }
+    return null
+}
+
+private fun openverseResults(keywords: String): org.json.JSONArray? {
     val url = "https://api.openverse.org/v1/images/?q=${enc(keywords)}" +
-        "&page_size=6&license=cc0,pdm,by&filter_dead=false&mature=false"
-    val results = (httpJson(url) as? JSONObject)?.optJSONArray("results") ?: return null
+        "&page_size=8&license=cc0,pdm,by&filter_dead=false&mature=false"
+    return (httpJson(url) as? JSONObject)?.optJSONArray("results")
+}
+private fun openverseCredit(o: JSONObject, keywords: String, lic: String) =
+    "Openverse · ${o.optString("title").ifEmpty { keywords }} · " +
+        "${o.optString("creator").ifEmpty { "Unknown" }} · CC ${lic.uppercase()} · " +
+        o.optString("foreign_landing_url")
+private fun openverseFootage(keywords: String): Footage? {
+    val results = openverseResults(keywords) ?: return null
     for (i in 0 until results.length()) {
         val o = results.optJSONObject(i) ?: continue
         val lic = o.optString("license")
         if (!licenseOk(if (lic == "by") "cc by" else lic)) continue
         val imgUrl = o.optString("url")
-        if (imgUrl.isEmpty()) continue
+        if (imgUrl.isEmpty() || imgUrl.contains(".gif", true)) continue
         val bmp = loadBitmap(imgUrl) ?: continue
         if (bmp.width < 640) continue
-        val credit = "Openverse · ${o.optString("title").ifEmpty { keywords }} · " +
-            "${o.optString("creator").ifEmpty { "Unknown" }} · CC ${lic.uppercase()} · " +
-            o.optString("foreign_landing_url")
-        return Footage(bmp, credit)
+        return Footage(bmp, openverseCredit(o, keywords, lic))
+    }
+    return null
+}
+/** Real GIF from Openverse where one matches the line. */
+private fun openverseGif(keywords: String): Footage? {
+    val results = openverseResults("$keywords gif") ?: return null
+    for (i in 0 until results.length()) {
+        val o = results.optJSONObject(i) ?: continue
+        val lic = o.optString("license")
+        if (!licenseOk(if (lic == "by") "cc by" else lic)) continue
+        val imgUrl = o.optString("url")
+        val isGif = o.optString("filetype").equals("gif", true) ||
+            imgUrl.contains(".gif", true)
+        if (!isGif || imgUrl.isEmpty()) continue
+        val bytes = downloadBytes(imgUrl, 4_000_000L) ?: continue
+        val (frames, ms) = gifFrames(bytes) ?: continue
+        return Footage(frames, ms, openverseCredit(o, keywords, lic) + "（GIF 动图）")
     }
     return null
 }
@@ -530,67 +702,191 @@ fun footageStyleKeywords(style: String): String = when {
     style.isNotBlank() && style.all { it.code < 128 } -> style.trim()
     else -> ""
 }
+/** Local mood/meaning -> scene keywords, used when the AI keyword pass is
+ *  unavailable or misses a line. Matches English + Chinese lyric words. */
+private fun moodKeywords(line: String, zh: String): String {
+    val t = (line + " " + zh).lowercase()
+    val table = listOf(
+        listOf("night", "midnight", "dark", "moon", "夜", "月亮", "凌晨") to "night city moonlight",
+        listOf("rain", "storm", "雨", "雷") to "rainy street window",
+        listOf("ocean", "sea", "wave", "beach", "海", "浪", "沙滩") to "ocean waves beach",
+        listOf("love", "heart", "kiss", "爱", "心", "吻", "喜欢") to "sunset couple silhouette",
+        listOf("dance", "party", "club", "disco", "舞", "派对", "蹦") to "disco party lights",
+        listOf("road", "drive", "car", "highway", "路", "开车", "公路") to "road trip highway",
+        listOf("sky", "fly", "cloud", "天空", "飞", "云") to "sky clouds aerial",
+        listOf("fire", "burn", "flame", "火", "燃烧") to "fire flames night",
+        listOf("snow", "winter", "cold", "雪", "冬", "冷") to "snow winter street",
+        listOf("summer", "sun", "sunshine", "夏", "太阳", "阳光") to "summer sunshine field",
+        listOf("city", "street", "town", "城市", "街道", "街头") to "city street skyline",
+        listOf("home", "house", "room", "家", "房间", "屋") to "cozy home window light",
+        listOf("dream", "sleep", "梦", "睡") to "dreamy fog landscape",
+        listOf("cry", "tear", "sad", "alone", "lonely", "哭", "泪", "孤单", "寂寞") to "lonely rain window",
+        listOf("happy", "smile", "laugh", "笑", "快乐", "开心") to "happy sunlight meadow",
+        listOf("star", "星") to "starry night sky",
+        listOf("flower", "spring", "rose", "花", "春", "玫瑰") to "spring flowers garden",
+        listOf("wind", "风") to "wind grass field",
+        listOf("river", "lake", "water", "河", "湖", "水") to "river lake reflection",
+        listOf("mountain", "hill", "山") to "mountain valley sunrise",
+        listOf("neon", "light", "glow", "霓虹", "灯", "光") to "neon lights night",
+        listOf("memory", "remember", "yesterday", "回忆", "记得", "昨天") to "vintage film street",
+        listOf("time", "forever", "young", "时间", "永远", "年轻") to "golden hour city",
+        listOf("gold", "money", "rich", "金", "钱") to "golden city lights",
+        listOf("run", "fast", "speed", "跑", "快") to "motion blur city",
+        listOf("free", "freedom", "自由") to "open road sky",
+        listOf("goodbye", "leave", "gone", "再见", "离开", "走") to "train station farewell",
+        listOf("morning", "dawn", "sunrise", "早上", "清晨", "日出") to "sunrise morning fog"
+    )
+    for ((words, kw) in table) if (words.any { t.contains(it) }) return kw
+    val fallback = listOf("night city lights", "ocean sunset waves",
+        "rain window street", "mountain road sky", "golden hour field", "forest fog morning")
+    return fallback[((t.hashCode() % fallback.size) + fallback.size) % fallback.size]
+}
+
+private fun downscaleFootage(bmp: Bitmap): Bitmap {
+    if (bmp.width <= 1024) return bmp
+    return Bitmap.createScaledBitmap(bmp, 1024, maxOf(8, 1024 * bmp.height / bmp.width), true)
+}
+
+/**
+ * AI MV evolve: ONE real image per lyric line, chosen by that line's
+ * mood/meaning. Repeated lines reuse their image; at most [MAX_LINE_IMAGES]
+ * unique lines are fetched (evenly sampled when a song has more, the rest
+ * reuse the nearest fetched line) so memory/fetch time stay bounded.
+ * Returns a list aligned to song.cues (null only when nothing could be
+ * fetched at all). Cache is per line (lyric hash + style) with credits.
+ * Motion (real GIF/video frames, looped) is preferred where available for
+ * up to 12 unique lines; the rest are real stills. Pictures are always real
+ * free-license footage — never generated; AI only
+ * writes English search keywords, with a local mood dictionary as fallback.
+ */
+private const val MAX_LINE_IMAGES = 40
 fun realFootageImages(song: Song, cacheDir: File?, ai: AiConfig? = null,
                       styleHint: String = "",
-                      onProgress: (String) -> Unit = {}): List<Footage> {
-    val sections = 4
-    val cues = song.cues.filter { it.en.isNotBlank() }
-    fun sectionLyric(i: Int): String {
-        if (cues.isEmpty()) return song.title
-        val from = cues.size * i / sections; val to = maxOf(from + 1, cues.size * (i + 1) / sections)
-        return cues.subList(from, minOf(to, cues.size)).take(4)
-            .joinToString(" / ") { if (it.zh.isNotBlank()) "${it.en}（${it.zh}）" else it.en }.take(320)
-    }
-    val keyBase = (song.title + "|" + song.artist + "|" + styleHint).hashCode().toUInt().toString(16)
-    val dir = cacheDir?.let { File(it, "real-footage").apply { mkdirs() } }
-    val cached = (0 until sections).map { i ->
-        val img = dir?.let { File(it, "$keyBase-$i.jpg") }?.takeIf { it.exists() && it.length() > 4096 }
-        val bmp = img?.let { BitmapFactory.decodeFile(it.absolutePath) }
-        val credit = dir?.let { File(it, "$keyBase-$i.txt") }?.takeIf { it.exists() }?.readText()
-        if (bmp != null && credit != null) Footage(bmp, credit) else null
-    }
-    if (cached.all { it != null }) return cached.filterNotNull()
-    onProgress("AI MV：按歌词情绪找实景素材…")
-    // AI (Pollinations text) only writes search keywords; pictures are real.
-    val fallbackKw = listOf("night city lights", "ocean sunset waves",
-        "rain window street", "mountain road sky")
-    val keywords: List<String> = try {
-        val ask = "Song: ${song.title} by ${song.artist}. Four lyric sections:\n" +
-            (0 until sections).joinToString("\n") { "${it + 1}. ${sectionLyric(it)}" } +
-            (if (styleHint.isNotBlank()) "\nVisual style requirement: $styleHint. Bias every line toward it." else "") +
-            "\nFor each section output ONE line of 2-4 English stock-photo search keywords " +
-            "(scene/mood/light, e.g. 'neon night street'). No people names, no song title. " +
-            "Output only the 4 lines."
-        aiText(ai, ask)
-            .lines().map { it.trim().replace(Regex("^\\d+[.、)]\\s*"), "")
-                .replace(Regex("[^A-Za-z ]"), "").trim() }
-            .filter { it.length in 3..48 }.take(sections)
-    } catch (e: Exception) { emptyList() }
-    val out = mutableListOf<Footage>()
-    for (i in 0 until sections) {
-        val cachedHit = cached[i]
-        if (cachedHit != null) { out.add(cachedHit); continue }
-        val styleKw = footageStyleKeywords(styleHint)
-        val kw = listOfNotNull(keywords.getOrNull(i), styleKw.ifEmpty { null })
-            .joinToString(" ").ifEmpty { fallbackKw[(keyBase.hashCode() + i).mod(fallbackKw.size)] }
-        onProgress("实景素材 ${i + 1}/$sections：$kw")
+                      onProgress: (String) -> Unit = {},
+                      onPartial: (List<Footage?>) -> Unit = {}): List<Footage?> {
+    val cues = song.cues
+    if (cues.isEmpty()) {
+        val kw = moodKeywords(song.title, "")
         val hit = try { wikimediaFootage(kw, video = false) } catch (e: Exception) { null }
             ?: try { openverseFootage(kw) } catch (e: Exception) { null }
-            ?: try { wikimediaFootage(kw, video = true) } catch (e: Exception) { null }
-            ?: try { wikimediaFootage(fallbackKw[i % fallbackKw.size], video = false) }
-               catch (e: Exception) { null }
-        if (hit != null) {
-            out.add(hit)
-            try {
-                dir?.let { d ->
-                    FileOutputStream(File(d, "$keyBase-$i.jpg")).use { os ->
-                        hit.bmp.compress(Bitmap.CompressFormat.JPEG, 88, os) }
-                    File(d, "$keyBase-$i.txt").writeText(hit.credit)
-                }
-            } catch (e: Exception) { }
+        return listOf(hit?.let { Footage(downscaleFootage(it.bmp), it.credit) })
+    }
+    fun lineKey(c: Cue) = c.en.trim().lowercase().replace(Regex("[^\\p{L}\\p{N} ]"), "")
+        .replace(Regex("\\s+"), " ").ifEmpty { c.zh.trim() }
+    val firstIdxByKey = LinkedHashMap<String, Int>()
+    cues.forEachIndexed { i, c -> firstIdxByKey.putIfAbsent(lineKey(c), i) }
+    val uniqueKeys = firstIdxByKey.keys.toList()
+    val fetchKeys = if (uniqueKeys.size <= MAX_LINE_IMAGES) uniqueKeys
+        else (0 until MAX_LINE_IMAGES).map { uniqueKeys[it * uniqueKeys.size / MAX_LINE_IMAGES] }.distinct()
+    val keyBase = (song.title + "|" + song.artist + "|" + styleHint).hashCode().toUInt().toString(16)
+    val dir = cacheDir?.let { File(it, "real-footage").apply { mkdirs() } }
+    fun cacheFile(key: String, ext: String) = dir?.let {
+        File(it, "$keyBase-L${(key + "|" + styleHint).hashCode().toUInt().toString(16)}.$ext")
+    }
+    val byKey = java.util.concurrent.ConcurrentHashMap<String, Footage>()
+    for (key in fetchKeys) {
+        val credit = cacheFile(key, "txt")?.takeIf { it.exists() }?.readText() ?: continue
+        val frameMs = cacheFile(key, "meta")?.takeIf { it.exists() }
+            ?.readText()?.trim()?.toIntOrNull() ?: 0
+        val frames = mutableListOf<Bitmap>()
+        if (frameMs > 0) {
+            for (fi in 0 until 8) {
+                val f = cacheFile(key, "f$fi.jpg")?.takeIf { it.exists() && it.length() > 2048 }
+                val bmp = f?.let { BitmapFactory.decodeFile(it.absolutePath) } ?: break
+                frames.add(bmp)
+            }
+        }
+        if (frames.size > 1) { byKey[key] = Footage(frames, frameMs, credit); continue }
+        val img = cacheFile(key, "jpg")?.takeIf { it.exists() && it.length() > 4096 }
+        val bmp = img?.let { BitmapFactory.decodeFile(it.absolutePath) }
+        if (bmp != null) byKey[key] = Footage(bmp, credit)
+    }
+    fun aligned(): List<Footage?> {
+        val fetchedIdx = fetchKeys.filter { byKey.containsKey(it) }
+            .map { firstIdxByKey[it]!! to byKey[it] }
+        if (fetchedIdx.isEmpty()) return List(cues.size) { null }
+        return cues.indices.map { i ->
+            byKey[lineKey(cues[i])]
+                ?: fetchedIdx.minByOrNull { kotlin.math.abs(it.first - i) }!!.second
         }
     }
-    return out
+    val missing = fetchKeys.filter { !byKey.containsKey(it) }
+    if (missing.isEmpty()) return aligned()
+    onProgress("AI MV：逐句按歌词情绪找实景图（${fetchKeys.size} 句）…")
+    // AI keyword pass, chunked; every line keeps its own mood/meaning keywords.
+    val aiKw = HashMap<String, String>()
+    try {
+        for (chunk in missing.chunked(20)) {
+            val ask = "Song: ${song.title} by ${song.artist}. Lyric lines:\n" +
+                chunk.mapIndexed { j, key ->
+                    val c = cues[firstIdxByKey[key]!!]
+                    "${j + 1}. ${c.en}" + if (c.zh.isNotBlank()) "（${c.zh}）" else ""
+                }.joinToString("\n") +
+                (if (styleHint.isNotBlank()) "\nVisual style requirement: $styleHint. Bias every line toward it." else "") +
+                "\nFor EACH line, judge its mood and meaning and output ONE numbered line " +
+                "'n. keywords' with 2-4 English stock-photo search keywords for a real scene " +
+                "that fits that line (scene/mood/light, e.g. 'neon night street'). " +
+                "No people names, no song title. Output only the numbered lines."
+            for (line in aiText(ai, ask).lines()) {
+                val m = Regex("^(\\d+)[.、)]\\s*(.+)$").find(line.trim()) ?: continue
+                val n = m.groupValues[1].toIntOrNull() ?: continue
+                val kw = m.groupValues[2].replace(Regex("[^A-Za-z ]"), "").trim()
+                if (n in 1..chunk.size && kw.length in 3..48) aiKw[chunk[n - 1]] = kw
+            }
+        }
+    } catch (e: Exception) { /* local mood dictionary below covers every line */ }
+    val styleKw = footageStyleKeywords(styleHint)
+    // Motion budget: at most 12 unique lines get GIF/video frames (memory and
+    // fetch time stay bounded); every other line still gets a real still.
+    val motionBudget = java.util.concurrent.atomic.AtomicInteger(
+        maxOf(0, 12 - byKey.values.count { it.animated }))
+    val done = java.util.concurrent.atomic.AtomicInteger(fetchKeys.size - missing.size)
+    val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
+    try {
+        val futures = missing.map { key ->
+            pool.submit {
+                val c = cues[firstIdxByKey[key]!!]
+                val kw = listOfNotNull(aiKw[key] ?: moodKeywords(c.en, c.zh),
+                    styleKw.ifEmpty { null }).joinToString(" ")
+                val wantMotion = motionBudget.getAndDecrement() > 0
+                val hit = (if (wantMotion)
+                        try { wikimediaMotion(kw) } catch (e: Exception) { null }
+                            ?: try { openverseGif(kw) } catch (e: Exception) { null }
+                    else null)
+                    ?: try { wikimediaFootage(kw, video = false) } catch (e: Exception) { null }
+                    ?: try { openverseFootage(kw) } catch (e: Exception) { null }
+                    ?: try { wikimediaFootage(moodKeywords(c.en, c.zh), video = false) }
+                       catch (e: Exception) { null }
+                if (wantMotion && hit?.animated != true) motionBudget.incrementAndGet()
+                if (hit != null) {
+                    val scaled = if (hit.animated) hit
+                        else Footage(downscaleFootage(hit.bmp), hit.credit)
+                    byKey[key] = scaled
+                    try {
+                        cacheFile(key, "jpg")?.let { f ->
+                            FileOutputStream(f).use { os ->
+                                scaled.bmp.compress(Bitmap.CompressFormat.JPEG, 88, os) }
+                        }
+                        if (scaled.animated) {
+                            scaled.frames.forEachIndexed { fi, fr ->
+                                cacheFile(key, "f$fi.jpg")?.let { f ->
+                                    FileOutputStream(f).use { os ->
+                                        fr.compress(Bitmap.CompressFormat.JPEG, 85, os) }
+                                }
+                            }
+                            cacheFile(key, "meta")?.writeText(scaled.frameMs.toString())
+                        }
+                        cacheFile(key, "txt")?.writeText(scaled.credit)
+                    } catch (e: Exception) { }
+                }
+                val d = done.incrementAndGet()
+                onProgress("逐句实景 $d/${fetchKeys.size}：$kw")
+                onPartial(aligned())
+            }
+        }
+        futures.forEach { try { it.get() } catch (e: Exception) { } }
+    } finally { pool.shutdown() }
+    return aligned()
 }
 
 // Draft file JSON (audio excluded, cover by URL)
@@ -601,11 +897,14 @@ fun draftToJson(song: Song, st: Style, res: Int, fps: Int, offset: Float, palNam
     o.put("palette", palName)
     o.put("style", JSONObject().apply {
         put("showTrans", st.showTrans); put("showSpectrum", st.showSpectrum); put("showTonearm", st.showTonearm)
+        put("showIntroDots", st.showIntroDots)
         put("liquefy", st.liquefy); put("grain", st.grain); put("watermark", st.watermark); put("hook", st.hook)
         put("blur", st.blur.toDouble()); put("darken", st.darken.toDouble()); put("fontScale", st.fontScale.toDouble())
         put("vertical", st.vertical); put("layout", st.layout); put("serif", st.serif); put("align", st.align)
         put("transFirst", st.transFirst); put("aspect", st.aspect); put("karaoke", st.karaoke)
         put("template", st.template); put("fontFamily", st.fontFamily)
+        put("spectrumStyle", st.spectrumStyle); put("footageTransition", st.footageTransition)
+        put("footageStyle", st.footageStyle)
     })
     val arr = JSONArray()
     for (c in song.cues) arr.put(JSONObject().apply { put("t", c.t); put("en", c.en); put("zh", c.zh) })
@@ -627,14 +926,19 @@ fun draftFromJson(text: String): Draft {
     val s = o.optJSONObject("style") ?: JSONObject()
     val st = Style(
         showTrans = s.optBoolean("showTrans", true), showSpectrum = s.optBoolean("showSpectrum", true),
-        showTonearm = s.optBoolean("showTonearm", false), liquefy = s.optBoolean("liquefy", false),
+        showTonearm = s.optBoolean("showTonearm", false), showIntroDots = s.optBoolean("showIntroDots", true),
+        liquefy = s.optBoolean("liquefy", false),
         grain = s.optBoolean("grain", false), watermark = s.optString("watermark", "@hANDs_dB"),
         hook = s.optString("hook", ""), blur = s.optDouble("blur", 55.0).toFloat(),
         darken = s.optDouble("darken", 0.45).toFloat(), fontScale = s.optDouble("fontScale", 1.0).toFloat(),
         vertical = s.optBoolean("vertical", false), layout = s.optInt("layout", 0),
         serif = s.optBoolean("serif", false), align = s.optInt("align", 0),
         transFirst = s.optBoolean("transFirst", false), aspect = s.optInt("aspect", 0),
-        karaoke = s.optBoolean("karaoke", true), template = s.optInt("template", 0),
+        karaoke = s.optBoolean("karaoke", true),
+        template = s.optInt("template", 0).takeIf { it in 0..25 || it in 27..32 } ?: 0,
+        spectrumStyle = s.optInt("spectrumStyle", 0).coerceIn(0, 7),
+        footageTransition = s.optInt("footageTransition", 0).coerceIn(0, 5),
+        footageStyle = s.optString("footageStyle", ""),
         fontFamily = s.optInt("fontFamily", 0))
     return Draft(song, st, o.optInt("res", 1440), o.optInt("fps", 60),
         o.optDouble("offset", 0.0).toFloat(), o.optString("palette", "黑玫红"))

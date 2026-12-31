@@ -1030,6 +1030,10 @@ object WhisperAlign {
                     if (abs(t - origStarts[ci]) > 6.0) t = origStarts[ci]
                 }
                 t = onsetSnap(t, env)
+                // intro: never snap the first lyric earlier into the
+                // instrumental intro (music onsets there are not vocals);
+                // the held first line + countdown dots cover the intro.
+                if (ci == 0) t = max(t, finalStarts[0] - 0.05)
                 if (abs(t - origStarts[ci]) > 0.05) moved++
                 cues[ci].t = max(0.0, t)
                 finalWords[ci]?.let { ws ->
@@ -1047,8 +1051,10 @@ object WhisperAlign {
                 if (cues[i].t < cues[i - 1].t + 0.1) cues[i].t = cues[i - 1].t + 0.1
             buildWords(cues, preserve = true)
             val anchoredPct = if (cues.isEmpty()) 0 else dtw.anchors * 100 / cues.size
+            val introSec = cues.firstOrNull()?.t ?: 0.0
             return "${model.note}AI 对齐完成（${model.tier.label}）：匹配 ${dtw.anchors}/${cues.size} 句" +
-                "（$anchoredPct%），精修 $forcedAccepted 句，移动 $moved 句"
+                "（$anchoredPct%），精修 $forcedAccepted 句，移动 $moved 句" +
+                if (introSec >= 1.2) "，片头 ${"%.1f".format(introSec)}s（首句 hold + 倒数点）" else ""
         }
     }
 

@@ -258,6 +258,13 @@ class MainActivity : Activity() {
     }
     private var wave: WaveView? = null
     private var tab = 0
+    // Community （社区）: local-first frontend, see Community.kt. Section/sort
+    // state lives here so switching sub-tabs never rebuilds the whole page.
+    private val comm by lazy { CommunityStore(this) }
+    private var commSection = -1 // 0广场 1聊天室 2作品 3讨论 4周榜； -1 = restore from store
+    private var commPlazaSort = 0 // 0热门 1最新
+    private var commBody: LinearLayout? = null
+    private val commExpanded = mutableSetOf<String>()
     private var envelope: FloatArray? = null
     private var collapsed = mutableSetOf("s2", "s3", "s4") // accordion: one major section open at a time
     private var tapMode = false; private var tapIdx = 0
@@ -265,7 +272,7 @@ class MainActivity : Activity() {
     private var playlistName = ""; private var playlistTracks: List<PlaylistTrack> = emptyList(); private var playlistLink = ""
     private val playlistThumbs = HashMap<String, Bitmap>()
     private var spotifyClientId = ""
-    private var aiBaseUrl = ""; private var aiModel = "" // custom AI (key encrypted separately)
+    private var aiProviderId = "free"; private var aiBaseUrl = ""; private var aiModel = "" // AI provider (keys encrypted per provider)
     private var spotifyPlaylists: List<Triple<String, String, String>> = emptyList() // id,name,cover
     private var transSource = "—"
     private var linkText = ""
@@ -517,7 +524,11 @@ class MainActivity : Activity() {
         "氛围手绘" to listOf(
             Triple("码", "代码雨", 20), Triple("粉", "粉笔", 21), Triple("蜡", "蜡笔", 22)),
         "频谱" to listOf(Triple("≋", "频谱黑胶", 16), Triple("环", "频谱环", 23)),
-        "热门" to listOf(Triple("▶", "播放器卡", 24), Triple("∞", "Canvas 循环", 25))
+        "热门" to listOf(Triple("▶", "播放器卡", 24), Triple("∞", "Canvas 循环", 25)),
+        "原创" to listOf(
+            Triple("波", "波形舞台", 27), Triple("星", "圆点星云", 28),
+            Triple("镜", "镜像剧场", 29), Triple("极", "极光幕", 30),
+            Triple("拍", "拍立得", 31), Triple("频", "电台调频", 32))
         // AI MV (26) is NOT a template: it has its own bottom tab.
     )
     // Font picker categories by language; ids encode language+style
@@ -543,6 +554,17 @@ class MainActivity : Activity() {
         templateCats.flatMap { it.second }.firstOrNull { it.third == style.template }?.second ?: "大封面"
     private fun fontName() =
         fontCats.flatMap { it.second }.firstOrNull { it.id == style.fontFamily }?.label ?: "黑体"
+    private val spectrumOpts = listOf(
+        Triple("≋", "经典柱", 0), Triple("↕", "镜像柱", 1), Triple("∿", "波形线", 2),
+        Triple("●", "圆点", 3), Triple("▤", "阶梯块", 4), Triple("✦", "霓虹线", 5),
+        Triple("◐", "双色渐变柱", 6), Triple("◎", "环形波点", 7))
+    private fun spectrumName() =
+        spectrumOpts.firstOrNull { it.third == style.spectrumStyle }?.second ?: "经典柱"
+    private val transitionOpts = listOf(
+        Triple("⟳", "自动轮换", 0), Triple("◑", "交叉淡化", 1), Triple("⤢", "缩放推近", 2),
+        Triple("⇥", "平移入场", 3), Triple("⇤", "滑动入场", 4), Triple("◍", "模糊溶解", 5))
+    private fun transitionName() =
+        transitionOpts.firstOrNull { it.third == style.footageTransition }?.second ?: "自动轮换"
 
     /** Single entry row: icon + label + current value + chevron. */
     private fun pickerEntry(parent: LinearLayout, icon: String, label: String, value: String,
@@ -572,6 +594,10 @@ class MainActivity : Activity() {
         pickerEntry(parent, "▦", "视频模板", templateName()) { showTemplatePicker(it) }
     private fun fontEntry(parent: LinearLayout) =
         pickerEntry(parent, "Aa", "歌词字体", fontName()) { showFontPicker(it) }
+    private fun spectrumEntry(parent: LinearLayout) =
+        pickerEntry(parent, "≋", "频谱风格", spectrumName()) { showSpectrumPicker(it) }
+    private fun transitionEntry(parent: LinearLayout) =
+        pickerEntry(parent, "⟳", "转场风格", transitionName()) { showTransitionPicker(it) }
 
     /** Second-level picker sheet (bottom, floating rounded card). The pinned
      *  preview stays visible above it, so picks preview live. */
@@ -688,24 +714,45 @@ class MainActivity : Activity() {
         }
     }
     private var footageLoadingKey = ""
-    /** AI MV · 实景混剪: real free-license footage per lyric section, cached
-     *  once per song, with credit lines kept for 素材来源. */
+    /** AI MV · 实景混剪: one REAL image per lyric line (mood/meaning of that
+     *  line), cached per line with credits. Partial results preview as they
+     *  arrive; the renderer falls back to the nearest fetched line. */
     private fun ensureRealFootage() {
-        if (song.title.isEmpty() || style.footageImages.isNotEmpty()) return
-        val key = song.title + "|" + song.artist
+        if (song.title.isEmpty()) return
+        if (style.footageImages.size == song.cues.size &&
+            style.footageImages.any { it != null }) return
+        val key = song.title + "|" + song.artist + "|" + style.footageStyle
         if (footageLoadingKey == key) return
         footageLoadingKey = key
-        status("AI MV：按歌词情绪找实景素材…")
+        status("AI MV：逐句按歌词情绪找实景图…")
+        val songSnap = song; val styleHint = style.footageStyle
+        var lastPartialAt = 0L
         thread {
             val footage = try {
-                realFootageImages(song, cacheDir, aiConfig(), style.footageStyle) { msg -> runOnUiThread { status(msg) } }
+                realFootageImages(songSnap, cacheDir, aiConfig(), styleHint,
+                    onProgress = { msg -> runOnUiThread { status(msg) } },
+                    onPartial = { partial ->
+                        val now = System.currentTimeMillis()
+                        if (now - lastPartialAt > 900) {
+                            lastPartialAt = now
+                            runOnUiThread {
+                                if (song === songSnap && partial.any { it != null }) {
+                                    style = style.copy(
+                                        footageImages = partial,
+                                        footageCredits = partial.map { it?.credit ?: "" })
+                                    updatePreview()
+                                }
+                            }
+                        }
+                    })
             } catch (e: Exception) { emptyList() }
             runOnUiThread {
                 footageLoadingKey = ""
-                if (footage.isNotEmpty()) {
-                    style = style.copy(footageImages = footage.map { it.bmp },
-                        footageCredits = footage.map { it.credit })
-                    status("实景素材就绪（${footage.size} 段，已缓存；来源见导出栏「素材来源」）")
+                if (song === songSnap && footage.any { it != null }) {
+                    style = style.copy(footageImages = footage,
+                        footageCredits = footage.map { it?.credit ?: "" })
+                    val lines = footage.count { it != null }
+                    status("逐句实景就绪（$lines/${songSnap.cues.size} 句，已缓存；来源见「素材来源」）")
                     transitionPreview()
                 } else status("实景素材没找到，先用专辑融化背景")
             }
@@ -713,16 +760,15 @@ class MainActivity : Activity() {
     }
     private fun clearFootageCache() {
         try {
-            val keyBase = (song.title + "|" + song.artist + "|" + style.footageStyle).hashCode().toUInt().toString(16)
+            val keyBase = (song.title + "|" + song.artist + "|" + style.footageStyle)
+                .hashCode().toUInt().toString(16)
             val dir = File(cacheDir, "real-footage")
-            for (i in 0 until 4) {
-                File(dir, "$keyBase-$i.jpg").delete(); File(dir, "$keyBase-$i.txt").delete()
-            }
+            dir.listFiles()?.filter { it.name.startsWith(keyBase) }?.forEach { it.delete() }
         } catch (e: Exception) { }
     }
     private fun showFootageCredits() {
-        val credits = style.footageCredits
-        val text = if (credits.isEmpty()) "还没有实景素材。切到「AI MV · 实景混剪」模板后会自动按歌词找素材。"
+        val credits = style.footageCredits.filter { it.isNotBlank() }.distinct()
+        val text = if (credits.isEmpty()) "还没有实景素材。切到 AI MV 页后会逐句按歌词找实景图。"
             else credits.mapIndexed { i, c -> "${i + 1}. $c" }.joinToString("\n\n") +
                 "\n\n素材为真实图片/视频帧，来自 Wikimedia Commons / Openverse 的 CC0、Public domain 或 CC BY 授权；发布时请保留署名。"
         AlertDialog.Builder(this).setTitle("素材来源").setMessage(text)
@@ -765,6 +811,24 @@ class MainActivity : Activity() {
             }
             cmd.contains("找素材") || cmd.contains("实景") -> { ensureRealFootage(); done("找实景素材") }
             cmd.contains("来源") || cmd.contains("署名") -> showFootageCredits()
+            cmd.contains("转场") -> {
+                val id = when {
+                    cmd.contains("自动") || cmd.contains("轮换") -> 0
+                    cmd.contains("淡") || cmd.contains("交叉") -> 1
+                    cmd.contains("缩放") || cmd.contains("推近") -> 2
+                    cmd.contains("平移") -> 3
+                    cmd.contains("滑") -> 4
+                    cmd.contains("模糊") || cmd.contains("溶解") -> 5
+                    else -> -1
+                }
+                if (id >= 0) { style = style.copy(footageTransition = id); done("转场：${transitionName()}") }
+                else status("指令：转场可选 自动轮换/交叉淡化/缩放推近/平移入场/滑动入场/模糊溶解")
+            }
+            spectrumOpts.any { cmd.contains(it.second) } -> {
+                val opt = spectrumOpts.first { cmd.contains(it.second) }
+                style = style.copy(spectrumStyle = opt.third, showSpectrum = true)
+                done("频谱风格：${opt.second}")
+            }
             presets.any { cmd.contains(it) || cmd.contains(it.take(2)) } -> {
                 val p = presets.first { cmd.contains(it) || cmd.contains(it.take(2)) }
                 applyFootageStyle(p)
@@ -780,6 +844,10 @@ class MainActivity : Activity() {
             }
             cmd.contains("字幕小") || cmd.contains("歌词小") || cmd.contains("字小") -> {
                 style = style.copy(fontScale = (style.fontScale - 0.1f).coerceAtLeast(0.7f)); done("歌词字号减小")
+            }
+            cmd.contains("前奏点") || cmd.contains("倒数点") -> {
+                style = style.copy(showIntroDots = !cmd.contains("关"))
+                done("前奏点${if (style.showIntroDots) "开" else "关"}")
             }
             cmd.contains("频谱") -> {
                 style = style.copy(showSpectrum = !cmd.contains("关")); done("频谱${if (style.showSpectrum) "开" else "关"}")
@@ -834,6 +902,41 @@ class MainActivity : Activity() {
                 }
             }
             else -> status("只支持 MV 制作指令：换素材、夜景风格、字幕大一点、横屏、导出…")
+        }
+    }
+    private fun showSpectrumPicker(entryValue: TextView) {
+        showPickerSheet("频谱风格") { box ->
+            box.addView(tv("底部频谱和黑胶 / 频谱环共用同一风格，点选即时预览。" +
+                if (style.showSpectrum) "" else "频谱当前关闭，在下方「画面元素」打开后可见。",
+                12.5f, a = 150))
+            val paints = mutableListOf<() -> Unit>()
+            for ((icon, label, id) in spectrumOpts) {
+                paints += pickerRow(box, icon, label, { style.spectrumStyle == id }) {
+                    if (style.spectrumStyle == id) return@pickerRow
+                    Haptics.selection(this@MainActivity)
+                    style = style.copy(spectrumStyle = id); saveSettings()
+                    entryValue.text = spectrumName()
+                    paints.forEach { it() }
+                    transitionPreview()
+                }
+            }
+        }
+    }
+    private fun showTransitionPicker(entryValue: TextView) {
+        showPickerSheet("转场风格") { box ->
+            box.addView(tv("每句歌词换一张实景图时的转场；自动轮换会逐句轮流用五种。",
+                12.5f, a = 150))
+            val paints = mutableListOf<() -> Unit>()
+            for ((icon, label, id) in transitionOpts) {
+                paints += pickerRow(box, icon, label, { style.footageTransition == id }) {
+                    if (style.footageTransition == id) return@pickerRow
+                    Haptics.selection(this@MainActivity)
+                    style = style.copy(footageTransition = id); saveSettings()
+                    entryValue.text = transitionName()
+                    paints.forEach { it() }
+                    transitionPreview()
+                }
+            }
         }
     }
     private fun showFontPicker(entryValue: TextView) {
@@ -1208,10 +1311,12 @@ class MainActivity : Activity() {
             .putInt("res", res).putInt("fps", fps).putInt("videoBitrateTier", videoBitrateTier).putInt("audioBitrateKbps", audioBitrateKbps).putBoolean("accordionExclusive", accordionExclusive).putBoolean("normalize", normalize).putBoolean("fade", fade)
             .putInt("uiRadius", uiRadius).putBoolean("uiV6", true).putFloat("uiFontScale", uiFontScale)
             .putBoolean("hapticsOn", hapticsOn).putFloat("hapticIntensity", hapticIntensity)
-            .putString("spotifyClientId", spotifyClientId).putString("aiBaseUrl", aiBaseUrl).putString("aiModel", aiModel).putInt("appearanceMode", appearanceMode).putBoolean("karaoke", style.karaoke)
+            .putString("spotifyClientId", spotifyClientId).putString("aiProvider", aiProviderId).putString("aiBaseUrl", aiBaseUrl).putString("aiModel", aiModel).putInt("appearanceMode", appearanceMode).putBoolean("karaoke", style.karaoke)
             .putInt("template", style.template).putInt("fontFamily", style.fontFamily).putString("footageStyle", style.footageStyle)
+            .putInt("spectrumStyle", style.spectrumStyle).putInt("footageTransition", style.footageTransition)
             .putBoolean("previewAutoplay", previewAutoplay).putBoolean("previewSticky", previewSticky)
             .putBoolean("showTrans", style.showTrans).putBoolean("showSpectrum", style.showSpectrum)
+            .putBoolean("showIntroDots", style.showIntroDots)
             .putBoolean("showTonearm", style.showTonearm).putBoolean("liquefy", style.liquefy)
             .putBoolean("grain", style.grain).putString("watermark", style.watermark).putString("hook", style.hook)
             .putFloat("blur", style.blur).putFloat("darken", style.darken).putFloat("fontScale", style.fontScale)
@@ -1234,10 +1339,13 @@ class MainActivity : Activity() {
             uiRadius = sp.getInt("uiRadius", uiRadius); if (!sp.getBoolean("uiV6", false)) { if (uiRadius >= 30) uiRadius = 20 }; uiFontScale = sp.getFloat("uiFontScale", uiFontScale)
             appearanceMode = sp.getInt("appearanceMode", 1); spotifyClientId = sp.getString("spotifyClientId", "") ?: ""
             aiBaseUrl = sp.getString("aiBaseUrl", "") ?: ""; aiModel = sp.getString("aiModel", "") ?: ""
+            aiProviderId = sp.getString("aiProvider", null)
+                ?: if (aiBaseUrl.isBlank()) "free" else "custom" // migrate pre-preset saves
             hapticsOn = sp.getBoolean("hapticsOn", true); hapticIntensity = sp.getFloat("hapticIntensity", 1f)
             previewAutoplay = sp.getBoolean("previewAutoplay", true); previewSticky = sp.getBoolean("previewSticky", true)
             style = style.copy(showTrans = sp.getBoolean("showTrans", true),
                 showSpectrum = sp.getBoolean("showSpectrum", true), showTonearm = sp.getBoolean("showTonearm", false),
+                showIntroDots = sp.getBoolean("showIntroDots", true),
                 liquefy = sp.getBoolean("liquefy", false), grain = sp.getBoolean("grain", false),
                 watermark = sp.getString("watermark", "@hANDs_dB") ?: "@hANDs_dB",
                 hook = sp.getString("hook", "") ?: "", blur = sp.getFloat("blur", 55f),
@@ -1245,8 +1353,10 @@ class MainActivity : Activity() {
                 layout = sp.getInt("layout", 0), serif = sp.getBoolean("serif", false),
                 align = sp.getInt("align", 0), transFirst = sp.getBoolean("transFirst", false),
                 aspect = sp.getInt("aspect", 0), vertical = sp.getInt("aspect", 0) == 1,
-                // 26 (AI MV) is a bottom tab now, not a template: migrate old saves.
-                template = sp.getInt("template", 0).takeIf { it in 0..25 } ?: 0,
+                // 26 (AI MV) is a bottom tab, not a template: migrate old saves.
+                template = sp.getInt("template", 0).takeIf { it in 0..25 || it in 27..32 } ?: 0,
+                spectrumStyle = sp.getInt("spectrumStyle", 0).coerceIn(0, 7),
+                footageTransition = sp.getInt("footageTransition", 0).coerceIn(0, 5),
                 fontFamily = sp.getInt("fontFamily", 0), footageStyle = sp.getString("footageStyle", "") ?: "")
         } catch (e: Exception) { }
         Haptics.enabled = hapticsOn; Haptics.intensity = hapticIntensity
@@ -1287,10 +1397,20 @@ class MainActivity : Activity() {
             String(cipher.doFinal(Base64.decode(enc, Base64.NO_WRAP)), Charsets.UTF_8)
         } catch (e: Exception) { "" }
     }
-    /** Custom OpenAI-compatible AI for analysis/copy only. Key is AES-GCM
-     *  encrypted with an AndroidKeyStore key; never leaves the device except
-     *  to the base URL the user entered. */
-    private fun aiConfig() = AiConfig(aiBaseUrl, aiModel, getSecret("ai_api_key"))
+    /** AI provider for analysis/copy/MV keywords only, never image generation.
+     *  Each provider's key is AES-GCM encrypted with an AndroidKeyStore key,
+     *  stored only on this device, and sent only to that provider's official
+     *  endpoint (or the custom base URL the user entered). No keys in code. */
+    private fun aiKeyFor(providerId: String): String {
+        val k = getSecret("ai_key_$providerId")
+        return if (k.isNotEmpty()) k
+            else if (providerId == "custom") getSecret("ai_api_key") else "" // legacy single key
+    }
+    private fun aiConfig(): AiConfig {
+        val p = aiProvider(aiProviderId)
+        if (p.id == "free") return AiConfig("", "", "", "free")
+        return AiConfig(aiBaseUrl.ifBlank { p.baseUrl }, aiModel, aiKeyFor(p.id), p.id)
+    }
     private fun spotifyLoggedIn() = getSecret("refresh").isNotEmpty() || getSecret("access").isNotEmpty()
     private fun startSpotifyLogin() {
         if (spotifyClientId.isBlank()) { status("先填 Spotify Client ID（在 developer.spotify.com 建应用，Redirect URI 填 handsdb://spotify-callback）"); return }
@@ -1434,7 +1554,7 @@ class MainActivity : Activity() {
         scroll.addView(content); main.addView(scroll); root.addView(main)
 
         // iOS large title per tab
-        val titles = listOf("生成", "歌单", "封面", "AI MV", "我的设置")
+        val titles = listOf("生成", "歌单", "封面", "AI MV", "社区", "我的设置")
         content.addView(tv("hANDs#dB", 11.5f, true, 120).apply {
             letterSpacing = 0.08f
             layoutParams = LinearLayout.LayoutParams(-2, -2)
@@ -1517,7 +1637,7 @@ class MainActivity : Activity() {
         }
 
         currentStickyTopPad = stickyTopPad
-        when (tab) { 0 -> tabGenerate(false); 1 -> tabPlaylist(); 2 -> tabCover(); 3 -> tabGenerate(true); else -> tabSettings() }
+        when (tab) { 0 -> tabGenerate(false); 1 -> tabPlaylist(); 2 -> tabCover(); 3 -> tabGenerate(true); 4 -> tabCommunity(); else -> tabSettings() }
 
         // No sticky action: export lives in-flow at the end of the generate flow (section 4).
         // floating solid bottom nav, fully rounded capsule
@@ -1542,9 +1662,9 @@ class MainActivity : Activity() {
             }
             navWrap.addView(blurLayer, FrameLayout.LayoutParams(-1, -1))
         }
-        val nav = NavView(this, listOf("生成", "歌单", "封面", "AI MV", "我的设置"), tab, accent, textC) { i ->
+        val nav = NavView(this, listOf("生成", "歌单", "封面", "AI MV", "社区", "我的设置"), tab, accent, textC) { i ->
             if (tab != i) {
-                tab = i; if (i != 4) settingsPage = null
+                tab = i; if (i != 5) settingsPage = null
                 buildUi(animate = true, preserveScroll = false)
                 if (i == 3) ensureRealFootage()
             }
@@ -1597,6 +1717,7 @@ class MainActivity : Activity() {
         tab == 2 -> "先在生成页生成歌曲，这里只做封面与标题"
         tab == 1 -> "粘贴公开歌单链接，点一首直接生成"
         tab == 3 -> "实景混剪：按歌词和曲风找真实素材，不生成图片"
+        tab == 4 -> if (comm.serverConfigured) "已配置服务器地址 · 数据仍在本机" else "本地模式 · 示例数据 + 你的本机数据"
         else -> ""
     }
 
@@ -1879,8 +2000,8 @@ class MainActivity : Activity() {
                 // AI MV tab: same flow as 生成, but the picture is always the
                 // real-footage montage — no template picker here.
                 c.addView(fieldLabel("实景素材"))
-                c.addView(tv("按歌词情绪和曲风找真实图片/视频素材（Wikimedia Commons / Openverse 免费授权），" +
-                    "AI 只负责分析关键词，绝不生成图片。当前 ${style.footageImages.size} 段" +
+                c.addView(tv("逐句按每句歌词的情绪和意思找真实图片/GIF/视频片段（Wikimedia Commons / Openverse 免费授权，有动图优先动图），" +
+                    "AI 只负责分析关键词，绝不生成图片。当前 ${style.footageImages.count { it != null }}/${song.cues.size} 句" +
                     if (style.footageCredits.isNotEmpty()) "，来源已标注。" else "。", 12.5f, a = 150))
                 val fRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
                 fRow.addView(smallBtn("找实景素材") {
@@ -1912,6 +2033,8 @@ class MainActivity : Activity() {
                 c.addView(smallBtn("应用自定义风格") {
                     applyFootageStyle(styleEt.text.toString().trim())
                 })
+                c.addView(fieldLabel("转场"))
+                transitionEntry(c)
                 c.addView(fieldLabel("AI 指令"))
                 val cmdEt = input("只认 MV 制作指令，如：换海边素材 / 字幕大一点 / 导出", "")
                 c.addView(cmdEt)
@@ -1930,6 +2053,7 @@ class MainActivity : Activity() {
                 style = style.copy(aspect = it, vertical = it == 1)
             }
             fontEntry(c)
+            spectrumEntry(c)
             c.addView(fieldLabel("对齐 / 翻译"))
             segmented(c, listOf("左对齐", "居中", "右对齐"), style.align) { style = style.copy(align = it) }
             segmented(c, listOf("原文为主", "译文为主"), if (style.transFirst) 1 else 0) { style = style.copy(transFirst = it == 1) }
@@ -1941,6 +2065,7 @@ class MainActivity : Activity() {
                 Triple("译", "翻译", style.showTrans to { v: Boolean -> style = style.copy(showTrans = v) }),
                 Triple("字", "逐字", style.karaoke to { v: Boolean -> style = style.copy(karaoke = v) }),
                 Triple("≋", "频谱", style.showSpectrum to { v: Boolean -> style = style.copy(showSpectrum = v) }),
+                Triple("…", "前奏点", style.showIntroDots to { v: Boolean -> style = style.copy(showIntroDots = v) }),
                 Triple("◉", "唱臂", style.showTonearm to { v: Boolean -> style = style.copy(showTonearm = v) }),
                 Triple("◍", "液化", style.liquefy to { v: Boolean -> style = style.copy(liquefy = v) }),
                 Triple("✦", "胶片", style.grain to { v: Boolean -> style = style.copy(grain = v) }),
@@ -2540,6 +2665,1272 @@ class MainActivity : Activity() {
         head.addView(tv(title, 24f, true))
         content.addView(head)
     }
+    // ------------------------------------------------------------ 社区
+    // Local-first community frontend: plaza / chatroom / works / discussion /
+    // weekly chart / drag template editor. Sample data + the user's own
+    // local data only; nothing uploads until an Altare backend exists and
+    // the user configures its address. Sub-sections swap in place with
+    // nonlinear animation — never a full-page rebuild.
+
+    private fun commTimeAgo(ts: Long): String {
+        val diff = (System.currentTimeMillis() - ts).coerceAtLeast(0)
+        val min = diff / 60_000
+        return when {
+            min < 1 -> "刚刚"
+            min < 60 -> "${min}分钟前"
+            min < 60 * 24 -> "${min / 60}小时前"
+            min < 60 * 24 * 7 -> "${min / (60 * 24)}天前"
+            else -> "${min / (60 * 24 * 7)}周前"
+        }
+    }
+
+    private fun commTemplateName(id: Int) =
+        templateCats.flatMap { it.second }.firstOrNull { it.third == id }?.second ?: "大封面"
+    private fun commSpectrumName(id: Int) =
+        spectrumOpts.firstOrNull { it.third == id }?.second ?: "经典柱"
+    private fun commAspectName(a: Int) = listOf("16:9", "9:16", "1:1")[a.coerceIn(0, 2)]
+
+    private fun commConfigLine(post: CommunityPost): String =
+        if (post.layoutJson.isNotEmpty()) "自定义布局 · ${commAspectName(post.aspect)} · 可在编辑器打开"
+        else "${commTemplateName(post.template)} · ${commSpectrumName(post.spectrumStyle)} · " +
+            "${commAspectName(post.aspect)} · 翻译${if (post.showTrans) "开" else "关"} · " +
+            "频谱${if (post.showSpectrum) "开" else "关"} · 前奏点${if (post.showIntroDots) "开" else "关"}"
+
+    /** Publishing / chatting / sharing need the local community account. */
+    private fun commRequireAccount(): Boolean {
+        if (comm.loggedIn) return true
+        Haptics.error(this)
+        status("先在社区顶部注册/登录账号（只要用户名+密码）")
+        scrollView?.post { scrollView?.smoothScrollTo(0, 0) }
+        return false
+    }
+
+    private fun tabCommunity() {
+        if (commSection < 0) commSection = comm.section.coerceIn(0, 5)
+        commAccountCard()
+        // sub-section chips
+        val labels = listOf("广场", "聊天室", "作品", "讨论", "周榜", "编辑器")
+        val chipRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val chips = mutableListOf<TextView>()
+        fun paintChips(animate: Boolean) {
+            chips.forEachIndexed { i, chip ->
+                val sel = i == commSection
+                val bgTo = if (sel) (if (dark) Color.WHITE else Color.rgb(28, 28, 30))
+                    else (if (dark) Color.rgb(38, 38, 38) else Color.rgb(240, 240, 242))
+                val fgTo = if (sel) (if (dark) Color.BLACK else Color.WHITE) else alpha(textC, 170)
+                if (animate) {
+                    val bgFrom = if (!sel) (if (dark) Color.WHITE else Color.rgb(28, 28, 30))
+                        else (if (dark) Color.rgb(38, 38, 38) else Color.rgb(240, 240, 242))
+                    val fgFrom = if (!sel) (if (dark) Color.BLACK else Color.WHITE) else alpha(textC, 170)
+                    ValueAnimator.ofFloat(0f, 1f).apply {
+                        duration = 300; interpolator = DecelerateInterpolator(1.6f)
+                        addUpdateListener {
+                            val t = it.animatedValue as Float
+                            chip.background = glass(mixColor(bgFrom, bgTo, t), 20)
+                            chip.setTextColor(mixColor(fgFrom, fgTo, t))
+                        }; start()
+                    }
+                } else {
+                    chip.background = glass(bgTo, 20); chip.setTextColor(fgTo)
+                }
+            }
+        }
+        labels.forEachIndexed { i, label ->
+            val chip = tv(label, 14f, true).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(18), dp(10), dp(18), dp(10))
+                layoutParams = LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(8) }
+            }
+            pressAnim(chip)
+            chip.setOnClickListener {
+                if (commSection == i) return@setOnClickListener
+                Haptics.selection(this)
+                commSection = i; comm.section = i
+                paintChips(animate = true)
+                chip.animate().scaleX(1.07f).scaleY(1.07f).setDuration(150)
+                    .setInterpolator(OvershootInterpolator(1.6f))
+                    .withEndAction {
+                        chip.animate().scaleX(1f).scaleY(1f).setDuration(220)
+                            .setInterpolator(OvershootInterpolator(1.2f)).start()
+                    }.start()
+                val body = commBody ?: return@setOnClickListener
+                body.animate().cancel()
+                body.animate().alpha(0f).translationY(dp(10).toFloat()).setDuration(140)
+                    .setInterpolator(DecelerateInterpolator(1.8f))
+                    .withEndAction { fillCommBody() }.start()
+            }
+            chips.add(chip); chipRow.addView(chip)
+        }
+        paintChips(animate = false)
+        val chipScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(16) }
+            addView(chipRow)
+        }
+        content.addView(chipScroll)
+        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        commBody = body
+        content.addView(body)
+        fillCommBody()
+    }
+
+    /** Account + server card. Honest states only: local account, local data,
+     *  optional future backend address. No fake "online". */
+    private fun commAccountCard() {
+        val c = card(); content.addView(c)
+        val headRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+        }
+        val dot = View(this).apply {
+            background = glass(if (comm.serverConfigured) Color.rgb(52, 199, 89)
+                else if (dark) Color.rgb(120, 120, 125) else Color.rgb(170, 170, 175), 5)
+            layoutParams = LinearLayout.LayoutParams(dp(10), dp(10)).apply { rightMargin = dp(8) }
+        }
+        headRow.addView(dot)
+        val headTitle = tv(
+            if (comm.serverConfigured) "已配置服务器地址 · 数据仍在本机" else "本地模式 · 未连接服务器",
+            15f, true)
+        headRow.addView(headTitle)
+        c.addView(headRow)
+        val headDesc = tv(
+            if (comm.serverConfigured)
+                "地址已保存，可点测试连接验证。同步要等 Altare 后端上线，当前发布、消息、点赞都只存在这台手机上。"
+            else
+                "广场、聊天室、作品、讨论现在是本地示例数据；你的发布、消息和点赞只存在这台手机上，不会上传，也没人能看到。接上 Altare 后端后才会同步。",
+            12.5f, a = 150).apply {
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) }
+        }
+        c.addView(headDesc)
+
+        // account area (rebuilt in place on login/logout, card stays put)
+        val accountBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        c.addView(accountBox)
+        fun fillAccount() {
+            accountBox.removeAllViews()
+            if (comm.loggedIn) {
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) }
+                }
+                row.addView(AvatarView(this, comm.accountUsername, dark).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply { rightMargin = dp(12) }
+                })
+                val col = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                }
+                col.addView(tv(comm.accountUsername, 16f, true))
+                col.addView(tv("社区账号 · 本地登录（后端上线后同步）", 12f, a = 140))
+                row.addView(col)
+                row.addView(smallBtn("退出登录") {
+                    comm.logout(); Haptics.toggleOff(this)
+                    status("已退出社区账号"); fillAccount()
+                }.apply { layoutParams = LinearLayout.LayoutParams(-2, -2) })
+                accountBox.addView(row)
+            } else {
+                accountBox.addView(fieldLabel("社区账号 · 只要用户名 + 密码"))
+                val userEt = input("用户名（2–16 个字）", comm.accountUsername)
+                val passEt = input("密码（至少 6 位）", "")
+                passEt.inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                    android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+                accountBox.addView(userEt); accountBox.addView(passEt)
+                val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                btnRow.addView(btn("注册", true) {
+                    val err = comm.register(userEt.text.toString(), passEt.text.toString())
+                    if (err != null) { Haptics.error(this); status(err) }
+                    else {
+                        Haptics.success(this)
+                        status("注册成功：${comm.accountUsername}（本地账号）")
+                        fillAccount()
+                    }
+                }.apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) } })
+                btnRow.addView(btn("登录") {
+                    val err = comm.login(userEt.text.toString(), passEt.text.toString())
+                    if (err != null) { Haptics.error(this); status(err) }
+                    else {
+                        Haptics.success(this)
+                        status("欢迎回来，${comm.accountUsername}")
+                        fillAccount()
+                    }
+                }.apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f) })
+                accountBox.addView(btnRow)
+                accountBox.addView(tv(
+                    "不用邮箱、不用手机号。当前是本地账号：密码加盐哈希只存本机，不上传；" +
+                        "后端上线后同一套用户名+密码走服务器注册/登录。",
+                    12f, a = 140).apply {
+                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
+                })
+            }
+            accountBox.alpha = 0f; accountBox.translationY = dp(8).toFloat()
+            accountBox.animate().alpha(1f).translationY(0f).setDuration(300)
+                .setInterpolator(OvershootInterpolator(0.7f)).start()
+        }
+        fillAccount()
+
+        // future backend address
+        c.addView(fieldLabel("社区服务器地址（Altare 后端，可留空）"))
+        val urlEt = input("https://…（留空 = 本地模式）", comm.baseUrl)
+        c.addView(urlEt)
+        val resultTv = tv("", 12.5f, a = 150).apply {
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
+        }
+        val urlRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        urlRow.addView(smallBtn("保存地址") {
+            comm.baseUrl = urlEt.text.toString()
+            urlEt.setText(comm.baseUrl)
+            val configured = comm.serverConfigured
+            headTitle.text = if (configured) "已配置服务器地址 · 数据仍在本机" else "本地模式 · 未连接服务器"
+            headDesc.text = if (configured)
+                "地址已保存，可点测试连接验证。同步要等 Altare 后端上线，当前发布、消息、点赞都只存在这台手机上。"
+            else
+                "广场、聊天室、作品、讨论现在是本地示例数据；你的发布、消息和点赞只存在这台手机上，不会上传，也没人能看到。接上 Altare 后端后才会同步。"
+            dot.background = glass(if (configured) Color.rgb(52, 199, 89)
+                else if (dark) Color.rgb(120, 120, 125) else Color.rgb(170, 170, 175), 5)
+            resultTv.text = if (configured) "已保存：${comm.baseUrl}" else "已清空，回到本地模式"
+            status(resultTv.text.toString())
+        })
+        urlRow.addView(smallBtn("测试连接") {
+            if (!comm.serverConfigured) {
+                resultTv.text = "未配置地址，当前是本地模式，没有可测的服务器。"
+                status(resultTv.text.toString()); return@smallBtn
+            }
+            resultTv.text = "连接测试中…"
+            val api = comm.api
+            thread {
+                val msg = try {
+                    val r = api.health()
+                    "连接成功：${api.baseUrl}/health 返回 ${r.toString().take(80)}"
+                } catch (e: Exception) {
+                    "连接失败：${e.message}（数据仍在本机，不受影响）"
+                }
+                runOnUiThread { resultTv.text = msg; status(msg) }
+            }
+        })
+        c.addView(urlRow)
+        c.addView(resultTv)
+    }
+
+    private fun fillCommBody() {
+        val body = commBody ?: return
+        body.removeAllViews()
+        body.alpha = 1f; body.translationY = 0f
+        when (commSection) {
+            0 -> commPlaza(body)
+            1 -> commChat(body)
+            2 -> commWorks(body)
+            3 -> commDiscussion(body)
+            4 -> commWeekly(body)
+            else -> commEditor(body)
+        }
+        // staggered nonlinear entrance, in place
+        for (i in 0 until body.childCount) {
+            val child = body.getChildAt(i)
+            child.alpha = 0f; child.translationY = dp(16).toFloat()
+            child.animate().alpha(1f).translationY(0f)
+                .setStartDelay(min(i * 50L, 300L)).setDuration(360)
+                .setInterpolator(OvershootInterpolator(0.65f)).start()
+        }
+    }
+
+    private fun commSectionHeader(parent: LinearLayout, title: String, actionLabel: String?,
+                                  onAction: (() -> Unit)? = null) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) }
+        }
+        row.addView(tv(title, 19f, true).apply {
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        })
+        if (actionLabel != null && onAction != null)
+            row.addView(smallBtn(actionLabel) { onAction() }
+                .apply { layoutParams = LinearLayout.LayoutParams(-2, -2) })
+        parent.addView(row)
+    }
+
+    private fun commTagChips(parent: LinearLayout, tags: List<String>) {
+        if (tags.isEmpty()) return
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) }
+        }
+        for (tag in tags.take(4)) {
+            row.addView(tv("#$tag", 12f, true, 170).apply {
+                background = inset(14)
+                setPadding(dp(10), dp(5), dp(10), dp(5))
+                layoutParams = LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(6) }
+            })
+        }
+        parent.addView(row)
+    }
+
+    /** Like + reply-count actions shared by every card. All in place. */
+    private fun commActions(parent: LinearLayout, post: CommunityPost,
+                            repliesBox: LinearLayout?, replyLabel: TextView?,
+                            extra: ((LinearLayout) -> Unit)? = null) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) }
+        }
+        val heart = LikeHeartView(this, comm.isLiked(post.id), textC)
+        val countTv = tv("${comm.likeCount(post)}", 14f, true, 190)
+        val likeBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            contentDescription = "点赞"
+        }
+        likeBox.addView(heart); likeBox.addView(countTv)
+        likeBox.setOnClickListener {
+            val now = comm.toggleLike(post.id)
+            heart.liked = now; heart.playPop()
+            if (now) Haptics.toggleOn(this) else Haptics.toggleOff(this)
+            countTv.text = "${comm.likeCount(post)}"
+            countTv.animate().scaleX(1.25f).scaleY(1.25f).setDuration(130)
+                .setInterpolator(OvershootInterpolator(1.8f))
+                .withEndAction {
+                    countTv.animate().scaleX(1f).scaleY(1f).setDuration(200)
+                        .setInterpolator(OvershootInterpolator(1.2f)).start()
+                }.start()
+        }
+        row.addView(likeBox)
+        if (repliesBox != null && replyLabel != null) {
+            val replyBtn = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                layoutParams = LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(6) }
+            }
+            replyBtn.addView(tv("◍", 15f, true, 180).apply {
+                layoutParams = LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(5) }
+            })
+            replyBtn.addView(replyLabel)
+            pressAnim(replyBtn)
+            replyBtn.setOnClickListener {
+                Haptics.selection(this)
+                commToggleReplies(post, repliesBox)
+            }
+            row.addView(replyBtn)
+        }
+        row.addView(Space(this).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
+        extra?.invoke(row)
+        parent.addView(row)
+    }
+
+    private fun commToggleReplies(post: CommunityPost, box: LinearLayout) {
+        val opening = box.visibility != View.VISIBLE
+        if (opening) commExpanded.add(post.id) else commExpanded.remove(post.id)
+        val widthSpec = View.MeasureSpec.makeMeasureSpec(
+            (box.parent as? View)?.width?.minus(dp(40))?.coerceAtLeast(1) ?: dp(300),
+            View.MeasureSpec.EXACTLY)
+        if (opening) {
+            box.visibility = View.VISIBLE; box.alpha = 0f
+            box.measure(widthSpec, View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+            val targetH = box.measuredHeight
+            box.layoutParams = LinearLayout.LayoutParams(-1, 0)
+            ValueAnimator.ofInt(0, targetH).apply {
+                duration = 340; interpolator = OvershootInterpolator(0.45f)
+                addUpdateListener {
+                    box.layoutParams = LinearLayout.LayoutParams(-1, it.animatedValue as Int)
+                    box.alpha = it.animatedFraction.coerceIn(0f, 1f)
+                }
+                addListener(object : android.animation.AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(a: android.animation.Animator) {
+                        box.layoutParams = LinearLayout.LayoutParams(-1, -2); box.alpha = 1f
+                    }
+                }); start()
+            }
+        } else {
+            val startH = box.height
+            ValueAnimator.ofInt(startH, 0).apply {
+                duration = 280; interpolator = DecelerateInterpolator(1.6f)
+                addUpdateListener {
+                    box.layoutParams = LinearLayout.LayoutParams(-1, it.animatedValue as Int)
+                    box.alpha = 1f - it.animatedFraction
+                }
+                addListener(object : android.animation.AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(a: android.animation.Animator) {
+                        box.visibility = View.GONE; box.alpha = 1f
+                        box.layoutParams = LinearLayout.LayoutParams(-1, -2)
+                    }
+                }); start()
+            }
+        }
+    }
+
+    private fun commReplyRow(reply: CommunityReply): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) }
+        }
+        row.addView(AvatarView(this, reply.author, dark).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(30), dp(30)).apply { rightMargin = dp(10) }
+        })
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        }
+        col.addView(tv("${reply.author} · ${commTimeAgo(reply.createdAt)}", 12f, true, 150))
+        col.addView(tv(reply.text, 14f).apply {
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2) }
+        })
+        row.addView(col)
+        return row
+    }
+
+    /** Replies box: list + inline composer. Returns box; label updated live. */
+    private fun commRepliesBox(post: CommunityPost, replyLabel: TextView): LinearLayout {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = if (post.id in commExpanded) View.VISIBLE else View.GONE
+        }
+        val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        for (r in comm.replies(post.id)) listBox.addView(commReplyRow(r))
+        if (listBox.childCount == 0)
+            listBox.addView(tv("还没有回复，来聊第一句。", 13f, a = 140).apply {
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) }
+            })
+        box.addView(listBox)
+        val inputRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) }
+        }
+        val et = input("回复 ${post.author}…", "").apply {
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+            minHeight = dp(44)
+        }
+        inputRow.addView(et)
+        inputRow.addView(smallBtn("回复") {
+            val text = et.text.toString().trim()
+            if (text.isEmpty()) { Haptics.error(this); status("先写点什么"); return@smallBtn }
+            if (!commRequireAccount()) return@smallBtn
+            val reply = CommunityReply(post.id, comm.displayName, text,
+                System.currentTimeMillis(), mine = true)
+            comm.addReply(reply)
+            if (comm.replyCount(post) == 1) listBox.removeAllViews()
+            val rowView = commReplyRow(reply)
+            listBox.addView(rowView)
+            rowView.alpha = 0f; rowView.translationY = dp(12).toFloat()
+            rowView.animate().alpha(1f).translationY(0f).setDuration(320)
+                .setInterpolator(OvershootInterpolator(0.8f)).start()
+            replyLabel.text = "讨论 ${comm.replyCount(post)}"
+            et.setText("")
+            Haptics.success(this)
+            status("回复已存本机")
+        }.apply { layoutParams = LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) } })
+        box.addView(inputRow)
+        return box
+    }
+
+    /** One post card for plaza / works / discussion. */
+    private fun commPostCard(post: CommunityPost, showThumb: Boolean,
+                             onDeleted: (() -> Unit)? = null): LinearLayout {
+        val c = card()
+        if (showThumb) {
+            c.addView(CommunityThumbView(this, post, dark).apply {
+                layoutParams = LinearLayout.LayoutParams(-1, dp(if (post.aspect == 1) 300 else 190))
+                    .apply { bottomMargin = dp(14) }
+                contentDescription = post.title
+            })
+        }
+        val authorRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+        }
+        authorRow.addView(AvatarView(this, post.author, dark).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { rightMargin = dp(11) }
+        })
+        val authorCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        }
+        authorCol.addView(tv(post.author, 15f, true))
+        authorCol.addView(tv(
+            "${commTimeAgo(post.createdAt)} · ${if (post.mine) "我的发布（本机）" else "示例"}",
+            12f, a = 140))
+        authorRow.addView(authorCol)
+        authorRow.addView(tv(
+            when (post.kind) { 0 -> "模板"; 1 -> "作品"; else -> "讨论" },
+            12f, true, 180).apply {
+            background = inset(14)
+            setPadding(dp(10), dp(5), dp(10), dp(5))
+        })
+        c.addView(authorRow)
+        c.addView(tv(post.title, 17.5f, true).apply {
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) }
+        })
+        if (post.kind == 1 && post.songTitle.isNotEmpty())
+            c.addView(tv("♪ ${post.songTitle}${if (post.songArtist.isNotEmpty()) " · ${post.songArtist}" else ""}",
+                13.5f, true, 175).apply {
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) }
+            })
+        if (post.body.isNotEmpty())
+            c.addView(tv(post.body, 14.5f, a = 205).apply {
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) }
+            })
+        if (post.kind != 2)
+            c.addView(tv(commConfigLine(post), 12.5f, a = 140).apply {
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) }
+            })
+        commTagChips(c, post.tags)
+        val replyLabel = tv("讨论 ${comm.replyCount(post)}", 14f, true, 180)
+        val repliesBox = commRepliesBox(post, replyLabel)
+        commActions(c, post, repliesBox, replyLabel) { row ->
+            if (post.kind == 0 && post.layoutJson.isEmpty()) {
+                val applyBtn = smallBtn("应用模板") { }
+                applyBtn.layoutParams = LinearLayout.LayoutParams(-2, -2)
+                applyBtn.setOnClickListener {
+                    style = style.copy(
+                        template = post.template, spectrumStyle = post.spectrumStyle,
+                        fontFamily = post.fontFamily, aspect = post.aspect,
+                        vertical = post.aspect == 1, showTrans = post.showTrans,
+                        showSpectrum = post.showSpectrum, showIntroDots = post.showIntroDots)
+                    saveSettings(); Haptics.success(this)
+                    applyBtn.text = "已应用 ✓"
+                    applyBtn.animate().scaleX(1.08f).scaleY(1.08f).setDuration(150)
+                        .setInterpolator(OvershootInterpolator(1.8f))
+                        .withEndAction {
+                            applyBtn.animate().scaleX(1f).scaleY(1f).setDuration(220)
+                                .setInterpolator(OvershootInterpolator(1.2f)).start()
+                        }.start()
+                    status("已应用「${post.title}」，去生成页看预览")
+                }
+                row.addView(applyBtn)
+            } else if (post.kind == 0 && post.layoutJson.isNotEmpty()) {
+                row.addView(smallBtn("打开编辑") {
+                    try {
+                        val t = EditorTemplate.fromJson(org.json.JSONObject(post.layoutJson))
+                        comm.saveEditorDraft(t.copy(id = "draft"))
+                        commSection = 5; comm.section = 5
+                        status("已载入编辑器：${t.name}")
+                        buildUi(animate = true, preserveScroll = false)
+                    } catch (e: Exception) { status("布局解析失败") }
+                }.apply { layoutParams = LinearLayout.LayoutParams(-2, -2) })
+            }
+            if (post.mine) {
+                row.addView(smallBtn("删除") {
+                    comm.deletePost(post.id)
+                    Haptics.toggleOff(this)
+                    status("已删除（本机）")
+                    c.animate().alpha(0f).translationY(dp(10).toFloat()).setDuration(240)
+                        .setInterpolator(DecelerateInterpolator(1.6f))
+                        .withEndAction {
+                            (c.parent as? ViewGroup)?.removeView(c)
+                            onDeleted?.invoke()
+                        }.start()
+                }.apply { layoutParams = LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(6) } })
+            }
+        }
+        c.addView(repliesBox)
+        return c
+    }
+
+    /** Bottom publish sheet shared by plaza / works / discussion / editor share. */
+    private fun commPublishSheet(heading: String, initialTitle: String, initialBody: String,
+                                 titleHint: String, bodyHint: String,
+                                 onPublish: (String, String) -> Unit) {
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(12), dp(22), dp(20))
+            background = glass(cardC, uiRadius, if (dark) 235 else 242)
+        }
+        sheet.addView(View(this).apply {
+            background = rounded(alpha(textC, if (dark) 70 else 55), 3)
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(5)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(14)
+            }
+        })
+        sheet.addView(tv(heading, 18f, true))
+        sheet.addView(tv("以 ${comm.displayName} 发布 · 只存本机，后端上线后同步", 12.5f, a = 145).apply {
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) }
+        })
+        val titleEt = input(titleHint, initialTitle)
+        val bodyEt = input(bodyHint, initialBody).apply {
+            minHeight = dp(96); gravity = Gravity.TOP
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        }
+        sheet.addView(titleEt); sheet.addView(bodyEt)
+        val dialog = Dialog(this).apply {
+            setContentView(sheet)
+            setCanceledOnTouchOutside(true)
+            window?.apply {
+                setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                setGravity(Gravity.BOTTOM)
+                setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT)
+                setDimAmount(0.45f)
+                attributes = attributes.apply { y = dp(16) }
+            }
+        }
+        sheet.addView(btn("发布到本机", true) {
+            val t = titleEt.text.toString().trim()
+            val b = bodyEt.text.toString().trim()
+            if (t.isEmpty()) { Haptics.error(this); status("先起个标题"); return@btn }
+            dialog.dismiss()
+            onPublish(t, b)
+        })
+        sheet.layoutParams = FrameLayout.LayoutParams(-1, -2).apply {
+            leftMargin = dp(16); rightMargin = dp(16)
+        }
+        dialog.show()
+        sheet.alpha = 0f; sheet.translationY = dp(64).toFloat()
+        sheet.animate().alpha(1f).translationY(0f).setDuration(340)
+            .setInterpolator(OvershootInterpolator(0.55f)).start()
+    }
+
+    /** Insert a freshly published card at the top of a list, springing in. */
+    private fun commInsertCard(listBox: LinearLayout, cardView: View) {
+        listBox.addView(cardView, 0)
+        cardView.alpha = 0f; cardView.translationY = dp(-14).toFloat()
+        cardView.scaleX = 0.97f; cardView.scaleY = 0.97f
+        cardView.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f)
+            .setDuration(420).setInterpolator(OvershootInterpolator(0.7f)).start()
+    }
+
+    private fun commScore(post: CommunityPost): Int =
+        comm.likeCount(post) + comm.replyCount(post) * 4
+
+    // ---- 广场 · 模板分享 ----
+    private fun commPlaza(body: LinearLayout) {
+        commSectionHeader(body, "模板分享广场", "＋ 发布当前模板") {
+            if (!commRequireAccount()) return@commSectionHeader
+            commPublishSheet(
+                "发布模板到广场",
+                "${commTemplateName(style.template)} · 我的配法",
+                "模板 ${commTemplateName(style.template)}，频谱 ${commSpectrumName(style.spectrumStyle)}，" +
+                    "${commAspectName(style.aspect)}。说说它适合什么歌…",
+                "模板标题", "介绍一下这个配法适合什么歌") { t, b ->
+                val post = CommunityPost(
+                    id = "u${System.currentTimeMillis()}", kind = 0,
+                    author = comm.displayName, title = t, body = b,
+                    createdAt = System.currentTimeMillis(), baseLikes = 0,
+                    tags = listOf(commTemplateName(style.template)),
+                    template = style.template, spectrumStyle = style.spectrumStyle,
+                    fontFamily = style.fontFamily, aspect = style.aspect,
+                    showTrans = style.showTrans, showSpectrum = style.showSpectrum,
+                    showIntroDots = style.showIntroDots, mine = true)
+                comm.addPost(post)
+                Haptics.success(this)
+                status("模板已发布到本机广场")
+                fillCommBody()
+            }
+        }
+        // weekly picks strip
+        val picks = comm.allPosts().filter { it.kind != 2 }
+            .sortedByDescending { commScore(it) }.take(3)
+        if (picks.isNotEmpty()) {
+            val headRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) }
+            }
+            headRow.addView(tv("每周精选", 15f, true).apply {
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+            })
+            headRow.addView(tv("查看周榜 ›", 13f, true, 160).apply {
+                setPadding(dp(8), dp(6), dp(8), dp(6))
+                setOnClickListener {
+                    Haptics.selection(this@MainActivity)
+                    commSection = 4; comm.section = 4
+                    buildUi(animate = true, preserveScroll = false)
+                }
+            })
+            body.addView(headRow)
+            val strip = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (post in picks) {
+                val mini = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = glass(cardC, uiRadius, if (dark) 238 else 248)
+                    setPadding(dp(12), dp(12), dp(12), dp(12))
+                    layoutParams = LinearLayout.LayoutParams(dp(168), -2).apply { rightMargin = dp(12) }
+                }
+                mini.addView(CommunityThumbView(this, post, dark).apply {
+                    layoutParams = LinearLayout.LayoutParams(-1, dp(96)).apply { bottomMargin = dp(10) }
+                })
+                mini.addView(tv(post.title, 13.5f, true).apply { maxLines = 2 })
+                mini.addView(tv("${post.author} · ♥ ${comm.likeCount(post)}", 12f, a = 145).apply {
+                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) }
+                })
+                pressAnim(mini)
+                mini.setOnClickListener {
+                    Haptics.selection(this)
+                    commSection = if (post.kind == 1) 2 else 0
+                    comm.section = commSection
+                    buildUi(animate = true, preserveScroll = false)
+                }
+                strip.addView(mini)
+            }
+            body.addView(HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(18) }
+                addView(strip)
+            })
+        }
+        // sort chips + list (sort refills only the list, in place)
+        val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun fillList() {
+            listBox.removeAllViews()
+            val posts = comm.posts(0).let {
+                if (commPlazaSort == 0) it.sortedByDescending { p -> commScore(p) }
+                else it.sortedByDescending { p -> p.createdAt }
+            }
+            for (post in posts) listBox.addView(commPostCard(post, showThumb = true))
+            for (i in 0 until listBox.childCount) {
+                val child = listBox.getChildAt(i)
+                child.alpha = 0f; child.translationY = dp(14).toFloat()
+                child.animate().alpha(1f).translationY(0f)
+                    .setStartDelay(min(i * 45L, 270L)).setDuration(340)
+                    .setInterpolator(OvershootInterpolator(0.65f)).start()
+            }
+        }
+        val sortRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) }
+        }
+        val sortChips = mutableListOf<TextView>()
+        fun paintSort() {
+            sortChips.forEachIndexed { i, chip ->
+                val sel = i == commPlazaSort
+                chip.background = glass(
+                    if (sel) (if (dark) Color.WHITE else Color.rgb(28, 28, 30))
+                    else (if (dark) Color.rgb(38, 38, 38) else Color.rgb(240, 240, 242)), 18)
+                chip.setTextColor(
+                    if (sel) (if (dark) Color.BLACK else Color.WHITE) else alpha(textC, 170))
+            }
+        }
+        listOf("热门", "最新").forEachIndexed { i, label ->
+            val chip = tv(label, 13.5f, true).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(16), dp(8), dp(16), dp(8))
+                layoutParams = LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(8) }
+            }
+            pressAnim(chip)
+            chip.setOnClickListener {
+                if (commPlazaSort == i) return@setOnClickListener
+                Haptics.selection(this); commPlazaSort = i; paintSort(); fillList()
+            }
+            sortChips.add(chip); sortRow.addView(chip)
+        }
+        paintSort()
+        sortRow.addView(Space(this).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
+        sortRow.addView(smallBtn("去编辑器做模板") {
+            commSection = 5; comm.section = 5
+            buildUi(animate = true, preserveScroll = false)
+        }.apply { layoutParams = LinearLayout.LayoutParams(-2, -2) })
+        body.addView(sortRow)
+        body.addView(listBox)
+        fillList()
+    }
+
+    // ---- 聊天室 ----
+    private fun commChat(body: LinearLayout) {
+        commSectionHeader(body, "聊天室", "清空我的消息") {
+            comm.clearMyMessages()
+            Haptics.toggleOff(this)
+            status("我的聊天记录已清空（示例消息保留）")
+            fillCommBody()
+        }
+        body.addView(tv("本地聊天室：示例消息 + 你发的消息只存本机，后端上线后才是真多人聊天。不会有人自动回复你。",
+            12.5f, a = 145).apply {
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) }
+        })
+        val msgBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        for (msg in comm.messages()) msgBox.addView(commBubble(msg))
+        body.addView(msgBox)
+        val inputRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) }
+        }
+        val et = input("说点什么…", "").apply {
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+            minHeight = dp(48)
+        }
+        inputRow.addView(et)
+        val sendBtn = btn("发送", true) { }
+        sendBtn.layoutParams = LinearLayout.LayoutParams(-2, -2)
+            .apply { leftMargin = dp(8); topMargin = 0 }
+        sendBtn.setPadding(dp(22), 0, dp(22), 0)
+        sendBtn.setOnClickListener {
+            val text = et.text.toString().trim()
+            if (text.isEmpty()) { Haptics.error(this); status("先写点什么"); return@setOnClickListener }
+            if (!commRequireAccount()) return@setOnClickListener
+            val msg = ChatMessage("m${System.currentTimeMillis()}", comm.displayName,
+                text, System.currentTimeMillis(), mine = true)
+            comm.addMessage(msg)
+            val bubble = commBubble(msg)
+            msgBox.addView(bubble)
+            bubble.alpha = 0f; bubble.translationY = dp(14).toFloat()
+            bubble.scaleX = 0.96f; bubble.scaleY = 0.96f
+            bubble.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f)
+                .setDuration(360).setInterpolator(OvershootInterpolator(0.8f)).start()
+            et.setText("")
+            Haptics.success(this)
+            scrollView?.post { scrollView?.fullScroll(View.FOCUS_DOWN) }
+        }
+        inputRow.addView(sendBtn)
+        body.addView(inputRow)
+    }
+
+    private fun commBubble(msg: ChatMessage): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = if (msg.mine) Gravity.END else Gravity.START
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) }
+        }
+        if (!msg.mine) row.addView(AvatarView(this, msg.author, dark).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply { rightMargin = dp(9) }
+        })
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = if (msg.mine) Gravity.END else Gravity.START
+        }
+        col.addView(tv(
+            if (msg.mine) "${msg.author} · ${commTimeAgo(msg.createdAt)}"
+            else "${msg.author} · ${commTimeAgo(msg.createdAt)} · 示例",
+            11.5f, true, 140).apply {
+            layoutParams = LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(4) }
+        })
+        col.addView(tv(msg.text, 15f).apply {
+            val bubbleBg = if (msg.mine) (if (dark) Color.WHITE else Color.rgb(28, 28, 30))
+                else (if (dark) Color.rgb(38, 38, 38) else Color.rgb(240, 240, 242))
+            background = glass(bubbleBg, 20)
+            setTextColor(if (msg.mine) (if (dark) Color.BLACK else Color.WHITE) else textC)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            maxWidth = (resources.displayMetrics.widthPixels * 0.68f).toInt()
+        })
+        row.addView(col)
+        return row
+    }
+
+    // ---- 作品 ----
+    private fun commWorks(body: LinearLayout) {
+        val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        commSectionHeader(body, "作品", "＋ 发布我的作品") {
+            if (!commRequireAccount()) return@commSectionHeader
+            val preTitle = if (song.title.isNotEmpty())
+                "${song.title}${if (song.artist.isNotEmpty()) " · ${song.artist}" else ""}" else ""
+            commPublishSheet(
+                "发布作品",
+                preTitle,
+                if (song.title.isNotEmpty())
+                    "用 ${commTemplateName(style.template)} 模板剪的，${commAspectName(style.aspect)} 导出。"
+                else "说说这支视频用了什么模板、什么歌…",
+                "作品标题（歌名 · 歌手）", "介绍一下这支作品") { t, b ->
+                val post = CommunityPost(
+                    id = "u${System.currentTimeMillis()}", kind = 1,
+                    author = comm.displayName, title = t, body = b,
+                    createdAt = System.currentTimeMillis(), baseLikes = 0,
+                    tags = listOf(commTemplateName(style.template)),
+                    template = style.template, spectrumStyle = style.spectrumStyle,
+                    fontFamily = style.fontFamily, aspect = style.aspect,
+                    showTrans = style.showTrans, showSpectrum = style.showSpectrum,
+                    showIntroDots = style.showIntroDots,
+                    songTitle = song.title, songArtist = song.artist, mine = true)
+                comm.addPost(post)
+                Haptics.success(this)
+                status("作品已发布到本机")
+                commInsertCard(listBox, commPostCard(post, showThumb = true))
+                scrollView?.post { scrollView?.smoothScrollTo(0, 0) }
+            }
+        }
+        body.addView(tv("大家用 hANDs#dB 剪的歌词视频。当前为本地示例 + 你的本机作品。",
+            12.5f, a = 145).apply {
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) }
+        })
+        body.addView(listBox)
+        for (post in comm.posts(1).sortedByDescending { it.createdAt })
+            listBox.addView(commPostCard(post, showThumb = true))
+    }
+
+    // ---- 讨论 ----
+    private fun commDiscussion(body: LinearLayout) {
+        val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        commSectionHeader(body, "讨论", "＋ 发起讨论") {
+            if (!commRequireAccount()) return@commSectionHeader
+            commPublishSheet("发起讨论", "", "", "讨论标题", "把问题说清楚…") { t, b ->
+                val post = CommunityPost(
+                    id = "u${System.currentTimeMillis()}", kind = 2,
+                    author = comm.displayName, title = t, body = b,
+                    createdAt = System.currentTimeMillis(), baseLikes = 0, mine = true)
+                comm.addPost(post)
+                commExpanded.add(post.id)
+                Haptics.success(this)
+                status("讨论已发布到本机")
+                commInsertCard(listBox, commPostCard(post, showThumb = false))
+                scrollView?.post { scrollView?.smoothScrollTo(0, 0) }
+            }
+        }
+        body.addView(listBox)
+        for (post in comm.posts(2).sortedByDescending { it.createdAt })
+            listBox.addView(commPostCard(post, showThumb = false))
+    }
+
+    // ---- 周榜 / 每周精选 ----
+    private fun commWeekly(body: LinearLayout) {
+        val cal = java.util.Calendar.getInstance()
+        val week = cal.get(java.util.Calendar.WEEK_OF_YEAR)
+        val year = cal.get(java.util.Calendar.YEAR)
+        commSectionHeader(body, "每周精选 · 周榜", null)
+        body.addView(tv("$year 年第 $week 周 · 按点赞 + 讨论热度排。当前是本地示例榜单，你的点赞会影响本机排序；后端上线后为全站周榜。",
+            12.5f, a = 145).apply {
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(16) }
+        })
+        val chart = comm.allPosts().filter { it.kind != 2 }
+            .sortedByDescending { commScore(it) }
+        if (chart.isEmpty()) {
+            body.addView(tv("还没有上榜内容，去广场发布第一个模板吧。", 14f, a = 150))
+            return
+        }
+        // hero: this week's pick
+        val hero = chart.first()
+        val heroCard = card()
+        heroCard.addView(tv("★ 本周精选", 12.5f, true, 170).apply {
+            letterSpacing = 0.1f
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) }
+        })
+        heroCard.addView(CommunityThumbView(this, hero, dark).apply {
+            layoutParams = LinearLayout.LayoutParams(-1, dp(210)).apply { bottomMargin = dp(14) }
+        })
+        heroCard.addView(tv(hero.title, 19f, true))
+        heroCard.addView(tv(
+            "${hero.author} · ${if (hero.kind == 0) "模板" else "作品"} · ♥ ${comm.likeCount(hero)} · 讨论 ${comm.replyCount(hero)}",
+            13f, a = 150).apply {
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(5) }
+        })
+        val heroLabel = tv("讨论 ${comm.replyCount(hero)}", 14f, true, 180)
+        val heroReplies = commRepliesBox(hero, heroLabel)
+        commActions(heroCard, hero, heroReplies, heroLabel) { row ->
+            row.addView(smallBtn(if (hero.kind == 0) "去广场看" else "去作品看") {
+                commSection = if (hero.kind == 0) 0 else 2
+                comm.section = commSection
+                buildUi(animate = true, preserveScroll = false)
+            }.apply { layoutParams = LinearLayout.LayoutParams(-2, -2) })
+        }
+        heroCard.addView(heroReplies)
+        body.addView(heroCard)
+
+        body.addView(tv("本周榜单", 16f, true).apply {
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) }
+        })
+        chart.forEachIndexed { index, post ->
+            val rowCard = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                background = glass(cardC, uiRadius, if (dark) 238 else 248)
+                setPadding(dp(16), dp(14), dp(16), dp(14))
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) }
+            }
+            val rank = index + 1
+            rowCard.addView(tv("$rank", if (rank <= 3) 22f else 17f, true,
+                if (rank <= 3) 255 else 150).apply {
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(dp(36), -2)
+            })
+            rowCard.addView(CommunityThumbView(this, post, dark).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(74), dp(54)).apply {
+                    leftMargin = dp(6); rightMargin = dp(12)
+                }
+            })
+            val col = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+            }
+            col.addView(tv(post.title, 15f, true).apply { maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END })
+            val delta = when {
+                post.weeklyDelta == 99 -> "新上榜"
+                post.weeklyDelta > 0 -> "↑ ${post.weeklyDelta}"
+                post.weeklyDelta < 0 -> "↓ ${-post.weeklyDelta}"
+                else -> "—"
+            }
+            col.addView(tv(
+                "${post.author} · ${if (post.kind == 0) "模板" else "作品"} · $delta",
+                12.5f, a = 145).apply {
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(3) }
+            })
+            rowCard.addView(col)
+            val heart = LikeHeartView(this, comm.isLiked(post.id), textC)
+            val countTv = tv("${comm.likeCount(post)}", 14f, true, 190)
+            val likeBox = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            }
+            likeBox.addView(heart); likeBox.addView(countTv)
+            likeBox.setOnClickListener {
+                val now = comm.toggleLike(post.id)
+                heart.liked = now; heart.playPop()
+                if (now) Haptics.toggleOn(this) else Haptics.toggleOff(this)
+                countTv.text = "${comm.likeCount(post)}"
+            }
+            rowCard.addView(likeBox)
+            pressAnim(rowCard)
+            rowCard.setOnClickListener {
+                Haptics.selection(this)
+                commSection = if (post.kind == 0) 0 else 2
+                comm.section = commSection
+                buildUi(animate = true, preserveScroll = false)
+            }
+            body.addView(rowCard)
+        }
+    }
+
+    // ---- 编辑器 · 自定义模板（拖拽） ----
+    private fun commEditor(body: LinearLayout) {
+        commSectionHeader(body, "自定义模板编辑器", null)
+        body.addView(tv("拖动封面、歌词、标题、频谱摆位置，吸附中心线会震一下。草稿自动存本机；保存后可分享到广场（本机）。",
+            12.5f, a = 145).apply {
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) }
+        })
+        val draft = comm.editorDraft() ?: EditorTemplate.defaultDraft()
+        val nameEt = input("模板名字", draft.name)
+        body.addView(nameEt)
+        // aspect switch: canvas height springs in place
+        val canvas = EditorCanvasView(this, dark).apply {
+            elements = draft.elements
+            contentDescription = "模板画布，拖动元素排版"
+        }
+        fun canvasHeight(aspect: Int): Int {
+            val w = resources.displayMetrics.widthPixels - dp(40)
+            return when (aspect) { 1 -> min(w * 16 / 9, dp(520)); 2 -> w; else -> w * 9 / 16 }
+        }
+        canvas.layoutParams = LinearLayout.LayoutParams(-1, canvasHeight(draft.aspect))
+            .apply { topMargin = dp(12) }
+        val aspectRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) }
+        }
+        val aspectChips = mutableListOf<TextView>()
+        fun paintAspect() {
+            aspectChips.forEachIndexed { i, chip ->
+                val sel = i == draft.aspect
+                chip.background = glass(
+                    if (sel) (if (dark) Color.WHITE else Color.rgb(28, 28, 30))
+                    else (if (dark) Color.rgb(38, 38, 38) else Color.rgb(240, 240, 242)), 18)
+                chip.setTextColor(
+                    if (sel) (if (dark) Color.BLACK else Color.WHITE) else alpha(textC, 170))
+            }
+        }
+        listOf("16:9 横屏", "9:16 竖屏", "1:1 方形").forEachIndexed { i, label ->
+            val chip = tv(label, 13.5f, true).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(16), dp(8), dp(16), dp(8))
+                layoutParams = LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(8) }
+            }
+            pressAnim(chip)
+            chip.setOnClickListener {
+                if (draft.aspect == i) return@setOnClickListener
+                Haptics.selection(this)
+                draft.aspect = i; paintAspect()
+                val fromH = canvas.height; val toH = canvasHeight(i)
+                ValueAnimator.ofInt(fromH, toH).apply {
+                    duration = 420; interpolator = OvershootInterpolator(0.55f)
+                    addUpdateListener {
+                        canvas.layoutParams = LinearLayout.LayoutParams(-1, it.animatedValue as Int)
+                            .apply { topMargin = dp(12) }
+                    }; start()
+                }
+                draft.name = nameEt.text.toString().trim().ifEmpty { draft.name }
+                comm.saveEditorDraft(draft)
+            }
+            aspectChips.add(chip); aspectRow.addView(chip)
+        }
+        paintAspect()
+        body.addView(aspectRow)
+        body.addView(canvas)
+
+        // selected element controls (refilled in place on selection change)
+        val controls = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        body.addView(controls)
+        fun persistDraft() {
+            draft.name = nameEt.text.toString().trim().ifEmpty { "我的模板" }
+            comm.saveEditorDraft(draft)
+        }
+        fun fillControls() {
+            controls.removeAllViews()
+            val el = draft.elements.firstOrNull { it.id == canvas.selectedId }
+            if (el == null) {
+                controls.addView(tv("点选一个元素可以改大小、文字、层级；点素材库往画布上加。",
+                    12.5f, a = 140).apply {
+                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) }
+                })
+                return
+            }
+            controls.addView(tv("已选中：${editorKindLabel(el.kind)}", 14f, true).apply {
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) }
+            })
+            if (el.kind in listOf("title", "lyric", "sticker")) {
+                val textEt = input("元素文字", el.text)
+                controls.addView(textEt)
+                controls.addView(smallBtn("应用文字") {
+                    el.text = textEt.text.toString().trim()
+                    canvas.refresh(); persistDraft()
+                    Haptics.success(this); status("文字已更新")
+                })
+            }
+            val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            btnRow.addView(smallBtn("缩小") {
+                el.scale = (el.scale - 0.12f).coerceAtLeast(0.4f)
+                canvas.refresh(); persistDraft(); Haptics.detent(this)
+            })
+            btnRow.addView(smallBtn("放大") {
+                el.scale = (el.scale + 0.12f).coerceAtMost(2.4f)
+                canvas.refresh(); persistDraft(); Haptics.detent(this)
+            })
+            btnRow.addView(smallBtn("上移一层") {
+                val idx = draft.elements.indexOf(el)
+                if (idx >= 0 && idx < draft.elements.lastIndex) {
+                    draft.elements.removeAt(idx); draft.elements.add(idx + 1, el)
+                    canvas.refresh(); persistDraft(); Haptics.selection(this)
+                } else Haptics.thud(this, 0.6f)
+            })
+            btnRow.addView(smallBtn("删除元素") {
+                draft.elements.remove(el)
+                canvas.selectedId = null; canvas.refresh(); persistDraft()
+                Haptics.toggleOff(this); status("元素已删除")
+                fillControls()
+            })
+            controls.addView(btnRow)
+            controls.alpha = 0f; controls.translationY = dp(8).toFloat()
+            controls.animate().alpha(1f).translationY(0f).setDuration(280)
+                .setInterpolator(OvershootInterpolator(0.7f)).start()
+        }
+        canvas.onSelect = { fillControls() }
+        canvas.onChanged = { persistDraft() }
+        fillControls()
+
+        // asset library
+        body.addView(tv("素材库", 16f, true).apply {
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(20); bottomMargin = dp(4) }
+        })
+        for ((cat, assets) in EDITOR_ASSETS) {
+            body.addView(fieldLabel(cat))
+            val strip = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (asset in assets) {
+                val tile = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+                    background = inset(18)
+                    setPadding(dp(6), dp(12), dp(6), dp(12))
+                    layoutParams = LinearLayout.LayoutParams(dp(76), -2).apply { rightMargin = dp(8) }
+                }
+                tile.addView(tv(asset.glyph, 20f, true).apply { gravity = Gravity.CENTER })
+                tile.addView(tv(asset.label, 12f, true, 175).apply {
+                    gravity = Gravity.CENTER
+                    layoutParams = LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(5) }
+                })
+                pressAnim(tile)
+                tile.setOnClickListener {
+                    val el = EditorElement(
+                        id = "e${System.currentTimeMillis()}${draft.elements.size}",
+                        kind = asset.kind,
+                        x = 0.5f, y = 0.5f, scale = 1f,
+                        text = asset.defaultText, variant = asset.variant)
+                    draft.elements.add(el)
+                    canvas.selectedId = el.id
+                    canvas.refresh(); canvas.popElement(el)
+                    persistDraft(); fillControls()
+                    Haptics.toggleOn(this)
+                    status("已添加${asset.label}，拖动它摆位置")
+                }
+                strip.addView(tile)
+            }
+            body.addView(HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) }
+                addView(strip)
+            })
+        }
+
+        // save / share / reset
+        val savedBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun fillSaved() {
+            savedBox.removeAllViews()
+            val saved = comm.savedTemplates()
+            if (saved.isEmpty()) {
+                savedBox.addView(tv("还没有保存的自定义模板。摆好后点「保存模板」。",
+                    13f, a = 140).apply {
+                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) }
+                })
+                return
+            }
+            for (t in saved) {
+                val rowCard = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    background = glass(cardC, uiRadius, if (dark) 238 else 248)
+                    setPadding(dp(16), dp(12), dp(16), dp(12))
+                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) }
+                }
+                val col = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                }
+                col.addView(tv(t.name, 15f, true))
+                col.addView(tv("${commAspectName(t.aspect)} · ${t.elements.size} 个元素 · ${commTimeAgo(t.createdAt)}",
+                    12.5f, a = 145).apply {
+                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(3) }
+                })
+                rowCard.addView(col)
+                rowCard.addView(smallBtn("载入") {
+                    comm.saveEditorDraft(t.copy(id = "draft",
+                        elements = t.elements.map { it.copy() }.toMutableList()))
+                    Haptics.selection(this); status("已载入「${t.name}」")
+                    fillCommBody()
+                }.apply { layoutParams = LinearLayout.LayoutParams(-2, -2) })
+                rowCard.addView(smallBtn("分享到广场") {
+                    if (!commRequireAccount()) return@smallBtn
+                    val post = CommunityPost(
+                        id = "u${System.currentTimeMillis()}", kind = 0,
+                        author = comm.displayName, title = t.name,
+                        body = "自定义布局模板，${commAspectName(t.aspect)}，${t.elements.size} 个元素。在编辑器里打开就能改。",
+                        createdAt = System.currentTimeMillis(), baseLikes = 0,
+                        tags = listOf("自定义", commAspectName(t.aspect)),
+                        aspect = t.aspect, mine = true, layoutJson = t.layoutJson())
+                    comm.addPost(post)
+                    Haptics.success(this)
+                    status("已分享到本机广场")
+                    commSection = 0; comm.section = 0
+                    buildUi(animate = true, preserveScroll = false)
+                }.apply { layoutParams = LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(6) } })
+                rowCard.addView(smallBtn("删除") {
+                    comm.deleteTemplate(t.id)
+                    Haptics.toggleOff(this); status("模板已删除")
+                    fillSaved()
+                }.apply { layoutParams = LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(6) } })
+                savedBox.addView(rowCard)
+            }
+        }
+        body.addView(btn("保存模板", true) {
+            persistDraft()
+            val toSave = draft.copy(
+                id = "t${System.currentTimeMillis()}",
+                elements = draft.elements.map { it.copy() }.toMutableList(),
+                createdAt = System.currentTimeMillis())
+            comm.saveTemplate(toSave)
+            Haptics.success(this)
+            status("模板「${toSave.name}」已存本机")
+            fillSaved()
+        })
+        val editorBtnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        editorBtnRow.addView(smallBtn("分享当前布局到广场") {
+            if (!commRequireAccount()) return@smallBtn
+            persistDraft()
+            val post = CommunityPost(
+                id = "u${System.currentTimeMillis()}", kind = 0,
+                author = comm.displayName, title = draft.name,
+                body = "自定义布局模板，${commAspectName(draft.aspect)}，${draft.elements.size} 个元素。在编辑器里打开就能改。",
+                createdAt = System.currentTimeMillis(), baseLikes = 0,
+                tags = listOf("自定义", commAspectName(draft.aspect)),
+                aspect = draft.aspect, mine = true, layoutJson = draft.layoutJson())
+            comm.addPost(post)
+            Haptics.success(this)
+            status("已分享到本机广场")
+            commSection = 0; comm.section = 0
+            buildUi(animate = true, preserveScroll = false)
+        })
+        editorBtnRow.addView(smallBtn("重置画布") {
+            comm.saveEditorDraft(EditorTemplate.defaultDraft())
+            Haptics.toggleOff(this); status("画布已重置")
+            fillCommBody()
+        })
+        body.addView(editorBtnRow)
+        body.addView(tv("我的模板", 16f, true).apply {
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(20) }
+        })
+        body.addView(savedBox)
+        fillSaved()
+    }
+
     private fun tabSettings() {
         val page = settingsPage
         if (page == null) {
@@ -2549,8 +3940,8 @@ class MainActivity : Activity() {
             val g2 = card(); content.addView(g2)
             settingsRow(g2, "◉", "震动与预览", if (hapticsOn) "震动开" else "震动关", "haptics")
             settingsRow(g2, "▤", "草稿", if (song.title.isEmpty()) "无" else song.title, "draft")
-            settingsRow(g2, "✦", "AI 接口", if (aiConfig().valid) aiModel else "免费接口", "ai")
-            settingsRow(g2, "ⓘ", "关于", "0.1.2", "about", last = true)
+            settingsRow(g2, "✦", "AI 接口", if (aiConfig().valid) "${aiProvider(aiProviderId).label} · $aiModel" else "免费接口", "ai")
+            settingsRow(g2, "ⓘ", "关于", "0.1.4", "about", last = true)
             return
         }
         when (page) {
@@ -2604,43 +3995,120 @@ class MainActivity : Activity() {
             "ai" -> {
                 subHeader("AI 接口")
                 val c = card(); content.addView(c)
-                c.addView(tv("自定义 OpenAI 兼容接口，只用于歌词分析（实景素材关键词）和标题文案，" +
-                    "绝不生成图片；AI MV 素材永远是真实图片/视频。留空则用免费接口。" +
-                    "Key 用 AndroidKeyStore AES-GCM 加密存在本机，只发给你填的地址。", 12.5f, a = 150))
-                c.addView(fieldLabel("Base URL"))
-                val baseEt = input("https://api.openai.com/v1", aiBaseUrl); c.addView(baseEt)
-                c.addView(fieldLabel("模型"))
-                val modelEt = input("gpt-4o-mini", aiModel); c.addView(modelEt)
-                c.addView(fieldLabel("API Key"))
-                val keyEt = input(if (getSecret("ai_api_key").isNotEmpty()) "已保存（输入新 Key 可替换）" else "sk-…", "")
+                c.addView(tv("官方 API Key 接口，只用于歌词分析（逐句实景关键词）、标题文案和 MV 指令，" +
+                    "绝不生成图片；AI MV 素材永远是真实图片/视频。选「免费接口」则不用 Key。" +
+                    "Key 按服务商用 AndroidKeyStore AES-GCM 加密只存在本机，只发给该服务商官方地址。", 12.5f, a = 150))
+                val baseEt = input("https://api.openai.com/v1", aiBaseUrl)
+                val modelEt = input("模型名，可手填", aiModel)
+                val keyEt = input("sk-…", "")
                 keyEt.inputType = android.text.InputType.TYPE_CLASS_TEXT or
                     android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
-                c.addView(keyEt)
+                fun refreshKeyHint() {
+                    val p = aiProvider(aiProviderId)
+                    keyEt.hint = when {
+                        p.id == "free" -> "免费接口不用 Key"
+                        aiKeyFor(p.id).isNotEmpty() -> "已保存（输入新 Key 可替换）"
+                        else -> p.keyHint
+                    }
+                    keyEt.setText("")
+                }
+                pickerEntry(c, "✦", "服务商", aiProvider(aiProviderId).label) { entryValue ->
+                    showPickerSheet("AI 服务商") { box ->
+                        box.addView(tv("均为官方 API Key 接口；Claude 走 Anthropic 官方 Messages API，" +
+                            "其余走各家官方 OpenAI 兼容端点。", 12.5f, a = 150))
+                        val paints = mutableListOf<() -> Unit>()
+                        for (p in AI_PROVIDERS) {
+                            paints += pickerRow(box, "✦", p.label, { aiProviderId == p.id }) {
+                                if (aiProviderId == p.id) return@pickerRow
+                                Haptics.selection(this@MainActivity)
+                                aiProviderId = p.id
+                                if (p.baseUrl.isNotEmpty()) baseEt.setText(p.baseUrl)
+                                if (p.models.isNotEmpty() && modelEt.text.toString() !in p.models)
+                                    modelEt.setText(p.models.first())
+                                entryValue.text = p.label
+                                refreshKeyHint()
+                                paints.forEach { it() }
+                            }
+                        }
+                    }
+                }
+                c.addView(fieldLabel("Base URL（官方端点，可改）")); c.addView(baseEt)
+                c.addView(fieldLabel("模型（可手填）")); c.addView(modelEt)
+                val modelRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                modelRow.addView(smallBtn("选择模型") {
+                    val p = aiProvider(aiProviderId)
+                    if (p.models.isEmpty()) status("免费接口不用选模型")
+                    else showPickerSheet("${p.label} 模型") { box ->
+                        val paints = mutableListOf<() -> Unit>()
+                        for (m in p.models) {
+                            paints += pickerRow(box, "Aa", m, { modelEt.text.toString() == m }) {
+                                Haptics.selection(this@MainActivity)
+                                modelEt.setText(m); paints.forEach { it() }
+                            }
+                        }
+                        box.addView(tv("也可以直接在上方输入框手填任意模型名。", 12.5f, a = 150))
+                    }
+                })
+                modelRow.addView(smallBtn("拉取模型列表") {
+                    val p = aiProvider(aiProviderId)
+                    val probe = AiConfig(baseEt.text.toString().trim().ifBlank { p.baseUrl },
+                        modelEt.text.toString().trim().ifBlank { "probe" },
+                        keyEt.text.toString().trim().ifEmpty { aiKeyFor(p.id) }, p.id)
+                    if (p.id == "free" || probe.apiKey.isBlank()) status("先填 API Key 再拉取")
+                    else {
+                        status("拉取 ${p.label} 模型列表…")
+                        thread {
+                            val models = try { aiListModels(probe) }
+                                catch (e: Exception) { runOnUiThread { status("拉取失败：${e.message}") }; emptyList() }
+                            if (models.isNotEmpty()) runOnUiThread {
+                                showPickerSheet("${p.label} 模型（${models.size}）") { box ->
+                                    val paints = mutableListOf<() -> Unit>()
+                                    for (m in models.take(80)) {
+                                        paints += pickerRow(box, "Aa", m, { modelEt.text.toString() == m }) {
+                                            Haptics.selection(this@MainActivity)
+                                            modelEt.setText(m); paints.forEach { it() }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                })
+                c.addView(modelRow)
+                c.addView(fieldLabel("API Key（加密存本机）")); c.addView(keyEt)
+                refreshKeyHint()
                 fun saveAi() {
                     aiBaseUrl = baseEt.text.toString().trim()
                     aiModel = modelEt.text.toString().trim()
                     val k = keyEt.text.toString().trim()
-                    if (k.isNotEmpty()) putSecret("ai_api_key", k)
+                    if (k.isNotEmpty() && aiProviderId != "free") {
+                        putSecret("ai_key_$aiProviderId", k); keyEt.setText(""); refreshKeyHint()
+                    }
                     saveSettings()
                 }
                 c.addView(btn("保存 AI 接口", true) {
-                    saveAi(); status(if (aiConfig().valid) "AI 接口已保存：$aiModel" else "已保存（信息不全，仍用免费接口）")
+                    saveAi()
+                    status(if (aiConfig().valid) "AI 接口已保存：${aiProvider(aiProviderId).label} · $aiModel"
+                        else "已保存（未填全，仍用免费接口）")
                 })
                 val aiRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
                 aiRow.addView(smallBtn("测试连接") {
                     saveAi()
-                    if (!aiConfig().valid) status("先填 Base URL、模型和 Key")
+                    if (!aiConfig().valid) status("先选服务商并填模型和 Key")
                     else {
                         status("AI 接口测试中…")
+                        val cfg = aiConfig()
                         thread {
-                            val r = try { aiChat(aiConfig(), "Reply with exactly: ok") }
-                                catch (e: Exception) { "失败：${e.message}" }
-                            runOnUiThread { status("AI 接口测试：${r ?: "无回复"}") }
+                            val r = try { "连接正常：" + aiTestConnection(cfg) }
+                                catch (e: Exception) { "连接失败：${e.message}" }
+                            runOnUiThread { status(r) }
                         }
                     }
                 })
                 aiRow.addView(smallBtn("清除 Key") {
-                    putSecret("ai_api_key", ""); keyEt.setText(""); status("AI Key 已清除，回到免费接口")
+                    putSecret("ai_key_$aiProviderId", "")
+                    if (aiProviderId == "custom") putSecret("ai_api_key", "")
+                    refreshKeyHint(); status("已清除 ${aiProvider(aiProviderId).label} 的 Key")
                 })
                 c.addView(aiRow)
             }
@@ -2664,7 +4132,7 @@ class MainActivity : Activity() {
                 subHeader("关于")
                 val c = card(); content.addView(c)
                 c.addView(tv("hANDs#dB", 20f, true))
-                c.addView(tv("版本 0.1.2\nKotlin 原生，Whisper 本地对齐：tiny 内置，base/small 首次下载后离线。\n强制对齐 + 逐词时间戳，歌词语言自动识别。\n音频本地上传，不提供在线下载。\n默认纯黑底 · 2K 60fps · 大封面 · 翻译+频谱 · 水印 @hANDs_dB", 13.5f, a = 170))
+                c.addView(tv("版本 0.1.4\nKotlin 原生，Whisper 本地对齐：tiny 内置，base/small 首次下载后离线。\n强制对齐 + 逐词时间戳，歌词语言自动识别。\n音频本地上传，不提供在线下载。\n默认纯黑底 · 2K 60fps · 大封面 · 翻译+频谱 · 水印 @hANDs_dB", 13.5f, a = 170))
             }
         }
     }
@@ -2691,7 +4159,7 @@ class MainActivity : Activity() {
     }
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (tab == 4 && settingsPage != null) { settingsPage = null; buildUi(animate = true, preserveScroll = false) }
+        if (tab == 5 && settingsPage != null) { settingsPage = null; buildUi(animate = true, preserveScroll = false) }
         else super.onBackPressed()
     }
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {

@@ -523,6 +523,29 @@ object Ffmpeg {
         } catch (e: Exception) { null } finally { out.delete() }
     }
 
+    /** Extract a looping frame sequence from a real video file (AI MV
+     *  per-line video): [fps] frames/s from 0.5s in, at most [maxFrames],
+     *  scaled to [width]. Empty when ffmpeg is unavailable/fails. */
+    fun extractFrames(video: File, fps: Int = 6, maxFrames: Int = 18,
+                      width: Int = 720): List<BufferedImage> {
+        val dir = try {
+            java.nio.file.Files.createTempDirectory("handsdb-frames").toFile()
+        } catch (e: Exception) { return emptyList() }
+        return try {
+            val p = ProcessBuilder(bin("ffmpeg"), "-y", "-v", "error",
+                "-ss", "0.5", "-i", video.absolutePath,
+                "-vf", "fps=$fps,scale=$width:-2", "-frames:v", maxFrames.toString(),
+                File(dir, "f-%03d.jpg").absolutePath)
+                .redirectErrorStream(true).start()
+            p.inputStream.readBytes()
+            if (p.waitFor() != 0) return emptyList()
+            (dir.listFiles { f -> f.name.endsWith(".jpg") } ?: emptyArray())
+                .sortedBy { it.name }
+                .mapNotNull { try { ImageIO.read(it) } catch (e: Exception) { null } }
+        } catch (e: Exception) { emptyList() }
+        finally { dir.listFiles()?.forEach { it.delete() }; dir.delete() }
+    }
+
     /** RMS envelope at 100 Hz from decoded wav bytes (for spectrum bars). */
     fun envelope(wav: File): FloatArray {
         return try {

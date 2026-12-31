@@ -126,8 +126,11 @@ fun alignCues(cues: MutableList<Cue>, pcm: Pcm): String {
         }
     }
     // onset snap: search ±1.2s for strongest rising edge, move cue toward it (damped)
+    // Intro guard: a known first-cue time (LRC intro) is never pulled far
+    // earlier onto an intro instrument onset.
+    val origFirst = cues.first().t
     var snapped = 0
-    for (c in cues) {
+    for ((ci, c) in cues.withIndex()) {
         val center = (c.t * 100).toInt()
         var best = -1; var bestScore = 0f
         for (i in max(2, center - 120)..min(env.size - 3, center + 120)) {
@@ -136,7 +139,7 @@ fun alignCues(cues: MutableList<Cue>, pcm: Pcm): String {
         }
         if (best >= 0 && bestScore > 0.02f) {
             val target = best / 100.0
-            val delta = (target - c.t).coerceIn(-0.8, 0.8)
+            val delta = (target - c.t).coerceIn(if (ci == 0 && origFirst > 1.0) -0.3 else -0.8, 0.8)
             if (abs(delta) > 0.03) { c.t += delta * 0.7; snapped++ }
         }
     }

@@ -420,6 +420,24 @@ class NavView(ctx: Context, private val labels: List<String>, selected: Int,
                 }
                 cv.drawPath(tri, p)
             }
+            4 -> { // community: two people, front + back
+                // back person (offset right, dimmer by overlap order)
+                cv.drawCircle(cx + 5.5f * d, cy - 4.5f * d, 3.4f * d, p)
+                val back = Path().apply {
+                    moveTo(cx + 0.5f * d, cy + 8 * d)
+                    quadTo(cx + 1.5f * d, cy + 1.5f * d, cx + 5.5f * d, cy + 1.5f * d)
+                    quadTo(cx + 9.5f * d, cy + 1.5f * d, cx + 10.5f * d, cy + 8 * d)
+                }
+                cv.drawPath(back, p)
+                // front person
+                cv.drawCircle(cx - 4.5f * d, cy - 4.5f * d, 3.8f * d, p)
+                val front = Path().apply {
+                    moveTo(cx - 10.5f * d, cy + 8 * d)
+                    quadTo(cx - 9.5f * d, cy + 1 * d, cx - 4.5f * d, cy + 1 * d)
+                    quadTo(cx + 0.5f * d, cy + 1 * d, cx + 1.5f * d, cy + 8 * d)
+                }
+                cv.drawPath(front, p)
+            }
             else -> { // sliders / settings
                 for ((yy, knobX) in listOf(cy - 6 * d to cx + 3 * d, cy to cx - 4 * d, cy + 6 * d to cx + 5 * d)) {
                     cv.drawLine(cx - 9 * d, yy, cx + 9 * d, yy, p)

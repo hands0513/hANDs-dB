@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build hANDs#dB desktop fat jar 0.1.3 (Kotlin/JVM + Swing + ONNX Runtime).
+# Build hANDs#dB desktop fat jar 0.1.6 (Kotlin/JVM + Swing + ONNX Runtime).
 # Fat jar = app + Kotlin runtime + ORT classes/natives (win-x64, linux-x64,
 # linux-aarch64 only; pdb/dSYM/osx stripped) + bundled whisper-tiny model,
 # vocab.json and merges.txt as jar resources.
@@ -8,7 +8,7 @@ cd "$(dirname "$0")"
 export JAVA_HOME="${JAVA_HOME:-$HOME/workspace/android-toolchain/jdk17}"
 KOTLINC="${KOTLINC:-$HOME/workspace/android-toolchain/kotlinc/bin/kotlinc}"
 OUT_DIR="${OUT_DIR:-$HOME/workspace/your_files/yin-le-shi-pin-mo-ban-dao-chu}"
-VERSION="0.1.3"
+VERSION="0.1.6"
 ORT_JAR="vendor/onnxruntime-1.20.0.jar"
 mkdir -p build vendor "$OUT_DIR"
 if [ ! -f "$ORT_JAR" ]; then
@@ -17,7 +17,7 @@ if [ ! -f "$ORT_JAR" ]; then
     https://repo1.maven.org/maven2/com/microsoft/onnxruntime/onnxruntime/1.20.0/onnxruntime-1.20.0.jar
   mv "$ORT_JAR.part" "$ORT_JAR"
 fi
-"$KOTLINC" src/Core.kt src/AiFootage.kt src/Render.kt src/WhisperAlign.kt src/Main.kt \
+"$KOTLINC" src/Core.kt src/AiFootage.kt src/Render.kt src/WhisperAlign.kt src/Community.kt src/Main.kt \
   -cp "$ORT_JAR" -include-runtime -d build/app.jar
 python3 - "$ORT_JAR" "build/hANDs-dB-desktop-v$VERSION.jar" <<'PYEOF'
 import os, sys, zipfile

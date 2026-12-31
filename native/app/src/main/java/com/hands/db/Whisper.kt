@@ -784,6 +784,20 @@ object Whisper {
                     finalCueTimes[c] = onsetSnap(finalCueTimes[c], envelope)
                 }
             }
+            // Intro guard: respect a known intro — without confident vocal
+            // evidence for the first cue, never collapse it toward 0 onto
+            // intro instruments; keep it near the original first-cue time.
+            var introNote = ""
+            if (originalTimes[0] >= 2.0) {
+                val firstWord0 = displayWords.indexOfFirst { it.cueIdx == 0 }
+                val hasEvidence = dtw.cueConf[0] >= 0.30 ||
+                    (firstWord0 >= 0 && forcedStarts.containsKey(firstWord0))
+                val floor = max(0.8, originalTimes[0] - 1.5)
+                if (!hasEvidence && finalCueTimes[0] < floor) {
+                    finalCueTimes[0] = floor
+                    introNote = "，前奏保留首句 ${"%.1f".format(floor)}s"
+                }
+            }
             monotonicClamp(finalCueTimes, 0.05)
 
             // per-word times: forced start > DTW unit time > proportional;
@@ -850,7 +864,7 @@ object Whisper {
             val fallbackNote = if (fallbackCues > 0) "，低置信保留 $fallbackCues 句" else ""
             val downloadNote = if (fellBack) "（${requested.label} 下载失败，已用内置 tiny）" else ""
             return "AI 对齐完成（${tier.label}）：匹配 $matchedCues/${cues.size} 句，" +
-                "中位偏移 ${"%.2f".format(medianShift)}s，$forcedNote$fallbackNote$downloadNote"
+                "中位偏移 ${"%.2f".format(medianShift)}s，$forcedNote$fallbackNote$introNote$downloadNote"
         } finally {
             encoded.forEach { it.close() }
         }

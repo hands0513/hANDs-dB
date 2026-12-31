@@ -16,7 +16,7 @@ import javax.swing.border.EmptyBorder
 import kotlin.concurrent.thread
 import kotlin.math.*
 
-// hANDs#dB desktop 0.1.3 — Kotlin/JVM + Swing + ONNX Runtime (AI align).
+// hANDs#dB desktop 0.1.6 — Kotlin/JVM + Swing + ONNX Runtime (AI align).
 // Full parity with the Android app (same tabs, sections, labels, order and
 // defaults), adapted to PC habits: left nav rail, pinned center preview,
 // scrolling control column, menu bar, shortcuts, drag & drop, wheel seek,
@@ -29,7 +29,7 @@ import kotlin.math.*
 // align / merge-translation / draft JSON / default titles / MV commands are
 // ported from the Android sources.
 
-private const val VERSION = "0.1.3"
+private const val VERSION = "0.1.6"
 
 // ---------- palette (appearance: 0 follow system, 1 dark, 2 light) ----------
 object Pal {
@@ -655,9 +655,25 @@ val templateCats = listOf(
     "氛围手绘" to listOf(
         Triple("码", "代码雨", 20), Triple("粉", "粉笔", 21), Triple("蜡", "蜡笔", 22)),
     "频谱" to listOf(Triple("≋", "频谱黑胶", 16), Triple("环", "频谱环", 23)),
-    "热门" to listOf(Triple("▶", "播放器卡", 24), Triple("∞", "Canvas 循环", 25))
+    "热门" to listOf(Triple("▶", "播放器卡", 24), Triple("∞", "Canvas 循环", 25)),
+    "原创" to listOf(
+        Triple("舞", "波形舞台", 27), Triple("星", "圆点星云", 28),
+        Triple("镜", "镜像剧场", 29), Triple("极", "极光幕", 30),
+        Triple("拍", "拍立得", 31), Triple("FM", "电台调频", 32),
+        Triple("自", "自定义版式", 33))
     // AI MV (26) is NOT a template: it has its own tab.
 )
+/** Spectrum styles (Android parity): id -> icon/label/sub for the picker. */
+val spectrumStyles = listOf(
+    Triple("柱", "经典柱", "底部柱 + 环形柱"),
+    Triple("镜", "镜像柱", "上下 / 内外镜像"),
+    Triple("波", "波形线", "平滑波形 + 填充"),
+    Triple("点", "圆点", "柱顶圆点"),
+    Triple("阶", "阶梯块", "量化堆叠块"),
+    Triple("霓", "霓虹线", "发光波形线"),
+    Triple("渐", "双色渐变柱", "封面双色渐变"),
+    Triple("环", "环形波点", "波点环 / 点波"))
+val footageTransitions = listOf("自动轮换", "淡入淡出", "缩放", "平移", "滑动", "模糊")
 data class FontOpt(val label: String, val id: Int, val sample: String)
 val fontCats = listOf(
     "中文" to listOf(
@@ -677,8 +693,8 @@ val fontCats = listOf(
 )
 val footagePresets = listOf("夜景霓虹", "海边日落", "雨天街道", "山野公路",
     "复古胶片", "黑白极简", "森林晨雾", "城市天台")
-val tabNames = listOf("生成", "歌单", "封面", "AI MV", "我的设置")
-val tabIcons = listOf("♪", "☰", "▧", "▶", "⚙")
+val tabNames = listOf("生成", "歌单", "封面", "AI MV", "社区", "我的设置")
+val tabIcons = listOf("♪", "☰", "▧", "▶", "◎", "⚙")
 
 /** Waveform canvas: envelope bars or lyric timeline, click/drag seek. */
 class WaveCanvas(private val app: App) : JComponent() {
@@ -949,7 +965,7 @@ class NavRail(private val app: App) : JPanel() {
         g2.roundFill(16f, pillY, (width - 32).toFloat(), 56f, 18f, Pal.primary)
         // version footer
         g2.font = uiFont(11.5f); g2.color = Pal.muted
-        g2.drawString("Ctrl+1..5 切页 · F1 快捷键", 24, height - 24)
+        g2.drawString("Ctrl+1..6 切页 · F1 快捷键", 24, height - 24)
     }
 }
 
@@ -980,6 +996,13 @@ class App {
     val playlistThumbs = HashMap<String, BufferedImage>()
     var spotifyClientId = ""
     var aiBase = ""; var aiModel = ""; var aiKey = ""; var rememberKey = false
+    var aiProviderId = "custom"
+    var communitySection = 0
+    var communityThreadId: String? = null
+    var communityApiBase = ""
+    var communityOnline = false
+    var communityAssetKind = "全部"
+    var communityStoreRef: CommunityStore? = null
     var settingsPage: String? = null
 
     private var clip: Clip? = null
@@ -1012,13 +1035,14 @@ class App {
     val propsFile = File(System.getProperty("user.home"), ".hands-db-desktop.properties")
     val cacheDir = File(System.getProperty("user.home"), ".cache/hands-db-desktop")
 
-    fun aiConfig() = AiConfig(aiBase, aiModel, aiKey)
+    fun aiConfig() = AiConfig(aiBase, aiModel, aiKey, aiProviderId)
     val aiMv get() = tab == 3
     fun effectiveStyle(): DStyle = if (tab == 3) style.copy(template = 26) else style
     fun templateName() = templateCats.flatMap { it.second }
         .firstOrNull { it.third == style.template }?.second ?: "大封面"
     fun fontName() = fontCats.flatMap { it.second }
         .firstOrNull { it.id == style.fontFamily }?.label ?: "黑体"
+    fun spectrumName() = spectrumStyles.getOrNull(style.spectrumStyle)?.second ?: "经典柱"
     fun status(msg: String) {
         SwingUtilities.invokeLater { if (::statusLabel.isInitialized) statusLabel.text = msg }
     }
@@ -1068,11 +1092,13 @@ class App {
             alignTier = i("alignTier", 1).coerceIn(0, 2)
             spotifyClientId = s("spotifyClientId", "")
             aiBase = s("aiBaseUrl", ""); aiModel = s("aiModel", "")
+            aiProviderId = s("aiProvider", "custom")
+            communityApiBase = s("communityApiBase", "")
             rememberKey = b("rememberKey", false)
             if (rememberKey) aiKey = s("aiKey", "")
             linkText = s("linkText", ""); playlistLink = s("playlistLink", "")
             style = style.copy(
-                template = i("template", 0).takeIf { it in 0..25 } ?: 0,
+                template = i("template", 0).takeIf { it in 0..25 || it in 27..33 } ?: 0,
                 layout = i("layout", 0), aspect = i("aspect", 0),
                 vertical = i("aspect", 0) == 1,
                 align = i("align", 0), transFirst = b("transFirst", false),
@@ -1080,11 +1106,18 @@ class App {
                 fontScale = f("fontScale", 1f),
                 showTrans = b("showTrans", true), karaoke = b("karaoke", true),
                 showSpectrum = b("showSpectrum", true),
+                spectrumStyle = i("spectrumStyle", 0).coerceIn(0, 7),
+                showIntroDots = b("showIntroDots", true),
                 showTonearm = b("showTonearm", false),
                 liquefy = b("liquefy", false), grain = b("grain", false),
                 watermark = s("watermark", "@hANDs_dB"), hook = s("hook", ""),
                 fontFamily = i("fontFamily", 0), coverLayout = i("coverLayout", 0),
-                footageStyle = s("footageStyle", ""))
+                footageStyle = s("footageStyle", ""),
+                footageTransition = i("footageTransition", 0).coerceIn(0, 5),
+                customCoverX = f("customCoverX", 0.27f), customCoverY = f("customCoverY", 0.50f),
+                customTitleX = f("customTitleX", 0.68f), customTitleY = f("customTitleY", 0.28f),
+                customLyricX = f("customLyricX", 0.68f), customLyricY = f("customLyricY", 0.62f),
+                customCoverScale = f("customCoverScale", 1f).coerceIn(0.5f, 1.6f))
             coverBatch = style.coverLayout
         } catch (_: Exception) {}
     }
@@ -1102,7 +1135,8 @@ class App {
         put("previewAutoplay", previewAutoplay)
         put("alignTier", alignTier)
         put("spotifyClientId", spotifyClientId)
-        put("aiBaseUrl", aiBase); put("aiModel", aiModel)
+        put("aiBaseUrl", aiBase); put("aiModel", aiModel); put("aiProvider", aiProviderId)
+        put("communityApiBase", communityApiBase)
         put("rememberKey", rememberKey)
         if (rememberKey) put("aiKey", aiKey)
         put("linkText", linkText); put("playlistLink", playlistLink)
@@ -1111,11 +1145,17 @@ class App {
         put("transFirst", style.transFirst); put("blur", style.blur)
         put("darken", style.darken); put("fontScale", style.fontScale)
         put("showTrans", style.showTrans); put("karaoke", style.karaoke)
-        put("showSpectrum", style.showSpectrum); put("showTonearm", style.showTonearm)
+        put("showSpectrum", style.showSpectrum); put("spectrumStyle", style.spectrumStyle)
+        put("showIntroDots", style.showIntroDots)
+        put("showTonearm", style.showTonearm)
         put("liquefy", style.liquefy); put("grain", style.grain)
         put("watermark", style.watermark); put("hook", style.hook)
         put("fontFamily", style.fontFamily); put("coverLayout", style.coverLayout)
-        put("footageStyle", style.footageStyle)
+        put("footageStyle", style.footageStyle); put("footageTransition", style.footageTransition)
+        put("customCoverX", style.customCoverX); put("customCoverY", style.customCoverY)
+        put("customTitleX", style.customTitleX); put("customTitleY", style.customTitleY)
+        put("customLyricX", style.customLyricX); put("customLyricY", style.customLyricY)
+        put("customCoverScale", style.customCoverScale)
         try { propsFile.outputStream().use { p.store(it, "hANDs#dB desktop $VERSION") } }
         catch (_: Exception) {}
     }
@@ -1218,7 +1258,7 @@ class App {
     // ---------- generate (link or search candidates) ----------
     fun applySong(s: Song) {
         song = s
-        style = style.copy(footageImages = emptyList(), footageCredits = emptyList())
+        style = style.copy(footageImages = emptyList(), footageCredits = emptyList(), footageFrames = emptyList())
         previewClock = max(0.0, (s.cues.firstOrNull()?.t ?: 0.0) - 2.0)
         clip?.microsecondPosition = (previewClock * 1e6).toLong()
         playing = previewAutoplay && s.title.isNotEmpty()
@@ -1437,23 +1477,183 @@ class App {
         }
     }
 
+    /** Custom template editor: drag cover/title/lyric blocks on a canvas
+     *  (snap guides, layout-safe clamp), live preview behind, saved to
+     *  props + draft and applied as template 33 自定义版式. */
+    fun showCustomTemplateEditor() {
+        val portrait = style.aspect == 1
+        val canvasW = if (portrait) 360 else 640
+        val canvasH = if (portrait) 640 else 360
+        data class Block(val label: String, val wFrac: Float, val hFrac: Float,
+                         val get: () -> Pair<Float, Float>,
+                         val set: (Float, Float) -> Unit)
+        val blocks = listOf(
+            Block("封面", 0.30f, 0.42f,
+                { style.customCoverX to style.customCoverY },
+                { x, y -> style = style.copy(customCoverX = x, customCoverY = y) }),
+            Block("标题", 0.44f, 0.16f,
+                { style.customTitleX to style.customTitleY },
+                { x, y -> style = style.copy(customTitleX = x, customTitleY = y) }),
+            Block("歌词", 0.48f, 0.24f,
+                { style.customLyricX to style.customLyricY },
+                { x, y -> style = style.copy(customLyricX = x, customLyricY = y) }))
+        var dragIdx = -1; var dragDx = 0f; var dragDy = 0f
+        var snapX = false; var snapY = false
+        val canvas = object : JPanel() {
+            init {
+                preferredSize = Dimension(canvasW, canvasH)
+                maximumSize = Dimension(canvasW, canvasH)
+                alignmentX = Component.LEFT_ALIGNMENT
+                isOpaque = false
+                cursor = Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR)
+                val ma = object : MouseAdapter() {
+                    override fun mousePressed(e: MouseEvent) {
+                        dragIdx = blocks.indices.lastOrNull { i ->
+                            val (cx, cy) = blocks[i].get()
+                            abs(e.x.toFloat() / width - cx) < blocks[i].wFrac / 2 &&
+                                abs(e.y.toFloat() / height - cy) < blocks[i].hFrac / 2
+                        } ?: -1
+                        if (dragIdx >= 0) {
+                            val (cx, cy) = blocks[dragIdx].get()
+                            dragDx = e.x.toFloat() / width - cx
+                            dragDy = e.y.toFloat() / height - cy
+                        }
+                    }
+                    override fun mouseDragged(e: MouseEvent) {
+                        if (dragIdx < 0) return
+                        var nx = e.x.toFloat() / width - dragDx
+                        var ny = e.y.toFloat() / height - (dragDy)
+                        // snap to center / thirds with guides
+                        snapX = false; snapY = false
+                        for (g in listOf(0.5f, 1f / 3f, 2f / 3f)) {
+                            if (abs(nx - g) < 0.02f) { nx = g; snapX = true }
+                            if (abs(ny - g) < 0.02f) { ny = g; snapY = true }
+                        }
+                        val b = blocks[dragIdx]
+                        nx = nx.coerceIn(b.wFrac / 2 + 0.02f, 1f - b.wFrac / 2 - 0.02f)
+                        ny = ny.coerceIn(b.hFrac / 2 + 0.03f,
+                            (if (portrait) 0.72f else 0.90f) - b.hFrac / 2)
+                        b.set(nx, ny)
+                        repaint(); updatePreview()
+                    }
+                    override fun mouseReleased(e: MouseEvent) {
+                        if (dragIdx >= 0) { saveProps(); transitionPreview() }
+                        dragIdx = -1; snapX = false; snapY = false; repaint()
+                    }
+                }
+                addMouseListener(ma); addMouseMotionListener(ma)
+            }
+            override fun paintComponent(g: Graphics) {
+                val g2 = g as Graphics2D; g2.aa()
+                g2.roundFill(0f, 0f, width.toFloat(), height.toFloat(), 18f, Color(16, 16, 20))
+                if (portrait) { // Douyin safe rect
+                    g2.color = Color(255, 45, 120, 90); g2.stroke = BasicStroke(1.5f)
+                    g2.drawRect((width * 0.07f).toInt(), (height * 0.09f).toInt(),
+                        (width * 0.79f).toInt(), (height * 0.63f).toInt())
+                    g2.font = uiFont(11f, true); g2.color = Pal.muted
+                    g2.drawString("抖音安全区", (width * 0.08f).toInt(), (height * 0.09f).toInt() - 6)
+                }
+                g2.stroke = BasicStroke(1f)
+                g2.color = Color(255, 255, 255, if (snapX) 140 else 36)
+                g2.drawLine(width / 2, 0, width / 2, height)
+                g2.color = Color(255, 255, 255, if (snapY) 140 else 36)
+                g2.drawLine(0, height / 2, width, height / 2)
+                blocks.forEachIndexed { i, b ->
+                    val (cx, cy) = b.get()
+                    val bw = b.wFrac * width; val bh = b.hFrac * height
+                    val x = cx * width - bw / 2; val y = cy * height - bh / 2
+                    val active = i == dragIdx
+                    g2.roundFill(x, y, bw, bh, 16f,
+                        if (active) Pal.rose else Color(52, 52, 60, 220))
+                    g2.color = Color.WHITE; g2.font = uiFont(15f, true)
+                    val fm = g2.fontMetrics
+                    g2.drawString(b.label, (cx * width - fm.stringWidth(b.label) / 2).toInt(),
+                        (cy * height + fm.ascent / 2 - 2).toInt())
+                }
+            }
+        }
+        pickerDialog("自定义模板编辑器 · 拖动排版") { box, close ->
+            box.add(wrapLabel("拖动封面 / 标题 / 歌词块排版（吸附中线与三等分线，" +
+                "自动夹在安全区内），左边预览实时跟着动。", 13f))
+            box.add(Box.createVerticalStrut(10))
+            box.add(canvas)
+            box.add(Box.createVerticalStrut(10))
+            box.add(SliderRow("封面大小", style.customCoverScale, 0.5f, 1.6f,
+                { "%.0f%%".format(it * 100) }) { v ->
+                style = style.copy(customCoverScale = v); saveProps(); updatePreview()
+            })
+            box.add(rowOf(
+                SmallButton("保存并应用自定义版式") {
+                    style = style.copy(template = 33); saveProps()
+                    transitionPreview(); status("已应用自定义版式（模板 33）"); close()
+                },
+                SmallButton("重置位置") {
+                    style = style.copy(customCoverX = 0.27f, customCoverY = 0.50f,
+                        customTitleX = 0.68f, customTitleY = 0.28f,
+                        customLyricX = 0.68f, customLyricY = 0.62f, customCoverScale = 1f)
+                    saveProps(); canvas.repaint(); transitionPreview()
+                    status("自定义版式位置已重置")
+                }))
+        }
+    }
+
+    fun showSpectrumPicker(entry: PickerEntry) {
+        pickerDialog("频谱样式") { box, _ ->
+            val paints = mutableListOf<() -> Unit>()
+            spectrumStyles.forEachIndexed { id, (icon, label, sub) ->
+                paints += pickerRow(box, icon, label, sub,
+                    selected = { style.spectrumStyle == id }) {
+                    if (style.spectrumStyle == id && style.showSpectrum) return@pickerRow
+                    val wasOff = !style.showSpectrum
+                    style = style.copy(spectrumStyle = id, showSpectrum = true); saveProps()
+                    entry.valueLabel.text = spectrumName()
+                    paints.forEach { it() } // animated in place, no rebuild
+                    transitionPreview()
+                    status("频谱样式：$label" + if (wasOff) "（频谱已开）" else "")
+                }
+            }
+        }
+    }
+
+    fun showAiProviderPicker(entry: PickerEntry, onPick: (AiProvider) -> Unit) {
+        pickerDialog("AI 服务商") { box, _ ->
+            val paints = mutableListOf<() -> Unit>()
+            for (prov in aiProviders) {
+                val sub = if (prov.id == "custom") "自己填 Base URL / 模型"
+                    else prov.baseUrl.removePrefix("https://") + " · " + prov.defaultModel
+                paints += pickerRow(box, "✦", prov.label, sub,
+                    selected = { aiProviderId == prov.id }) {
+                    if (aiProviderId == prov.id) return@pickerRow
+                    aiProviderId = prov.id
+                    entry.valueLabel.text = prov.label
+                    paints.forEach { it() } // animated in place, no rebuild
+                    onPick(prov)
+                    status("AI 服务商：${prov.label}（填官方 API Key 后保存/测试）")
+                }
+            }
+        }
+    }
+
     // ---------- AI MV real footage ----------
     fun ensureRealFootage() {
         if (song.title.isEmpty() || style.footageImages.isNotEmpty()) return
         val key = song.title + "|" + song.artist + "|" + style.footageStyle
         if (footageLoadingKey == key) return
         footageLoadingKey = key
-        status("AI MV：按歌词情绪找实景素材…")
+        status("AI MV：逐句按歌词情绪/含义找实景素材…")
         thread {
             val footage = try {
-                realFootageImages(song, cacheDir, aiConfig(), style.footageStyle) { status(it) }
+                realFootagePerLine(song, cacheDir, aiConfig(), style.footageStyle) { status(it) }
             } catch (e: Exception) { emptyList() }
             SwingUtilities.invokeLater {
                 footageLoadingKey = ""
                 if (footage.isNotEmpty()) {
                     style = style.copy(footageImages = footage.map { it.img },
-                        footageCredits = footage.map { it.credit })
-                    status("实景素材就绪（${footage.size} 段，已缓存；来源见导出栏「素材来源」）")
+                        footageCredits = footage.map { it.credit },
+                        footageFrames = footage.map { it.frames })
+                    val animated = footage.count { it.frames.isNotEmpty() }
+                    status("逐句实景素材就绪（${footage.size} 句，其中 $animated 句真实视频/GIF 循环，" +
+                        "已缓存；来源见「素材来源」，画面上也有署名）")
                     transitionPreview()
                     if (tab == 3) rebuildControl()
                 } else status("实景素材没找到，先用专辑融化背景")
@@ -1465,14 +1665,14 @@ class App {
             val keyBase = (song.title + "|" + song.artist + "|" + style.footageStyle)
                 .hashCode().toUInt().toString(16)
             val dir = File(cacheDir, "real-footage")
-            for (i in 0 until 4) {
-                File(dir, "$keyBase-$i.jpg").delete(); File(dir, "$keyBase-$i.txt").delete()
+            dir.listFiles()?.forEach { f ->
+                if (f.name.startsWith(keyBase)) f.delete()
             }
         } catch (_: Exception) {}
     }
     fun applyFootageStyle(newStyle: String) {
         style = style.copy(footageStyle = newStyle,
-            footageImages = emptyList(), footageCredits = emptyList())
+            footageImages = emptyList(), footageCredits = emptyList(), footageFrames = emptyList())
         saveProps()
         status(if (newStyle.isEmpty()) "素材风格：按歌词自动" else "素材风格：$newStyle")
         transitionPreview()
@@ -1483,7 +1683,10 @@ class App {
         val credits = style.footageCredits
         val text = if (credits.isEmpty())
             "还没有实景素材。切到「AI MV」页后会自动按歌词找素材。"
-        else credits.mapIndexed { i, c -> "${i + 1}. $c" }.joinToString("\n\n") +
+        else credits.mapIndexed { i, c ->
+            (if (credits.size == song.cues.size && song.cues.isNotEmpty())
+                "第 ${i + 1} 句「${song.cues[i].en.ifBlank { song.cues[i].zh }.take(24)}」\n" else "${i + 1}. ") + c
+        }.joinToString("\n\n") +
             "\n\n素材为真实图片/视频帧，来自 Wikimedia Commons / Openverse 的 CC0、" +
             "Public domain 或 CC BY 授权；发布时请保留署名。"
         pickerDialog("素材来源") { box, _ ->
@@ -1514,7 +1717,7 @@ class App {
             cmd.contains("播放") || cmd.contains("暂停") -> { togglePlay(); done("播放/暂停") }
             cmd.contains("换一批") || cmd.contains("换素材") || cmd.contains("重新找") -> {
                 clearFootageCache()
-                style = style.copy(footageImages = emptyList(), footageCredits = emptyList())
+                style = style.copy(footageImages = emptyList(), footageCredits = emptyList(), footageFrames = emptyList())
                 ensureRealFootage(); done("换一批实景素材")
             }
             cmd.contains("找素材") || cmd.contains("实景") -> { ensureRealFootage(); done("找实景素材") }
@@ -1534,6 +1737,18 @@ class App {
             cmd.contains("字幕小") || cmd.contains("歌词小") || cmd.contains("字小") -> {
                 style = style.copy(fontScale = (style.fontScale - 0.1f).coerceAtLeast(0.7f))
                 done("歌词字号减小")
+            }
+            cmd.contains("转场") || footageTransitions.drop(1).any { cmd.contains(it) } -> {
+                val id = footageTransitions.indexOfFirst { it.length > 2 && cmd.contains(it) }
+                    .takeIf { it > 0 } ?: if (cmd.contains("自动")) 0 else -1
+                if (id >= 0) {
+                    style = style.copy(footageTransition = id)
+                    done("转场：${footageTransitions[id]}")
+                } else status("指令：转场可选 自动轮换/淡入淡出/缩放/平移/滑动/模糊")
+            }
+            cmd.contains("倒数") -> {
+                style = style.copy(showIntroDots = !cmd.contains("关"))
+                done("片头倒数点${if (style.showIntroDots) "开" else "关"}")
             }
             cmd.contains("频谱") -> {
                 style = style.copy(showSpectrum = !cmd.contains("关"))
@@ -2035,6 +2250,12 @@ class App {
         sb.append("\"offset\": $offset, \"palette\": \"黑玫红\",\n")
         sb.append("  \"style\": {")
         sb.append("\"showTrans\": ${style.showTrans}, \"showSpectrum\": ${style.showSpectrum}, ")
+        sb.append("\"spectrumStyle\": ${style.spectrumStyle}, \"footageTransition\": ${style.footageTransition}, ")
+        sb.append("\"showIntroDots\": ${style.showIntroDots}, ")
+        sb.append("\"customCoverX\": ${style.customCoverX}, \"customCoverY\": ${style.customCoverY}, ")
+        sb.append("\"customTitleX\": ${style.customTitleX}, \"customTitleY\": ${style.customTitleY}, ")
+        sb.append("\"customLyricX\": ${style.customLyricX}, \"customLyricY\": ${style.customLyricY}, ")
+        sb.append("\"customCoverScale\": ${style.customCoverScale}, ")
         sb.append("\"showTonearm\": ${style.showTonearm}, \"liquefy\": ${style.liquefy}, ")
         sb.append("\"grain\": ${style.grain}, \"watermark\": ${q(style.watermark)}, ")
         sb.append("\"hook\": ${q(style.hook)}, \"blur\": ${style.blur}, ")
@@ -2074,6 +2295,16 @@ class App {
                     if (st != null) style = style.copy(
                         showTrans = st["showTrans"] as? Boolean ?: true,
                         showSpectrum = st["showSpectrum"] as? Boolean ?: true,
+                        spectrumStyle = st.optDouble("spectrumStyle").toInt().coerceIn(0, 7),
+                        footageTransition = st.optDouble("footageTransition").toInt().coerceIn(0, 5),
+                        showIntroDots = st["showIntroDots"] as? Boolean ?: true,
+                        customCoverX = st.optDouble("customCoverX", 0.27).toFloat(),
+                        customCoverY = st.optDouble("customCoverY", 0.50).toFloat(),
+                        customTitleX = st.optDouble("customTitleX", 0.68).toFloat(),
+                        customTitleY = st.optDouble("customTitleY", 0.28).toFloat(),
+                        customLyricX = st.optDouble("customLyricX", 0.68).toFloat(),
+                        customLyricY = st.optDouble("customLyricY", 0.62).toFloat(),
+                        customCoverScale = st.optDouble("customCoverScale", 1.0).toFloat().coerceIn(0.5f, 1.6f),
                         showTonearm = st["showTonearm"] as? Boolean ?: false,
                         liquefy = st["liquefy"] as? Boolean ?: false,
                         grain = st["grain"] as? Boolean ?: false,
@@ -2088,7 +2319,7 @@ class App {
                         transFirst = st["transFirst"] as? Boolean ?: false,
                         aspect = st.optDouble("aspect").toInt(),
                         karaoke = st["karaoke"] as? Boolean ?: false,
-                        template = st.optDouble("template").toInt().takeIf { it in 0..25 } ?: 0,
+                        template = st.optDouble("template").toInt().takeIf { it in 0..25 || it in 27..33 } ?: 0,
                         fontFamily = st.optDouble("fontFamily").toInt())
                     transSource = transCoverage(song)
                     saveProps()
@@ -2162,6 +2393,7 @@ class App {
         tab == 2 -> "先在生成页生成歌曲，这里只做封面与标题"
         tab == 1 -> "粘贴公开歌单链接，点一首直接生成"
         tab == 3 -> "实景混剪：按歌词和曲风找真实素材，不生成图片"
+        tab == 4 -> if (communityOnline) "社区已连接" else "社区离线本地模式：广场/聊天室/作品/讨论/周榜"
         else -> "粘贴链接生成，或拖入音频文件"
     }
     fun installShortcuts(root: JPanel) {
@@ -2179,7 +2411,7 @@ class App {
             if (tab != 0 && tab != 3) switchTab(0)
             linkFieldRef?.requestFocusInWindow(); linkFieldRef?.selectAll()
         }
-        for (i in 0..4) bind("ctrl ${i + 1}", "tab$i") { switchTab(i) }
+        for (i in 0..5) bind("ctrl ${i + 1}", "tab$i") { switchTab(i) }
         bind("F1", "help") { showShortcuts() }
         fun typing(): Boolean {
             val fo = KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner
@@ -2204,7 +2436,7 @@ class App {
     fun switchTab(i: Int) {
         if (tab == i) return
         tab = i
-        if (i != 4) settingsPage = null
+        if (i != 5) settingsPage = null
         nav.animatePill()
         rebuildAll(animate = true)
         status(statusText())
@@ -2229,6 +2461,7 @@ class App {
             1 -> buildPlaylistControl()
             2 -> buildCoverControl()
             3 -> buildFlow(aiMv = true)
+            4 -> buildCommunityControl()
             else -> buildSettingsControl()
         }
         val scroll = scrollOf(content)
@@ -2256,6 +2489,7 @@ class App {
     fun buildCenter(): JComponent = when (tab) {
         1 -> buildPlaylistCenter()
         2 -> buildCoverCenter()
+        4 -> buildCommunityCenter()
         else -> {
             // pinned preview + transport
             val wrap = JPanel(BorderLayout()).apply { background = Pal.bg }
@@ -2472,10 +2706,15 @@ class App {
             })
             if (aiMv) {
                 c.add(fieldLabel("实景素材"))
-                c.add(wrapLabel("按歌词情绪和曲风找真实图片/视频素材（Wikimedia Commons / " +
+                c.add(wrapLabel("逐句按歌词情绪/含义配真实视频/GIF/图片（一句一个，循环播放，Wikimedia Commons / " +
                     "Openverse 免费授权），AI 只负责分析关键词，绝不生成图片。当前 " +
-                    "${style.footageImages.size} 段" +
-                    if (style.footageCredits.isNotEmpty()) "，来源已标注。" else "。"))
+                    "${style.footageImages.size} 张" +
+                    if (style.footageCredits.isNotEmpty()) "，来源已标注（画面上也有署名）。" else "。"))
+                c.add(fieldLabel("转场"))
+                c.add(Segmented(footageTransitions, style.footageTransition) { i ->
+                    style = style.copy(footageTransition = i); saveProps(); transitionPreview()
+                    status("转场：${footageTransitions[i]}")
+                })
                 c.add(rowOf(
                     SmallButton("找实景素材") {
                         if (song.title.isEmpty()) status("先在第 1 步生成歌曲")
@@ -2485,7 +2724,7 @@ class App {
                         if (song.title.isEmpty()) status("先在第 1 步生成歌曲")
                         else {
                             clearFootageCache()
-                            style = style.copy(footageImages = emptyList(), footageCredits = emptyList())
+                            style = style.copy(footageImages = emptyList(), footageCredits = emptyList(), footageFrames = emptyList())
                             ensureRealFootage(); transitionPreview()
                         }
                     },
@@ -2520,8 +2759,11 @@ class App {
                 c.add(Segmented(listOf("大封面", "黑胶", "居中字幕"), style.layout) { i ->
                     style = style.copy(layout = i); saveProps(); transitionPreview()
                 })
-                c.add(PickerEntry("▦", "视频模板", templateName(), "全部模板 0-25") {
+                c.add(PickerEntry("▦", "视频模板", templateName(), "全部模板 0-33") {
                     showTemplatePicker(it)
+                })
+                c.add(PickerEntry("✥", "自定义模板编辑器", "拖动排版", "拖封面 / 标题 / 歌词块，保存为自定义版式") {
+                    showCustomTemplateEditor()
                 })
             }
             c.add(fieldLabel("画幅"))
@@ -2531,6 +2773,9 @@ class App {
             })
             c.add(PickerEntry("Aa", "歌词字体", fontName(), "中文 / English / 日本語 / 한국어") {
                 showFontPicker(it)
+            })
+            c.add(PickerEntry("≋", "频谱样式", spectrumName(), "经典柱 / 镜像柱 / 波形线 / 圆点…") {
+                showSpectrumPicker(it)
             })
             c.add(fieldLabel("对齐 / 翻译"))
             c.add(Segmented(listOf("左对齐", "居中", "右对齐"), style.align) { i ->
@@ -2567,7 +2812,9 @@ class App {
                 Triple("♫", "音量", normalize to { v: Boolean ->
                     normalize = v; saveProps() }),
                 Triple("◐", "淡入淡出", fade to { v: Boolean ->
-                    fade = v; saveProps() })
+                    fade = v; saveProps() }),
+                Triple("•••", "倒数点", style.showIntroDots to { v: Boolean ->
+                    style = style.copy(showIntroDots = v); saveProps(); updatePreview() })
             )))
             c.add(Box.createVerticalStrut(6))
             c.add(SliderRow("片头淡入", fadeInSec, 0f, 3f, { "%.1f 秒".format(it) }) { v ->
@@ -2945,7 +3192,8 @@ class App {
                     if (accordionExclusive) "折叠互斥开" else "折叠互斥关", "preview")
                 settingsRow(g2, "▤", "草稿", if (song.title.isEmpty()) "无" else song.title, "draft")
                 settingsRow(g2, "✦", "AI 接口",
-                    if (aiConfig().valid) aiModel else "免费接口", "ai")
+                    if (aiConfig().valid) "${aiProvider(aiProviderId).label} · $aiModel"
+                    else "免费接口", "ai")
                 settingsRow(g2, "ⓘ", "关于", VERSION, "about")
                 col.add(g2)
             }
@@ -3020,16 +3268,42 @@ class App {
             "ai" -> {
                 subHeader(col, "AI 接口")
                 val c = CardPanel()
-                c.add(wrapLabel("自定义 OpenAI 兼容接口，只用于歌词分析（实景素材关键词）和" +
-                    "标题文案，绝不生成图片；AI MV 素材永远是真实图片/视频。留空则用免费接口。" +
-                    "Key 只发给你填的地址。"))
-                c.add(fieldLabel("Base URL"))
-                val baseEt = FlatField("https://api.openai.com/v1", aiBase); c.add(baseEt)
-                c.add(fieldLabel("模型"))
-                val modelEt = FlatField("gpt-4o-mini", aiModel); c.add(modelEt)
-                c.add(fieldLabel("API Key"))
+                c.add(wrapLabel("选服务商预设（官方 API 地址）或自定义，只用于歌词分析" +
+                    "（逐句实景素材关键词）和标题文案，绝不生成图片；AI MV 素材永远是" +
+                    "真实图片/视频。API Key 只存本机、只发往所选服务商官方地址；" +
+                    "留空则用免费接口。"))
+                val baseEt = FlatField("https://api.openai.com/v1", aiBase)
+                val modelEt = FlatField("gpt-4o-mini", aiModel)
                 val keyEt = FlatPassword(
                     if (aiKey.isNotEmpty()) "已保存（输入新 Key 可替换）" else "sk-…", "")
+                val chipsRow = rowOf()
+                fun refreshModelChips() {
+                    chipsRow.removeAll()
+                    for (m in aiProvider(aiProviderId).models) {
+                        chipsRow.add(SmallButton(m) { modelEt.text = m })
+                    }
+                    chipsRow.revalidate(); chipsRow.repaint()
+                }
+                c.add(fieldLabel("服务商"))
+                c.add(PickerEntry("✦", "AI 服务商", aiProvider(aiProviderId).label,
+                    "OpenAI / Claude / Gemini / DeepSeek / Qwen / Kimi / GLM / OpenRouter") { entry ->
+                    showAiProviderPicker(entry) { prov ->
+                        if (prov.id != "custom") {
+                            baseEt.text = prov.baseUrl
+                            modelEt.text = prov.defaultModel
+                            keyEt.hint = if (aiKey.isNotEmpty())
+                                "已保存（输入新 Key 可替换）" else prov.keyHint
+                        }
+                        refreshModelChips(); keyEt.repaint()
+                    }
+                })
+                c.add(fieldLabel("Base URL（官方地址，可改）"))
+                c.add(baseEt)
+                c.add(fieldLabel("模型（可改）"))
+                c.add(modelEt)
+                refreshModelChips()
+                c.add(chipsRow)
+                c.add(fieldLabel("官方 API Key（只存本机）"))
                 c.add(keyEt)
                 c.gap(8)
                 c.add(switchRow("记住 Key（明文存本机配置文件）", rememberKey,
@@ -3046,19 +3320,20 @@ class App {
                 c.gap(8)
                 c.add(FlatButton("保存 AI 接口", true) {
                     saveAi()
-                    status(if (aiConfig().valid) "AI 接口已保存：$aiModel"
+                    status(if (aiConfig().valid)
+                        "AI 接口已保存：${aiProvider(aiProviderId).label} · $aiModel"
                         else "已保存（信息不全，仍用免费接口）")
                 })
                 c.add(rowOf(
                     SmallButton("测试连接") {
                         saveAi()
-                        if (!aiConfig().valid) status("先填 Base URL、模型和 Key")
+                        if (!aiConfig().valid) status("先选服务商并填模型和官方 API Key")
                         else {
-                            status("AI 接口测试中…")
+                            status("AI 接口测试中（${aiProvider(aiProviderId).label} · $aiModel）…")
                             thread {
                                 val r = try { aiChat(aiConfig(), "Reply with exactly: ok") }
                                     catch (e: Exception) { "失败：${e.message}" }
-                                status("AI 接口测试：${r ?: "无回复"}")
+                                status("AI 接口测试（${aiProvider(aiProviderId).label}）：${r ?: "无回复"}")
                             }
                         }
                     },
@@ -3091,7 +3366,7 @@ class App {
                 val c = CardPanel()
                 c.add(flatLabel("hANDs#dB", 20f, true)); c.gap(8)
                 c.add(wrapLabel("版本 $VERSION<br>桌面版与手机版同功能：粘贴链接生成歌词视频，" +
-                    "AI MV 用真实图片/视频混剪。<br>音频本地上传，不提供在线下载。<br>" +
+                    "AI MV 逐句配真实图片混剪（绝不生成图片）。<br>音频本地上传，不提供在线下载。<br>" +
                     "默认纯黑底 · 2K 60fps · 大封面 · 翻译+频谱 · 水印 @hANDs_dB", 13.5f, false))
                 col.add(c)
             }
@@ -3102,7 +3377,7 @@ class App {
         pickerDialog("快捷键") { box, _ ->
             val lines = listOf(
                 "Ctrl+O  打开音频", "Ctrl+E  导出视频",
-                "Ctrl+L  聚焦链接框（回车生成）", "Ctrl+1..5  切换 生成/歌单/封面/AI MV/我的设置",
+                "Ctrl+L  聚焦链接框（回车生成）", "Ctrl+1..6  切换 生成/歌单/封面/AI MV/社区/我的设置",
                 "空格  播放/暂停", "← / →  快退/快进 5 秒",
                 "↑ / ↓  上一句/下一句歌词", "滚轮在预览上快退快进",
                 "拖放：音频、歌词（.lrc/.srt/.txt）、封面图、草稿 .json 直接拖进窗口",
@@ -3164,7 +3439,7 @@ class App {
             add(item("快捷键", "F1") { showShortcuts() })
             add(item("素材来源") { showCredits() })
             add(item("关于 hANDs#dB") {
-                tab = 4; settingsPage = "about"; nav.animatePill(); rebuildAll()
+                tab = 5; settingsPage = "about"; nav.animatePill(); rebuildAll()
             })
         })
         return bar
@@ -3227,7 +3502,7 @@ fun main(args: Array<String>) {
         }
         for (i in tabNames.indices) {
             app.tab = i
-            if (i != 4) app.settingsPage = null
+            if (i != 5) app.settingsPage = null
             app.rebuildAll(animate = false)
             panel.setSize(1440, 900)
             layoutAll(panel)
