@@ -899,8 +899,8 @@
   <main id="pages">
   <section class="page on" id="page-gen">
   <div class="pageHead"><h1>生成</h1><p>粘贴链接，做一支歌曲分享视频</p></div>
-  <section class="acc open" id="acc1" data-step="1">
-      <button class="accHead" type="button" aria-expanded="true" aria-controls="accBody1">
+  <section class="acc" id="acc1" data-step="1">
+      <button class="accHead" type="button" aria-expanded="false" aria-controls="accBody1">
         <span class="accNum" id="accNum1">1</span>
         <span class="accTitles"><b>粘贴链接生成</b><small class="accSum" id="accSum1">网易云 / QQ / Spotify / Apple / YouTube，或打「歌名 歌手」</small></span>
         <span class="accState" id="accState1">当前</span>
@@ -1100,21 +1100,23 @@
       <div class="panel">
         <label class="f" style="margin-top:2px">一键预设</label>
         <div class="seg" id="presetSeg" role="group" aria-label="一键预设">
-          <button data-preset="bili" aria-pressed="true">横屏 B站 · 2K60</button>
-          <button data-preset="douyin" aria-pressed="false">竖屏抖音 · 9:16</button>
+          <button data-preset="bili" aria-pressed="true">横屏 · 2K60</button>
+          <button data-preset="douyin" aria-pressed="false">竖屏 · 9:16</button>
+          <button data-preset="safe" aria-pressed="false">安全 · 不挡字</button>
         </div>
-        <p class="hint" style="margin-top:8px">竖屏抖音：大封面版式自动避开右侧按钮和底部文案区，1080×1920 · 60fps。</p>
+        <p class="hint" style="margin-top:8px">竖屏：1080×1920 · 60fps。安全 · 不挡字：整幅内缩，避开右侧按钮列和底部文案区。</p>
         <label class="f">版式</label>
         <div class="seg" id="tplSeg" role="group" aria-label="版式">
           <button data-tpl="vinyl" aria-pressed="false">黑胶转盘</button>
           <button data-tpl="cover" aria-pressed="true">大封面</button>
           <button data-tpl="center" aria-pressed="false">居中字幕</button>
         </div>
-        <label class="f">画幅（B站横屏 16:9 · 抖音/小红书竖屏 9:16）</label>
+        <label class="f">画幅（横屏 16:9 · 竖屏 9:16 · 安全 9:16）</label>
         <div class="seg" id="aspSeg" role="group" aria-label="画幅">
           <button data-asp="16:9" aria-pressed="true">16:9 横屏</button>
           <button data-asp="9:16" aria-pressed="false">9:16 竖屏</button>
           <button data-asp="1:1" aria-pressed="false">1:1 方图</button>
+          <button data-asp="安全 9:16" aria-pressed="false">安全 9:16</button>
         </div>
         <label class="f">生成分辨率</label>
         <div class="seg" id="resSeg" role="group" aria-label="生成分辨率">
@@ -1155,7 +1157,7 @@
           <button data-tog="grain" aria-pressed="false">胶片颗粒</button>
         </div>
         <label class="f" for="blurRange">背景模糊 <span id="blurVal">55</span></label>
-        <input type="range" id="blurRange" min="10" max="90" step="5" value="55">
+        <input type="range" id="blurRange" min="0" max="120" step="1" value="55">
         <label class="f" for="darkRange">背景压暗 <span id="darkVal">45%</span></label>
         <input type="range" id="darkRange" min="15" max="75" step="5" value="45">
         <label class="f" for="fontRange">歌词字号 <span id="fontVal">100%</span></label>
@@ -1169,7 +1171,7 @@
       <section class="acc" id="acc4" data-step="4">
       <button class="accHead" type="button" aria-expanded="false" aria-controls="accBody4">
         <span class="accNum" id="accNum4">4</span>
-        <span class="accTitles"><b>生成视频 / B站封面标题</b><small class="accSum" id="accSum4">MP4 · 2K 60fps · 全曲</small></span>
+        <span class="accTitles"><b>生成视频 / 封面标题</b><small class="accSum" id="accSum4">MP4 · 2K 60fps · 全曲</small></span>
         <span class="accState" id="accState4">待处理</span>
         <span class="chev" aria-hidden="true"></span>
       </button>
@@ -1231,9 +1233,9 @@
         <canvas id="biliCv" class="biliCover" width="1280" height="800" aria-label="封面预览"></canvas>
         <label class="f">封面尺寸</label>
         <div class="seg" id="coverSizeSeg" role="group" aria-label="封面尺寸">
-          <button data-coversize="16:10" aria-pressed="true">B站 16:10</button>
-          <button data-coversize="3:4" aria-pressed="false">抖音 3:4</button>
-          <button data-coversize="9:16" aria-pressed="false">抖音 9:16</button>
+          <button data-coversize="16:10" aria-pressed="true">横版 16:10</button>
+          <button data-coversize="3:4" aria-pressed="false">竖版 3:4</button>
+          <button data-coversize="9:16" aria-pressed="false">竖版 9:16</button>
         </div>
         <label class="f">封面背景</label>
         <div class="seg" id="biliBgSeg" role="group" aria-label="封面背景">
@@ -1278,7 +1280,7 @@
         <div id="coverAccSlot"></div>
         <div class="appCard" id="coverBiliCard">
           <h2>封面与标题</h2>
-          <p class="hint">封面只放一句代表性歌词、中文翻译、歌名和歌手，背景是专辑封面融化液化。B站 16:10、抖音 3:4 / 9:16 一键切换导出。</p>
+          <p class="hint">封面只放一句代表性歌词、中文翻译、歌名和歌手，背景是专辑封面融化液化。横版 16:10、竖版 3:4 / 9:16 一键切换导出。</p>
           <div id="coverBiliSlot"></div>
         </div>
       </div>
@@ -1354,7 +1356,7 @@
     </div>
     <div class="appCard">
       <h2>默认与关于</h2>
-      <p class="hint">默认：横屏 16:9 · 2K 60fps · 大封面 · 画面元素只开翻译和频谱 · 水印 @hANDs_dB · 钩子文案空白。竖屏抖音在「封面」页一键预设里切换。</p>
+      <p class="hint">默认：横屏 16:9 · 2K 60fps · 大封面 · 画面元素只开翻译和频谱 · 水印 @hANDs_dB · 钩子文案空白。竖屏在「封面」页一键预设里切换。</p>
       <div class="btnrow" style="margin-top:0">
         <button class="btn" id="resetDefaultsBtn" type="button">恢复默认规格</button>
       </div>
@@ -1427,8 +1429,8 @@ function fmtTenths(s){s=Math.max(0,s||0);return fmt(s)+"."+Math.floor((s%1)*10)}
    四个步骤只展开当前步，完成自动折叠并展开下一步；
    标题行显示完成状态摘要，高级选项收在二级折叠里。
    吸底栏的主按钮随当前步变化，常用动作不用滚回去找。 */
-var ui={open:1,last:1,done:{},genFailed:false,exported:false,_cache:{},_lastRefresh:0};
-var STEP_TITLES={1:"粘贴链接生成",2:"上传音频对齐",3:"调版式与规格",4:"生成视频 / B站封面标题"};
+var ui={open:0,last:1,done:{},genFailed:false,exported:false,_cache:{},_lastRefresh:0};
+var STEP_TITLES={1:"粘贴链接生成",2:"上传音频对齐",3:"调版式与规格",4:"生成视频 / 封面标题"};
 var TPL_LABELS={vinyl:"黑胶转盘",cover:"大封面",center:"居中字幕"};
 function setText(el,s){
   if(el&&el.textContent!==s)el.textContent=s;
@@ -1549,7 +1551,7 @@ function stepSummary(n){
   var lenTxt=lenSel==="full"?"全曲":lenSel+" 秒";
   if(state.generating)return"正在生成视频…";
   if(ui.exported&&$("dlbox").style.display==="block")
-    return"已生成，点下面下载；B站封面标题在折叠里";
+    return"已生成，点下面下载；封面标题在折叠里";
   return"MP4 · "+tierName(state.res)+" "+state.fps+"fps · "+lenTxt+
     (state.audioReady?" · 带声音":" · 静音版");
 }
@@ -1614,7 +1616,7 @@ function refreshDock(){
     if(state.generating||state.exporting)label=$("exportBtn").textContent;
     else if(ui.exported&&$("dlbox").style.display==="block")label="下载生成的视频";
     else label="生成视频";
-    altLabel="B站封面标题";
+    altLabel="封面标题";
   }
   setText(main,label);setText(alt,altLabel);
   alt.style.display=n===1?"none":"";
@@ -3250,6 +3252,22 @@ function layoutCue(c,maxW,u,baseSize){
 }
 
 function draw(t,wall){
+  if(state.asp==="安全 9:16"&&!state._safeInner){
+    var W0=cv.width,H0=cv.height;
+    if(!draw._tmp)draw._tmp=document.createElement("canvas");
+    var tmp=draw._tmp;tmp.width=W0;tmp.height=H0;
+    var realCtx=ctx;ctx=tmp.getContext("2d");
+    state._safeInner=true;state.asp="9:16";
+    try{draw(t,wall);}finally{state.asp="安全 9:16";state._safeInner=false;ctx=realCtx;}
+    ctx.fillStyle="#0b0c0f";ctx.fillRect(0,0,W0,H0);
+    if(state.coverImg&&bgCanvas.width===W0)ctx.drawImage(bgCanvas,0,0);
+    ctx.fillStyle="rgba(8,9,12,.45)";ctx.fillRect(0,0,W0,H0);
+    var dx=W0*0.03,dy=H0*0.09,dw=W0*0.76,dh=H0*0.59,r=W0*0.045;
+    ctx.save();ctx.beginPath();
+    if(ctx.roundRect)ctx.roundRect(dx,dy,dw,dh,r);else ctx.rect(dx,dy,dw,dh);
+    ctx.clip();ctx.drawImage(tmp,dx,dy,dw,dh);ctx.restore();
+    return;
+  }
   if(state._lastDrawWall&&wall>state._lastDrawWall)
     state._lyricDtMs=clamp(wall-state._lastDrawWall,1,100);
   state._lastDrawWall=wall||state._lastDrawWall;
@@ -3287,7 +3305,7 @@ function draw(t,wall){
   var artist=$("artistIn").value.trim()||song.artist||"";
   var album=$("albumIn").value.trim();
 
-  /* 钩子文案：左上角，竖线+粗字，B站标题感 */
+  /* 钩子文案：左上角，竖线+粗字，横屏标题感 */
   var hook=$("hookIn").value.trim();
   if(hook){
     ctx.textAlign="left";ctx.textBaseline="middle";
@@ -3304,7 +3322,7 @@ function draw(t,wall){
     ctx.font=fontStr(500,22*u);ctx.textBaseline="middle";
     ctx.fillStyle="rgba(255,255,255,.62)";
     if(portrait){
-      /* 竖屏避开抖音右侧按钮列和底部文案区 */
+      /* 竖屏避开竖屏右侧按钮列和底部文案区 */
       ctx.textAlign="right";
       ctx.fillText(mark,W*0.80,H*0.755);
     }else{
@@ -3324,7 +3342,7 @@ function draw(t,wall){
     lyricCX=vxC;lyricW=portrait?W*0.76:W-pad*2.4;
     lyricCY=H*(portrait?0.65:0.865);
   }else if(portrait){
-    /* 抖音安全区：主体左移避右侧按钮，歌词收在底部文案区上方 */
+    /* 竖屏安全区：主体左移避右侧按钮，歌词收在底部文案区上方 */
     var vrP=W*0.30,vxP=W*0.46,vyP=H*0.235;
     if(state.tpl==="vinyl"){
       drawVinyl(vxP,vyP,vrP,t,wall);
@@ -3521,7 +3539,7 @@ function drawCoverCard(cx,cy,size,u){
 
 function drawVinyl(cx,cy,r,t,wall){
   var playing=state.playing||state.generating;
-  var rot=playing||t>0?t*(Math.PI*2/7.5):wall*0.00012; /* 约7.5秒一圈，B站常见慢转 */
+  var rot=playing||t>0?t*(Math.PI*2/7.5):wall*0.00012; /* 约7.5秒一圈，横屏常见慢转 */
   var u=Math.min(cv.width,cv.height)/720;
   /* 盘下阴影+封面色光晕 */
   ctx.save();
@@ -3738,6 +3756,8 @@ function applyPreset(name){
   if(state.generating||state.exporting)return;
   if(name==="douyin"){
     state.tpl="cover";state.asp="9:16";state.res=1080;state.fps=60;
+  }else if(name==="safe"){
+    state.tpl="cover";state.asp="安全 9:16";state.res=1080;state.fps=60;
   }else{
     state.tpl="cover";state.asp="16:9";state.res=1440;state.fps=60;
   }
@@ -3806,7 +3826,7 @@ segWire("aspSeg","data-asp",function(v){
    逐帧渲染（文字/图形都是矢量绘制，放大是真清晰不是拉伸），
    生成完恢复预览尺寸。各画幅按档位等比放大，码率随像素量走。 */
 function baseDims(asp){
-  if(asp==="9:16")return{w:720,h:1280};
+  if(asp==="9:16"||asp==="安全 9:16")return{w:720,h:1280};
   if(asp==="1:1")return{w:960,h:960};
   return{w:1280,h:720};
 }
@@ -4804,7 +4824,7 @@ function restoreSnapshot(snap){
     setSeg("fpsSeg","data-fps",state.fps);
     setSeg("fontSeg","data-font",state.font);
     setSeg("lyricModeSeg","data-lmode",state.lyricMode);
-    setSeg("presetSeg","data-preset",state.asp==="9:16"?"douyin":"bili");
+    setSeg("presetSeg","data-preset",state.asp==="安全 9:16"?"safe":state.asp==="9:16"?"douyin":"bili");
     document.querySelectorAll("#togSeg button").forEach(function(b){
       b.setAttribute("aria-pressed",String(!!state.show[b.getAttribute("data-tog")]));
     });
@@ -5093,7 +5113,7 @@ $("transFile").addEventListener("change",function(){
   });
 });
 
-/* ================= B站封面 + 标题 =================
+/* ================= 横屏封面 + 标题 =================
    生成歌曲后自动产出：16:10 封面（封面模糊液化背景 + 大封面 +
    钩子大字 + 歌名歌手）、标题候选（情绪钩子 + 《歌名》公式）和
    简介模板。钩子/标题/简介可编辑，「换一批」换钩子、标题和版式。 */
@@ -5162,7 +5182,7 @@ function renderBiliTitles(){
     var row=document.createElement("div");row.className="biliTitleRow";
     var input=document.createElement("input");
     input.type="text";input.value=title;
-    input.setAttribute("aria-label","B站标题候选，可编辑");
+    input.setAttribute("aria-label","标题候选，可编辑");
     input.addEventListener("input",function(){bili.dirtyTitles=true;});
     var btn=document.createElement("button");
     btn.type="button";btn.className="btn";btn.textContent="复制";
@@ -5397,7 +5417,7 @@ function drawBiliCover(){
     g.shadowBlur=0;g.shadowOffsetY=0;
   }
   if(H>W){
-    /* 抖音竖屏封面：大封面在上、歌词居中、歌名歌手收在安全区内 */
+    /* 竖屏竖屏封面：大封面在上、歌词居中、歌名歌手收在安全区内 */
     var cardSize=Math.min(W*0.64,H*0.34);
     var cardCy=H*(bili.coverSize==="9:16"?0.24:0.27);
     var glowP=g.createRadialGradient(W/2,cardCy,60,W/2,cardCy,W*0.62);
@@ -5470,7 +5490,7 @@ function biliAiText(){
     seen[c.en]=true;
     lines.push(c.en+(c.zh&&c.zh!==c.en?"（"+c.zh+"）":""));
   });
-  var prompt="你是B站音乐区UP主的文案兼视觉助手。先分析这首歌，再写投稿文案和封面背景提示词。\n"+
+  var prompt="你是音乐分享频道的文案兼视觉助手的文案兼视觉助手。先分析这首歌，再写投稿文案和封面背景提示词。\n"+
     "歌名：《"+m.title+"》"+(m.artist?"，歌手："+m.artist:"")+
     (m.album?"，专辑：《"+m.album+"》":"")+"。\n"+
     (lines.length?"部分歌词："+lines.join(" / ")+"。\n":"")+
@@ -5683,8 +5703,8 @@ $("biliDl").addEventListener("click",function(){
   try{
     biliCv.toBlob(function(blob){
       if(blob){
-        var sizeName=bili.coverSize==="3:4"?"抖音封面3x4":
-          bili.coverSize==="9:16"?"抖音封面9x16":"B站封面";
+        var sizeName=bili.coverSize==="3:4"?"竖版封面3x4":
+          bili.coverSize==="9:16"?"竖版封面9x16":"横版封面";
         downloadBlob(blob,fileBase()+"-"+sizeName+".png");
         $("biliStatus").textContent="封面 PNG 已下载（"+biliCv.width+"×"+
           biliCv.height+"，"+bili.coverSize+"）。";

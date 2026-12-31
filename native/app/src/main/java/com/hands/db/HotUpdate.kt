@@ -5,7 +5,7 @@ import android.graphics.Color
 import org.json.JSONObject
 
 /**
- * Hot update （热更新）: small components update without reinstalling the APK.
+ * Hot update （更新）: small components update without reinstalling the APK.
  *
  * A JSON manifest is published in the GitHub repo (hotupdate.json on main)
  * and mirrored by the community server. On launch (throttled) and on manual
@@ -25,11 +25,13 @@ import org.json.JSONObject
 object HotUpdate {
     const val MANIFEST_URL =
         "https://raw.githubusercontent.com/hands0513/hANDs-dB/main/hotupdate.json"
+    const val CURRENT_VERSION_CODE = 21
     const val FALLBACK_URL = "https://hands-community.go.altare.global/api/hotupdate"
 
     data class Manifest(
         val hotVersion: Int = 0,
         val announcement: String = "",
+        val notes: String = "",
         val schemes: List<ColorLib.Scheme> = emptyList(),
         val dailyThemes: List<String> = emptyList(),
         val flags: Map<String, Boolean> = emptyMap(),
@@ -57,7 +59,7 @@ object HotUpdate {
                 val s = arr.optJSONObject(i) ?: continue
                 val dark = parseColor(s.optString("dark")) ?: continue
                 val light = parseColor(s.optString("light")) ?: dark
-                val name = s.optString("name").ifBlank { "热更配色${i + 1}" }
+                val name = s.optString("name").ifBlank { "更新配色${i + 1}" }
                 schemes.add(ColorLib.Scheme(name, dark, light))
             }
         }
@@ -73,6 +75,7 @@ object HotUpdate {
         Manifest(
             hotVersion = o.optInt("hotVersion", 0),
             announcement = o.optString("announcement"),
+            notes = o.optJSONArray("notes")?.let { arr -> (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotBlank() }.joinToString("\n") { "· $it" } } ?: o.optString("notes"),
             schemes = schemes,
             dailyThemes = themes,
             flags = flags,
@@ -99,23 +102,23 @@ object HotUpdate {
         val sp = ctx.getSharedPreferences("hotupdate", Context.MODE_PRIVATE)
         val now = System.currentTimeMillis()
         if (!force && now - sp.getLong("lastCheck", 0L) < 6 * 3600_000L)
-            return "热更新 v${current.hotVersion}（6 小时内已查）"
+            return "更新 v${current.hotVersion}（6 小时内已查）"
         var json: String? = null
         for (url in listOf(MANIFEST_URL, FALLBACK_URL)) {
             try { json = httpText(url + "?t=" + now / 60_000, 10000); break }
             catch (e: Exception) { }
         }
         sp.edit().putLong("lastCheck", now).apply()
-        val m = json?.let { parse(it) } ?: return "热更新检查失败（网络），继续用 v${current.hotVersion}"
+        val m = json?.let { parse(it) } ?: return "更新检查失败（网络），继续用 v${current.hotVersion}"
         val isNew = m.hotVersion > current.hotVersion
         if (isNew || force) {
             current = m
             sp.edit().putString("manifest", json).apply()
         }
         return when {
-            isNew -> "热更新已应用 v${m.hotVersion}，不用重装"
-            m.hotVersion == current.hotVersion -> "已是最新热更新 v${m.hotVersion}"
-            else -> "已是最新热更新 v${current.hotVersion}"
+            isNew -> "更新已应用 v${m.hotVersion}，不用重装"
+            m.hotVersion == current.hotVersion -> "已是最新更新 v${m.hotVersion}"
+            else -> "已是最新更新 v${current.hotVersion}"
         }
     }
 }

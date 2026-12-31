@@ -29,7 +29,7 @@ import kotlin.math.*
 // align / merge-translation / draft JSON / default titles / MV commands are
 // ported from the Android sources.
 
-private const val VERSION = "0.1.5.5"
+private const val VERSION = "0.1.5.6"
 
 // ---------- palette (appearance: 0 follow system, 1 dark, 2 light) ----------
 object Pal {
@@ -1568,9 +1568,10 @@ class App {
         }
     }
 
-    // ---------- hot update （热更新） ----------
+    // ---------- hot update （更新） ----------
     var hotVersion = 0
     var hotAnnouncement = ""
+    var hotNotes = ""
     fun checkHotUpdate(force: Boolean = false) {
         thread {
             try {
@@ -1580,15 +1581,17 @@ class App {
                 val o = Json.parse(json).asObj()
                 val v = (o?.get("hotVersion") as? Number)?.toInt() ?: 0
                 val ann = o.optString("announcement")
+                val notesArr = o?.get("notes") as? List<*>
+                val notes = notesArr?.map { it.toString() }?.filter { it.isNotBlank() }?.joinToString("\n") { "· $it" } ?: o.optString("notes")
                 SwingUtilities.invokeLater {
                     val isNew = v > hotVersion
-                    hotVersion = maxOf(hotVersion, v); hotAnnouncement = ann
-                    if (isNew || force) status("热更新已应用 v$hotVersion，不用重装" +
+                    hotVersion = maxOf(hotVersion, v); hotAnnouncement = ann; hotNotes = notes
+                    if (isNew || force) status("更新已应用 v$hotVersion，不用重装" +
                         if (ann.isNotEmpty()) " · $ann" else "")
-                    if (settingsPage == "hotupdate") rebuildControl()
+                    if (settingsPage == "about") rebuildControl()
                 }
             } catch (e: Exception) {
-                if (force) status("热更新检查失败（网络），继续用 v$hotVersion")
+                if (force) status("更新检查失败（网络），继续用 v$hotVersion")
             }
         }
     }
@@ -3649,8 +3652,7 @@ class App {
                 settingsRow(g2, "✦", "AI 接口",
                     if (aiConfig().valid) "${aiProvider(aiProviderId).label} · $aiModel"
                     else "免费接口", "ai")
-                settingsRow(g2, "↻", "热更新", "v$hotVersion", "hotupdate")
-                settingsRow(g2, "ⓘ", "关于", VERSION, "about")
+                settingsRow(g2, "ⓘ", "关于", "$VERSION · 更新", "about")
                 col.add(g2)
             }
             "appearance" -> {
@@ -3881,23 +3883,21 @@ class App {
                 c.add(wrapLabel("草稿含歌曲、歌词、对齐、版式、水印；不含音频文件。设置会自动保存。"))
                 col.add(c)
             }
-            "hotupdate" -> {
-                subHeader(col, "热更新")
-                val c = CardPanel()
-                c.add(flatLabel("热更新 v$hotVersion", 19f, true)); c.gap(8)
-                c.add(wrapLabel("小组件不用重装：配色、今日挑战题库、公告、功能开关云端下发后原地生效。" +
-                    "大版本会在这里提示下载。")); c.gap(8)
-                if (hotAnnouncement.isNotEmpty()) { c.add(wrapLabel(hotAnnouncement)); c.gap(8) }
-                c.add(FlatButton("↻  检查热更新", primary = true) { checkHotUpdate(force = true) })
-                col.add(c)
-            }
             else -> {
                 subHeader(col, "关于")
                 val c = CardPanel()
                 c.add(flatLabel("hANDs#dB", 20f, true)); c.gap(8)
                 c.add(wrapLabel("版本 $VERSION<br>桌面版与手机版同功能：粘贴链接生成歌词视频，" +
                     "AI MV 逐句配真实图片混剪（绝不生成图片）。<br>音频本地上传，不提供在线下载。<br>" +
-                    "默认纯黑底 · 2K 60fps · 大封面 · 翻译+频谱 · 水印 @hANDs_dB", 13.5f, false))
+                    "默认纯黑底 · 2K 60fps · 大封面 · 翻译+频谱 · 水印 @hANDs_dB", 13.5f, false)); c.gap(14)
+                c.add(flatLabel("更新", 17f, true)); c.gap(6)
+                c.add(wrapLabel("更新 v$hotVersion · 小组件不用重装：配色、今日挑战题库、公告、功能开关云端下发后原地生效。大版本会在这里提示下载。")); c.gap(8)
+                if (hotNotes.isNotEmpty()) {
+                    c.add(flatLabel("本次更新内容", 14f, true)); c.gap(4)
+                    c.add(wrapLabel(hotNotes.replace("\n", "<br>"))); c.gap(8)
+                }
+                if (hotAnnouncement.isNotEmpty()) { c.add(wrapLabel(hotAnnouncement)); c.gap(8) }
+                c.add(FlatButton("↻  检查更新", primary = true) { checkHotUpdate(force = true) })
                 col.add(c)
             }
         }

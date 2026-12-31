@@ -1,11 +1,17 @@
 {
-  "hotVersion": 1,
-  "announcement": "热更新已开启：小组件云端下发，不用重装。",
+  "hotVersion": 2,
+  "announcement": "更新已开启：小组件云端下发，不用重装。更新入口在 设置 → 关于 → 更新。",
+  "notes": [
+    "「热更新」改名「更新」，入口移到 设置 → 关于 里",
+    "每次推送更新都带更新内容，在关于页的更新区直接看",
+    "网页版补齐：四栏默认关闭、去掉平台字样、新增安全 9:16 不挡字画幅、背景模糊连续实时",
+    "安卓 / 桌面 / 网页三端对齐 0.1.5.6，默认值不变"
+  ],
   "schemes": [
-    {"name": "热更·蜜桃", "dark": "#FFB4A2", "light": "#E85D3D"},
-    {"name": "热更·海盐", "dark": "#7FDBDA", "light": "#0E7C86"}
+    {"name": "更新·蜜桃", "dark": "#FFB4A2", "light": "#E85D3D"},
+    {"name": "更新·海盐", "dark": "#7FDBDA", "light": "#0E7C86"}
   ],
   "dailyThemes": [],
   "flags": {"dailyChallenge": true, "inspirationDice": true},
-  "apk": {"versionCode": 19, "versionName": "0.1.5.4", "url": "https://github.com/hands0513/hANDs-dB/releases", "notes": "同名歌手二级菜单 + 热更新"}
+  "apk": {"versionCode": 21, "versionName": "0.1.5.6", "url": "https://github.com/hands0513/hANDs-dB/releases", "notes": "更新入口移到关于、更新带内容、网页版三端对齐"}
 }

@@ -431,8 +431,8 @@ class MainActivity : Activity() {
             val m = HotUpdate.current
             runOnUiThread {
                 if (m.hotVersion > before) { status(msg); buildUi(preserveScroll = true) }
-                if (m.apkVersionCode > 19 && m.apkUrl.isNotEmpty())
-                    status("有新版 ${m.apkVersionName} 可更新：${m.apkNotes}（设置→热更新里下载）")
+                if (m.apkVersionCode > HotUpdate.CURRENT_VERSION_CODE && m.apkUrl.isNotEmpty())
+                    status("有新版 ${m.apkVersionName} 可更新：${m.apkNotes}（设置→关于→更新里下载）")
                 else if (m.announcement.isNotEmpty() && m.hotVersion > before)
                     status(m.announcement)
             }
@@ -4426,8 +4426,7 @@ class MainActivity : Activity() {
             settingsRow(g2, "◉", "震动与预览", if (hapticsOn) "震动开" else "震动关", "haptics")
             settingsRow(g2, "▤", "草稿", if (song.title.isEmpty()) "无" else song.title, "draft")
             settingsRow(g2, "✦", "AI 接口", if (aiConfig().valid) "${aiProvider(aiProviderId).label} · $aiModel" else "免费接口", "ai")
-            settingsRow(g2, "↻", "热更新", "v${HotUpdate.current.hotVersion}", "hotupdate")
-            settingsRow(g2, "ⓘ", "关于", "0.1.5.5", "about", last = true)
+            settingsRow(g2, "ⓘ", "关于", "0.1.5.6 · 更新", "about", last = true)
             return
         }
         when (page) {
@@ -4682,19 +4681,28 @@ class MainActivity : Activity() {
                 })
                 c.addView(tv("草稿含歌曲、歌词、对齐、版式、水印、调色盘；不含音频文件。设置会自动保存。", 12f, a = 150))
             }
-            "hotupdate" -> {
-                subHeader("热更新")
+            else -> {
+                subHeader("关于")
                 val c = card(); content.addView(c)
+                c.addView(tv("hANDs#dB", 20f, true))
+                c.addView(tv("版本 0.1.5.6\nKotlin 原生，Whisper 本地对齐：tiny 内置，base/small 首次下载后离线。\n强制对齐 + 逐词时间戳，歌词语言自动识别。\n音频本地上传，不提供在线下载。\n默认纯黑底 · 2K 60fps · 大封面 · 翻译+频谱 · 水印 @hANDs_dB", 13.5f, a = 170))
                 val m = HotUpdate.current
-                c.addView(tv("热更新 v${m.hotVersion}", 19f, true))
-                c.addView(tv("小组件不用重装：配色、今日挑战题库、公告、功能开关，云端下发后原地生效。" +
-                    "大版本（原生代码变化）会在这里提示下载新安装包。", 13f, a = 160))
+                c.addView(tv("更新", 17f, true).apply {
+                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(18) }
+                })
+                c.addView(tv("更新 v${m.hotVersion} · 小组件不用重装：配色、今日挑战题库、公告、功能开关，云端下发后原地生效。大版本（原生代码变化）会在这里提示下载新安装包。", 13f, a = 160))
+                if (m.notes.isNotEmpty()) {
+                    c.addView(tv("本次更新内容", 14f, true).apply {
+                        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) }
+                    })
+                    c.addView(tv(m.notes, 13.5f, a = 180))
+                }
                 if (m.announcement.isNotEmpty())
                     c.addView(tv(m.announcement, 13.5f, true).apply {
                         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) }
                     })
                 val statusHot = tv("", 13f, a = 160)
-                c.addView(btn("↻  检查热更新", true) {
+                c.addView(btn("↻  检查更新", true) {
                     statusHot.text = "检查中…"
                     thread {
                         val msg = HotUpdate.check(this, force = true)
@@ -4702,19 +4710,13 @@ class MainActivity : Activity() {
                     }
                 })
                 c.addView(statusHot)
-                if (m.apkVersionCode > 19 && m.apkUrl.isNotEmpty()) {
+                if (m.apkVersionCode > HotUpdate.CURRENT_VERSION_CODE && m.apkUrl.isNotEmpty()) {
                     c.addView(tv("新版 ${m.apkVersionName}：${m.apkNotes}", 13.5f, true))
                     c.addView(btn("⤓  下载新版安装包") {
                         try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(m.apkUrl))) }
                         catch (e: Exception) { status("打不开下载链接") }
                     })
-                } else c.addView(tv("安装包已是最新（0.1.5.5）。", 13f, a = 150))
-            }
-            else -> {
-                subHeader("关于")
-                val c = card(); content.addView(c)
-                c.addView(tv("hANDs#dB", 20f, true))
-                c.addView(tv("版本 0.1.5.5\nKotlin 原生，Whisper 本地对齐：tiny 内置，base/small 首次下载后离线。\n强制对齐 + 逐词时间戳，歌词语言自动识别。\n音频本地上传，不提供在线下载。\n默认纯黑底 · 2K 60fps · 大封面 · 翻译+频谱 · 水印 @hANDs_dB", 13.5f, a = 170))
+                } else c.addView(tv("安装包已是最新（0.1.5.6）。", 13f, a = 150))
             }
         }
     }
