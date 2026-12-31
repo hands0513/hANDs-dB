@@ -8,8 +8,8 @@
 
 | Android | 网页 |
 |---|---|
-| APK 直接装 | 打开 `index.html` |
-| 生成 / 歌单 / AI MV / 社区 / 我的设置 | 单文件 |
+| APK 直接装 | [hands0513.github.io/hANDs-dB](https://hands0513.github.io/hANDs-dB/) 直接打开 |
+| 生成 / 歌单 / AI MV / 社区 / 我的设置 | 单文件，不用安装 |
 
 > 音频只能上传本地文件。不解析、不下载任何平台音频，不收集账号密码 cookie。
 
