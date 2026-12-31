@@ -1,5 +1,5 @@
 {
-  "hotVersion": 5,
+  "hotVersion": 6,
   "announcement": "更新已开启：小组件云端下发，不用重装；大版本在 设置→关于→更新 里直接下载安装。",
   "notes": [
     "封面分栏加回来：底栏六栏 生成 / 歌单 / AI MV / 封面 / 社区 / 我的设置，封面页预览、生成标题、换一批、复制、保存横竖三种尺寸",
@@ -25,17 +25,17 @@
     "inspirationDice": true
   },
   "apk": {
-    "versionCode": 22,
-    "versionName": "0.1.5.7",
-    "url": "https://github.com/hands0513/hANDs-dB/releases/download/v0.1.5.7/hANDs-dB-v0.1.5.7.apk",
+    "versionCode": 23,
+    "versionName": "0.1.5.8",
+    "url": "https://github.com/hands0513/hANDs-dB/releases/download/v0.1.5.8/hANDs-dB-v0.1.5.8.apk",
     "size": 47798131,
-    "sha256": "c4ee21f5afbed5bc42629a79bd8ffd96a562258d7696b7a90cea758ed3c95490",
-    "notes": "更新推送安装包：App 内下载、校验、覆盖安装"
+    "sha256": "81d5af00b35220a434dcbed6a44aad1c726ea9005764d22835f7257325b2f5ac",
+    "notes": "封面分栏加回来；修聊天室气泡只显示三个字"
   },
   "desktop": {
-    "versionName": "0.1.5.7",
-    "url": "https://github.com/hands0513/hANDs-dB/releases/download/v0.1.5.7/hANDs-dB-desktop-v0.1.5.7-portable.zip",
-    "size": 133198499,
-    "sha256": "00b06f38e0199208cc640093b1dd13f796cc47723aaf6a9e03a17b09eac516e7"
+    "versionName": "0.1.5.8",
+    "url": "https://github.com/hands0513/hANDs-dB/releases/download/v0.1.5.8/hANDs-dB-desktop-v0.1.5.8-portable.zip",
+    "size": 133199168,
+    "sha256": "9f950b81c01f792a0b4154bf0aa035fd1efd61114b585828b830b42d666593c5"
   }
 }
