@@ -432,7 +432,7 @@ class MainActivity : Activity() {
             val m = HotUpdate.current
             runOnUiThread {
                 if (m.hotVersion > before) { status(msg); buildUi(preserveScroll = true) }
-                if (m.apkVersionCode > HotUpdate.CURRENT_VERSION_CODE && m.apkUrl.isNotEmpty())
+                if (m.apkVersionCode > HotUpdate.currentVersionCode(this) && m.apkUrl.isNotEmpty())
                     status("有新版 ${m.apkVersionName} 可更新：${m.apkNotes}（设置→关于→更新里下载）")
                 else if (m.announcement.isNotEmpty() && m.hotVersion > before)
                     status(m.announcement)
@@ -4533,7 +4533,7 @@ class MainActivity : Activity() {
             settingsRow(g2, "◉", "震动与预览", if (hapticsOn) "震动开" else "震动关", "haptics")
             settingsRow(g2, "▤", "草稿", if (song.title.isEmpty()) "无" else song.title, "draft")
             settingsRow(g2, "✦", "AI 接口", if (aiConfig().valid) "${aiProvider(aiProviderId).label} · $aiModel" else "免费接口", "ai")
-            settingsRow(g2, "ⓘ", "关于", "0.1.5.9 · 更新", "about", last = true)
+            settingsRow(g2, "ⓘ", "关于", "${HotUpdate.currentVersionName(this)} · 更新", "about", last = true)
             return
         }
         when (page) {
@@ -4835,7 +4835,7 @@ class MainActivity : Activity() {
                 subHeader("关于")
                 val c = card(); content.addView(c)
                 c.addView(tv("hANDs#dB", 20f, true))
-                c.addView(tv("版本 0.1.5.9\nKotlin 原生，Whisper 本地对齐：tiny 内置，base/small 首次下载后离线。\n强制对齐 + 逐词时间戳，歌词语言自动识别。\n音频本地上传，不提供在线下载。\n默认纯黑底 · 2K 60fps · 大封面 · 翻译+频谱 · 水印 @hANDs_dB", 13.5f, a = 170))
+                c.addView(tv("版本 ${HotUpdate.currentVersionName(this)}\nKotlin 原生，Whisper 本地对齐：tiny 内置，base/small 首次下载后离线。\n强制对齐 + 逐词时间戳，歌词语言自动识别。\n音频本地上传，不提供在线下载。\n默认纯黑底 · 2K 60fps · 大封面 · 翻译+频谱 · 水印 @hANDs_dB", 13.5f, a = 170))
                 val m = HotUpdate.current
                 c.addView(tv("更新", 17f, true).apply {
                     layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(18) }
@@ -4860,7 +4860,7 @@ class MainActivity : Activity() {
                     }
                 })
                 c.addView(statusHot)
-                if (m.apkVersionCode > HotUpdate.CURRENT_VERSION_CODE && m.apkUrl.isNotEmpty()) {
+                if (m.apkVersionCode > HotUpdate.currentVersionCode(this) && m.apkUrl.isNotEmpty()) {
                     c.addView(tv("新版 ${m.apkVersionName}：${m.apkNotes}", 13.5f, true))
                     val dlStatus = tv(
                         if (UpdateInstaller.downloading) UpdateInstaller.progressText else "", 13f, a = 170)
@@ -4920,7 +4920,7 @@ class MainActivity : Activity() {
                     }.apply { visibility = View.GONE }
                     c.addView(dlBtn); c.addView(dlBar); c.addView(dlStatus); c.addView(cancelBtn)
                     if (already) dlStatus.text = "安装包已在本机，点上面直接安装。"
-                } else c.addView(tv("安装包已是最新（0.1.5.9）。", 13f, a = 150))
+                } else c.addView(tv("安装包已是最新（${HotUpdate.currentVersionName(this)}）。", 13f, a = 150))
             }
         }
     }

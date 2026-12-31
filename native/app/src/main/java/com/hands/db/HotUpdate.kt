@@ -23,10 +23,25 @@ import org.json.JSONObject
  * hotVersion. Users get it next launch, no reinstall.
  */
 object HotUpdate {
-    const val MANIFEST_URL =
-        "https://raw.githubusercontent.com/hands0513/hANDs-dB/main/hotupdate.json"
-    const val CURRENT_VERSION_CODE = 24
-    const val FALLBACK_URL = "https://hands-community.go.altare.global/api/hotupdate"
+    // raw.githubusercontent.com is often unreachable/slow from mainland
+    // networks, so try several mirrors of the same manifest in order.
+    val MANIFEST_URLS = listOf(
+        "https://hands0513.github.io/hANDs-dB/hotupdate.json",
+        "https://cdn.jsdelivr.net/gh/hands0513/hANDs-dB@main/hotupdate.json",
+        "https://raw.githubusercontent.com/hands0513/hANDs-dB/main/hotupdate.json",
+        "https://hands-community.go.altare.global/api/hotupdate"
+    )
+
+    /** Real installed versionCode (never hardcode: a stale constant makes
+     *  the app prompt for the version it already is, forever). */
+    fun currentVersionCode(ctx: Context): Int = try {
+        @Suppress("DEPRECATION")
+        ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionCode
+    } catch (e: Exception) { 0 }
+
+    fun currentVersionName(ctx: Context): String = try {
+        ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: ""
+    } catch (e: Exception) { "" }
 
     data class Manifest(
         val hotVersion: Int = 0,
@@ -124,22 +139,34 @@ object HotUpdate {
         val now = System.currentTimeMillis()
         if (!force && now - sp.getLong("lastCheck", 0L) < 6 * 3600_000L)
             return "更新 v${current.hotVersion}（6 小时内已查）"
-        var json: String? = null
-        for (url in listOf(MANIFEST_URL, FALLBACK_URL)) {
-            try { json = httpText(url + "?t=" + now / 60_000, 10000); break }
-            catch (e: Exception) { }
+        var best: Manifest? = null
+        var bestJson: String? = null
+        var lastErr = ""
+        for (url in MANIFEST_URLS) {
+            try {
+                val json = httpTextNoCache(url + "?t=" + now / 1000, 8000)
+                val m = parse(json)
+                // A mirror answering health JSON / stale data must not count
+                // as success: only a real manifest (hotVersion > 0) does.
+                if (m == null || m.hotVersion <= 0) { lastErr = "清单无效"; continue }
+                if (best == null || m.hotVersion > best!!.hotVersion) { best = m; bestJson = json }
+                if (m.hotVersion > current.hotVersion) break
+            } catch (e: Exception) { lastErr = e.javaClass.simpleName }
         }
+        val m = best ?: return "更新检查失败（网络 $lastErr），当前更新 v${current.hotVersion}，稍后再试"
         sp.edit().putLong("lastCheck", now).apply()
-        val m = json?.let { parse(it) } ?: return "更新检查失败（网络），继续用 v${current.hotVersion}"
         val isNew = m.hotVersion > current.hotVersion
-        if (isNew || force) {
+        // Never downgrade: a stale mirror must not overwrite a newer cache.
+        if (isNew || (force && m.hotVersion == current.hotVersion)) {
             current = m
-            sp.edit().putString("manifest", json).apply()
+            sp.edit().putString("manifest", bestJson).apply()
         }
+        val apkNew = m.apkVersionCode > currentVersionCode(ctx) && m.apkUrl.isNotEmpty()
         return when {
+            apkNew -> "有新版 ${m.apkVersionName} 可下载安装"
             isNew -> "更新已应用 v${m.hotVersion}，不用重装"
-            m.hotVersion == current.hotVersion -> "已是最新更新 v${m.hotVersion}"
-            else -> "已是最新更新 v${current.hotVersion}"
+            m.hotVersion >= current.hotVersion -> "已是最新更新 v${m.hotVersion}，安装包已是最新"
+            else -> "已是最新更新 v${current.hotVersion}，安装包已是最新"
         }
     }
 }

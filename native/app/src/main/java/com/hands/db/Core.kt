@@ -91,6 +91,17 @@ fun httpText(url: String, timeout: Int = 15000): String {
     c.setRequestProperty("User-Agent", "Mozilla/5.0 hANDs-dB")
     return c.inputStream.bufferedReader().readText()
 }
+/** Fetch bypassing caches; throws on non-200 instead of returning an error page. */
+fun httpTextNoCache(url: String, timeout: Int = 8000): String {
+    val c = URL(url).openConnection() as HttpURLConnection
+    c.connectTimeout = timeout; c.readTimeout = timeout
+    c.useCaches = false
+    c.setRequestProperty("User-Agent", "Mozilla/5.0 hANDs-dB")
+    c.setRequestProperty("Cache-Control", "no-cache")
+    c.setRequestProperty("Pragma", "no-cache")
+    if (c.responseCode !in 200..299) throw java.io.IOException("HTTP " + c.responseCode)
+    return c.inputStream.bufferedReader().readText()
+}
 fun httpJson(url: String): Any {
     val t = httpText(url).trim()
     return if (t.startsWith("[")) JSONArray(t) else JSONObject(t)
