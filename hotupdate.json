@@ -1,5 +1,5 @@
 {
-  "hotVersion": 9,
+  "hotVersion": 10,
   "announcement": "更新已开启：小组件云端下发，不用重装；大版本在 设置→关于→更新 里直接下载安装。",
   "notes": [
     "0.1.5.10 安卓先行（桌面/网页后补）：所有模板背景自动取封面主色调（主色+辅色，深压暗浅提亮保对比），版式区可关可调强度",
@@ -26,12 +26,12 @@
     "inspirationDice": true
   },
   "apk": {
-    "versionCode": 24,
-    "versionName": "0.1.5.9",
-    "url": "https://github.com/hands0513/hANDs-dB/releases/download/v0.1.5.9/hANDs-dB-v0.1.5.9.apk",
-    "size": 47839091,
-    "sha256": "6e914dcf7a1ee5e8a5874b7902279e39323a4039b34369b3ada705a89d8f986a",
-    "notes": "紫夜卡片/夜海dB/深蓝夜幕模板，片头独立开关，AI MV全自动，动画素材库封面适合度"
+    "versionCode": 25,
+    "versionName": "0.1.5.10",
+    "url": "https://github.com/hands0513/hANDs-dB/releases/download/v0.1.5.10/hANDs-dB-v0.1.5.10.apk",
+    "size": 47875955,
+    "sha256": "1b16e7ec316a35bbe03b46c85540b4aad06264fbbf89c4ac543ddaa17bca9e8b",
+    "notes": "封面主色调/AI MV换模板/片头链接动画/自动shader/AI多模型协作/多key/AI封面"
   },
   "desktop": {
     "versionName": "0.1.5.8",
