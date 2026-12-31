@@ -29,7 +29,7 @@ import kotlin.math.*
 // align / merge-translation / draft JSON / default titles / MV commands are
 // ported from the Android sources.
 
-private const val VERSION = "0.1.5.2"
+private const val VERSION = "0.1.5.3"
 
 // ---------- palette (appearance: 0 follow system, 1 dark, 2 light) ----------
 object Pal {
@@ -51,15 +51,23 @@ object Pal {
     // Color schemes: flat pure-black/white base never changes, only the
     // single accent follows the scheme (buttons, sliders, nav, handles).
     val schemeNames = listOf("经典黑白", "玫红", "迪斯科绿", "深蓝", "薄荷",
-        "葡萄", "暖橙", "樱花粉", "柠檬黄", "电光青")
-    private val darkAccents = listOf(Color(255,255,255), Color(255,90,140),
+        "葡萄", "暖橙", "樱花粉", "柠檬黄", "电光青",
+        "靛蓝", "孔雀蓝", "珊瑚", "琥珀", "青柠",
+        "玫瑰", "天蓝", "紫罗兰", "翡翠", "石墨")
+    val darkAccents = listOf(Color(255,255,255), Color(255,90,140),
         Color(30,215,96), Color(125,184,255), Color(94,234,190), Color(196,168,255),
-        Color(255,176,102), Color(255,183,197), Color(250,224,90), Color(80,225,255))
-    private val lightAccents = listOf(Color(28,28,30), Color(225,29,72),
+        Color(255,176,102), Color(255,183,197), Color(250,224,90), Color(80,225,255),
+        Color(148,163,255), Color(94,200,216), Color(255,150,130), Color(251,191,36),
+        Color(190,242,100), Color(253,164,175), Color(125,211,252), Color(216,180,254),
+        Color(110,231,183), Color(209,213,219))
+    val lightAccents = listOf(Color(28,28,30), Color(225,29,72),
         Color(18,160,70), Color(37,99,235), Color(13,148,120), Color(124,58,237),
-        Color(234,88,12), Color(219,39,119), Color(202,138,4), Color(8,145,178))
+        Color(234,88,12), Color(219,39,119), Color(202,138,4), Color(8,145,178),
+        Color(79,70,229), Color(14,116,144), Color(234,88,60), Color(180,83,9),
+        Color(101,163,13), Color(190,18,60), Color(2,132,199), Color(147,51,234),
+        Color(5,150,105), Color(75,85,99))
     var schemeIdx = 0
-    val accent get() = (if (dark) darkAccents else lightAccents)[schemeIdx.coerceIn(0, 9)]
+    val accent get() = (if (dark) darkAccents else lightAccents)[schemeIdx.coerceIn(0, schemeNames.lastIndex)]
     val primary get() = accent
     val onPrimary get() = if ((0.299*accent.red + 0.587*accent.green + 0.114*accent.blue) / 255 > 0.45)
         Color(0, 0, 0) else Color(255, 255, 255)
@@ -81,6 +89,38 @@ fun easeOut(t: Float): Float { val u = 1f - t.coerceIn(0f, 1f); return 1f - u * 
 fun easeOvershoot(t: Float): Float {
     val u = t.coerceIn(0f, 1f) - 1f; val s = 1.2f
     return 1f + u * u * ((s + 1f) * u + s)
+}
+/** Flubber-style damped spring settle (native reimplementation, zero deps). */
+fun easeSpring(t: Float): Float {
+    val x = t.coerceIn(0f, 1f)
+    return if (x >= 1f) 1f else (1.0 - kotlin.math.exp(-6.5 * x) * kotlin.math.cos(9.0 * x)).toFloat()
+}
+fun easeSmoother(t: Float): Float {
+    val x = t.coerceIn(0f, 1f); return x * x * x * (x * (x * 6f - 15f) + 10f)
+}
+/** Volume-preserving squash for a travelling capsule: (wScale, hScale). */
+fun flubberSquash(velocity: Float): Pair<Float, Float> {
+    val v = minOf(kotlin.math.abs(velocity), 3f) / 3f
+    val w = 1f + 0.16f * v
+    return w to (1f / kotlin.math.sqrt(w))
+}
+/** Professional color helpers: harmony partners + tonal scale of an accent. */
+fun shiftHue(c: Color, deg: Float): Color {
+    val hsb = Color.RGBtoHSB(c.red, c.green, c.blue, null)
+    return Color.getHSBColor((hsb[0] + deg / 360f + 1f) % 1f, hsb[1], hsb[2])
+}
+fun harmonyColors(accent: Color): List<Pair<String, Color>> = listOf(
+    "邻近" to shiftHue(accent, -32f), "主色" to accent, "邻近" to shiftHue(accent, 32f),
+    "互补" to shiftHue(accent, 180f), "三色" to shiftHue(accent, 120f), "三色" to shiftHue(accent, 240f))
+fun tonalColors(accent: Color): List<Color> {
+    val hsb = Color.RGBtoHSB(accent.red, accent.green, accent.blue, null)
+    return listOf(0.45f, 0.7f, 1f, 0.72f, 0.45f).mapIndexed { i, f ->
+        when {
+            i < 2 -> Color.getHSBColor(hsb[0], hsb[1], (hsb[2] * f).coerceIn(0f, 1f))
+            i > 2 -> Color.getHSBColor(hsb[0], (hsb[1] * f).coerceIn(0f, 1f), hsb[2])
+            else -> accent
+        }
+    }
 }
 
 /** Nonlinear in-place animation driver (16ms Swing timer). */
@@ -275,6 +315,9 @@ class Segmented(labels: List<String>, selected: Int, tip: String = "",
     private var thumbX = selected.toFloat()
     private var anim: Anim? = null
     private var hoverIdx = -1
+    private var thumbVel = 0f; private var dragging = false
+    private var downX = 0; private var dragMoved = false
+    private var lastFrac = selected.toFloat(); private var lastMs = 0L
     init {
         isOpaque = false; toolTipText = tip.ifEmpty { null }
         cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
@@ -282,8 +325,14 @@ class Segmented(labels: List<String>, selected: Int, tip: String = "",
         preferredSize = Dimension(320, 42); maximumSize = Dimension(Int.MAX_VALUE, 42)
         alignmentX = Component.LEFT_ALIGNMENT
         addMouseListener(object : MouseAdapter() {
-            override fun mouseClicked(e: MouseEvent) {
-                val i = (e.x * labels.size / max(1, width)).coerceIn(0, labels.size - 1)
+            override fun mousePressed(e: MouseEvent) {
+                dragging = true; dragMoved = false; downX = e.x
+                anim?.cancel(); lastFrac = thumbX; lastMs = System.currentTimeMillis()
+            }
+            override fun mouseReleased(e: MouseEvent) {
+                dragging = false
+                val i = if (dragMoved) thumbX.roundToInt().coerceIn(0, labels.size - 1)
+                    else (e.x * labels.size / max(1, width)).coerceIn(0, labels.size - 1)
                 pick(i, fire = true)
             }
             override fun mouseExited(e: MouseEvent) { hoverIdx = -1; repaint() }
@@ -292,13 +341,35 @@ class Segmented(labels: List<String>, selected: Int, tip: String = "",
             override fun mouseMoved(e: MouseEvent) {
                 hoverIdx = (e.x * labels.size / max(1, width)).coerceIn(0, labels.size - 1); repaint()
             }
+            override fun mouseDragged(e: MouseEvent) {
+                if (!dragging) return
+                if (abs(e.x - downX) > 6) dragMoved = true
+                if (dragMoved) {
+                    val segW = width.toFloat() / labels.size
+                    var f = e.x / segW - 0.5f
+                    val maxF = (labels.size - 1).toFloat()
+                    if (f < 0f) f *= 0.35f else if (f > maxF) f = maxF + (f - maxF) * 0.35f
+                    val now = System.currentTimeMillis()
+                    val dt = max(1L, now - lastMs) / 1000f
+                    thumbVel = (f - lastFrac) / dt * 0.45f
+                    lastFrac = f; lastMs = now
+                    thumbX = f; repaint()
+                }
+            }
         })
     }
     fun pick(i: Int, fire: Boolean) {
         if (i == selected && thumbX == i.toFloat()) { if (fire) onPick(i); return }
         selected = i
         anim?.cancel(); val from = thumbX
-        anim = Anim(340, ::easeOvershoot) { thumbX = from + (i - from) * it; repaint() }
+        var prev = from; var prevMs = System.currentTimeMillis()
+        anim = Anim(380, ::easeSpring, done = { thumbVel = 0f; repaint() }) {
+            thumbX = from + (i - from) * it
+            val now = System.currentTimeMillis()
+            thumbVel = (thumbX - prev) / (max(1L, now - prevMs) / 1000f) * 0.45f
+            prev = thumbX; prevMs = now
+            repaint()
+        }
         if (fire) onPick(i)
     }
     fun setSilently(i: Int) = pick(i, fire = false)
@@ -306,7 +377,9 @@ class Segmented(labels: List<String>, selected: Int, tip: String = "",
         val g2 = g as Graphics2D; g2.aa()
         g2.roundFill(0f, 0f, width.toFloat(), height.toFloat(), 21f, Pal.inset)
         val segW = width.toFloat() / labels.size
-        g2.roundFill(thumbX * segW + 3f, 3f, segW - 6f, height - 6f, 18f, Pal.primary)
+        val (sqW, sqH) = flubberSquash(thumbVel)
+        val tw = (segW - 6f) * sqW; val th = (height - 6f) * sqH
+        g2.roundFill(thumbX * segW + segW / 2 - tw / 2, height / 2f - th / 2, tw, th, th / 2, Pal.primary)
         g2.font = font; val fm = g2.fontMetrics
         labels.forEachIndexed { i, s ->
             g2.color = when {
@@ -336,7 +409,7 @@ class FlatSwitch(initial: Boolean, tip: String = "", private val onChange: (Bool
     }
     fun set(v: Boolean, fire: Boolean) {
         on = v; anim?.cancel(); val from = f; val to = if (v) 1f else 0f
-        anim = Anim(300, ::easeOvershoot) { f = from + (to - from) * it; repaint() }
+        anim = Anim(360, ::easeSpring) { f = from + (to - from) * it; repaint() }
         if (fire) onChange(v)
     }
     override fun paintComponent(g: Graphics) {
@@ -344,9 +417,10 @@ class FlatSwitch(initial: Boolean, tip: String = "", private val onChange: (Bool
         g2.roundFill(0f, 0f, width.toFloat(), height.toFloat(), height / 2f,
             lerpColor(Pal.insetHover, Pal.rose, f.coerceIn(0f, 1f)))
         val d = height - 6f
-        val x = 3f + (width - d - 6f) * f.coerceIn(0f, 1f)
+        val stretch = kotlin.math.sin(f.coerceIn(0f, 1f) * Math.PI).toFloat() * 7f
+        val x = 3f + (width - d - 6f) * f.coerceIn(0f, 1f) - stretch * f.coerceIn(0f, 1f)
         g2.color = Color.WHITE
-        g2.fill(java.awt.geom.Ellipse2D.Float(x, 3f, d, d))
+        g2.fill(java.awt.geom.RoundRectangle2D.Float(x, 3f, d + stretch, d, d, d))
     }
 }
 
@@ -1106,12 +1180,18 @@ class NavRail(private val app: App) : JPanel() {
         items.forEachIndexed { i, c -> c.setBounds(16, top + i * (h + gap), width - 32, h) }
         if (anim == null) pillY = (top + app.tab * (h + gap)).toFloat()
     }
+    private var pillVel = 0f
     fun animatePill() {
         val top = 118; val h = 56; val gap = 8
         val target = (top + app.tab * (h + gap)).toFloat()
         anim?.cancel(); val from = pillY
-        anim = Anim(380, ::easeOvershoot) { f ->
-            pillY = from + (target - from) * f; repaint()
+        var prev = from; var prevMs = System.currentTimeMillis()
+        anim = Anim(440, ::easeSpring, done = { pillVel = 0f; repaint() }) { f ->
+            pillY = from + (target - from) * f
+            val now = System.currentTimeMillis()
+            pillVel = (pillY - prev) / (max(1L, now - prevMs) / 1000f) / 220f
+            prev = pillY; prevMs = now
+            repaint()
             items.forEach { it.repaint() }
         }
     }
@@ -1125,8 +1205,10 @@ class NavRail(private val app: App) : JPanel() {
         g2.drawString(tabNames[app.tab], 24, 78)
         g2.font = uiFont(12f); g2.color = Pal.muted
         g2.drawString("桌面版 $VERSION", 24, 100)
-        // sliding pill behind selected item
-        g2.roundFill(16f, pillY, (width - 32).toFloat(), 56f, 18f, Pal.primary)
+        // sliding pill behind selected item (flubber squash with velocity)
+        val (sqW, sqH) = flubberSquash(pillVel)
+        val pw = (width - 32).toFloat() / sqW; val ph = 56f * sqW
+        g2.roundFill(width / 2f - pw / 2, pillY + 28f - ph / 2, pw, ph, 18f, Pal.primary)
         // version footer
         g2.font = uiFont(11.5f); g2.color = Pal.muted
         g2.drawString("Ctrl+1..5 切页 · F1 快捷键", 24, height - 24)
@@ -3510,8 +3592,7 @@ class App {
                         }
                         override fun paintComponent(g: Graphics) {
                             val g2 = g as Graphics2D; g2.aa()
-                            val col = (if (Pal.dark) listOf(Color(255,255,255),Color(255,90,140),Color(30,215,96),Color(125,184,255),Color(94,234,190),Color(196,168,255),Color(255,176,102),Color(255,183,197),Color(250,224,90),Color(80,225,255))
-                                else listOf(Color(28,28,30),Color(225,29,72),Color(18,160,70),Color(37,99,235),Color(13,148,120),Color(124,58,237),Color(234,88,12),Color(219,39,119),Color(202,138,4),Color(8,145,178)))[i]
+                            val col = (if (Pal.dark) Pal.darkAccents else Pal.lightAccents)[i]
                             g2.color = col
                             g2.fill(java.awt.geom.Ellipse2D.Float(2f, 2f, 36f, 36f))
                             if (Pal.schemeIdx == i) {
@@ -3526,6 +3607,35 @@ class App {
                 }
                 c.add(schemeRow)
                 c.add(wrapLabel("当前：${Pal.schemeNames[Pal.schemeIdx]}", 12.5f))
+                c.add(fieldLabel("色彩和谐"))
+                val harmonyRow = rowOf()
+                harmonyColors(Pal.accent).forEach { (label, col) ->
+                    val cell = object : JComponent() {
+                        init { preferredSize = Dimension(52, 52); maximumSize = Dimension(52, 52); isOpaque = false }
+                        override fun paintComponent(g: Graphics) {
+                            val g2 = g as Graphics2D; g2.aa()
+                            g2.roundFill(9f, 0f, 34f, 34f, 12f, col)
+                            g2.font = uiFont(10.5f); g2.color = Pal.muted
+                            val fm = g2.fontMetrics
+                            g2.drawString(label, (52 - fm.stringWidth(label)) / 2, 48)
+                        }
+                    }
+                    harmonyRow.add(cell)
+                }
+                c.add(harmonyRow)
+                c.add(fieldLabel("色阶"))
+                val tonalRow = rowOf()
+                tonalColors(Pal.accent).forEach { col ->
+                    val cell = object : JComponent() {
+                        init { preferredSize = Dimension(56, 26); maximumSize = Dimension(56, 26); isOpaque = false }
+                        override fun paintComponent(g: Graphics) {
+                            val g2 = g as Graphics2D; g2.aa()
+                            g2.roundFill(0f, 0f, 50f, 26f, 9f, col)
+                        }
+                    }
+                    tonalRow.add(cell)
+                }
+                c.add(tonalRow)
                 c.add(SliderRow("圆角", Pal.radius.toFloat(), 12f, 36f,
                     { "%.0f".format(it) }) { v ->
                     Pal.radius = v.roundToInt(); saveProps(); rootPanel.repaint()

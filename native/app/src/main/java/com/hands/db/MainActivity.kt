@@ -149,18 +149,7 @@ class MainActivity : Activity() {
     private val cardC get() = if (effectiveDark) Color.rgb(30, 30, 30) else Color.WHITE
     // Color schemes: flat pure-black/white base never changes, only the
     // single accent follows the scheme (buttons, sliders, nav, handles).
-    private data class Scheme(val name: String, val darkAccent: Int, val lightAccent: Int)
-    private val schemes = listOf(
-        Scheme("经典黑白", Color.WHITE, Color.rgb(28, 28, 30)),
-        Scheme("玫红", Color.rgb(255, 90, 140), Color.rgb(225, 29, 72)),
-        Scheme("迪斯科绿", Color.rgb(30, 215, 96), Color.rgb(18, 160, 70)),
-        Scheme("深蓝", Color.rgb(125, 184, 255), Color.rgb(37, 99, 235)),
-        Scheme("薄荷", Color.rgb(94, 234, 190), Color.rgb(13, 148, 120)),
-        Scheme("葡萄", Color.rgb(196, 168, 255), Color.rgb(124, 58, 237)),
-        Scheme("暖橙", Color.rgb(255, 176, 102), Color.rgb(234, 88, 12)),
-        Scheme("樱花粉", Color.rgb(255, 183, 197), Color.rgb(219, 39, 119)),
-        Scheme("柠檬黄", Color.rgb(250, 224, 90), Color.rgb(202, 138, 4)),
-        Scheme("电光青", Color.rgb(80, 225, 255), Color.rgb(8, 145, 178)))
+    private val schemes = ColorLib.schemes
     private var schemeIdx = 0
     private val accent get() = schemes[schemeIdx.coerceIn(0, schemes.lastIndex)]
         .let { if (effectiveDark) it.darkAccent else it.lightAccent }
@@ -340,6 +329,7 @@ class MainActivity : Activity() {
     }
     private var wave: WaveView? = null
     private var tab = 0
+    private var prevTab = 0
     // Community （社区）: local-first frontend, see Community.kt. Section/sort
     // state lives here so switching sub-tabs never rebuilds the whole page.
     private val comm by lazy { CommunityStore(this) }
@@ -526,10 +516,21 @@ class MainActivity : Activity() {
     }
     private fun pressAnim(v: View) {
         v.setOnTouchListener { view, ev ->
-            when (ev.action) {
-                MotionEvent.ACTION_DOWN -> view.animate().scaleX(0.975f).scaleY(0.975f).alpha(0.92f).setDuration(110).setInterpolator(DecelerateInterpolator(1.6f)).start()
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> view.animate().cancel().also {
+                    view.animate().scaleX(0.968f).scaleY(0.968f).alpha(0.92f)
+                        .setDuration(120).setInterpolator(Flubber.pressIn).start()
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    // Finger slid off: relax back, don't stay squashed.
+                    if (ev.x < -dp(12) || ev.y < -dp(12) ||
+                        ev.x > view.width + dp(12) || ev.y > view.height + dp(12))
+                        view.animate().scaleX(1f).scaleY(1f).alpha(1f)
+                            .setDuration(260).setInterpolator(Flubber.smoother).start()
+                }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
-                    view.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(240).setInterpolator(OvershootInterpolator(1.6f)).start()
+                    view.animate().scaleX(1f).scaleY(1f).alpha(1f)
+                        .setDuration(380).setInterpolator(Flubber.spring).start()
             }
             false
         }
@@ -736,7 +737,7 @@ class MainActivity : Activity() {
         sheet.addView(head)
         val inner = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         build(inner)
-        val scroll = ScrollView(this).apply {
+        val scroll = SmoothScrollView(this).apply {
             isVerticalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
             layoutParams = LinearLayout.LayoutParams(-1,
@@ -1681,7 +1682,7 @@ class MainActivity : Activity() {
         val bgView = BgView(this, bg, accent, dark)
         root.addView(bgView, FrameLayout.LayoutParams(-1, -1))
         val main = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val scroll = ScrollView(this).apply {
+        val scroll = SmoothScrollView(this).apply {
             scrollView = this
             layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
             isVerticalScrollBarEnabled = false
@@ -1802,6 +1803,7 @@ class MainActivity : Activity() {
         }
         val nav = NavView(this, listOf("生成", "歌单", "AI MV", "社区", "我的设置"), tab, accent, textC) { i ->
             if (tab != i) {
+                prevTab = tab
                 tab = i; if (i != 5) settingsPage = null
                 buildUi(animate = true, preserveScroll = false)
                 if (i == 2) ensureRealFootage()
@@ -1838,9 +1840,22 @@ class MainActivity : Activity() {
         }
         setContentView(root)
         if (animate) {
-            content.alpha = 0.25f; content.translationY = dp(10).toFloat()
-            content.animate().alpha(1f).translationY(0f).setDuration(300)
-                .setInterpolator(DecelerateInterpolator(1.6f)).start()
+            // Direction-aware lightweight entrance: slide from the side the
+            // tab came from + staggered card rise (first 8 children only,
+            // transform/alpha only — no layout, no full-screen refresh).
+            val dir = if (tab >= prevTab) 1f else -1f
+            content.alpha = 0.35f
+            content.translationX = dir * dp(22).toFloat()
+            content.translationY = dp(6).toFloat()
+            content.animate().alpha(1f).translationX(0f).translationY(0f).setDuration(340)
+                .setInterpolator(Flubber.outQuint).start()
+            for (ci in 0 until minOf(content.childCount, 10)) {
+                val child = content.getChildAt(ci)
+                child.alpha = 0f; child.translationY = dp(14).toFloat()
+                child.animate().alpha(1f).translationY(0f)
+                    .setStartDelay(ci * 26L).setDuration(360)
+                    .setInterpolator(Flubber.outQuint).start()
+            }
             preview?.apply {
                 alpha = 0.4f; scaleX = 0.985f; scaleY = 0.985f
                 animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(360)
@@ -4335,7 +4350,7 @@ class MainActivity : Activity() {
             settingsRow(g2, "◉", "震动与预览", if (hapticsOn) "震动开" else "震动关", "haptics")
             settingsRow(g2, "▤", "草稿", if (song.title.isEmpty()) "无" else song.title, "draft")
             settingsRow(g2, "✦", "AI 接口", if (aiConfig().valid) "${aiProvider(aiProviderId).label} · $aiModel" else "免费接口", "ai")
-            settingsRow(g2, "ⓘ", "关于", "0.1.5.2", "about", last = true)
+            settingsRow(g2, "ⓘ", "关于", "0.1.5.3", "about", last = true)
             return
         }
         when (page) {
@@ -4387,7 +4402,35 @@ class MainActivity : Activity() {
                     layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) }
                     addView(schemeRow)
                 })
-                c.addView(tv("当前：${schemes[schemeIdx].name}", 12.5f, a = 150))
+                c.addView(tv("当前：${schemes[schemeIdx].name} · 与底色对比度 " +
+                    "%.1f:1".format(ColorLib.contrast(accent, bg)), 12.5f, a = 150))
+                // Professional color library: harmony partners + tonal scale
+                // of the current accent (preview only; UI keeps one accent).
+                c.addView(fieldLabel("色彩和谐"))
+                val harmonyRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                ColorLib.harmony(accent).forEach { (label, col) ->
+                    harmonyRow.addView(LinearLayout(this).apply {
+                        orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+                        layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                        addView(View(this@MainActivity).apply {
+                            background = glass(col, 14)
+                            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
+                                .apply { bottomMargin = dp(4) }
+                        })
+                        addView(tv(label, 10.5f, a = 150).apply { gravity = Gravity.CENTER })
+                    })
+                }
+                c.addView(harmonyRow)
+                c.addView(fieldLabel("色阶"))
+                val tonalRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                ColorLib.tonal(accent).forEach { col ->
+                    tonalRow.addView(View(this).apply {
+                        background = glass(col, 10)
+                        layoutParams = LinearLayout.LayoutParams(0, dp(26), 1f)
+                            .apply { rightMargin = dp(6) }
+                    })
+                }
+                c.addView(tonalRow)
                 slider(c, "圆角", uiRadius.toFloat(), 12f, 36f, { "%.0f".format(it) }) { uiRadius = it.toInt() }
                 slider(c, "界面字号", uiFontScale, 0.85f, 1.2f, { "%.0f%%".format(it * 100) }) { uiFontScale = it }
             }
@@ -4566,7 +4609,7 @@ class MainActivity : Activity() {
                 subHeader("关于")
                 val c = card(); content.addView(c)
                 c.addView(tv("hANDs#dB", 20f, true))
-                c.addView(tv("版本 0.1.5.2\nKotlin 原生，Whisper 本地对齐：tiny 内置，base/small 首次下载后离线。\n强制对齐 + 逐词时间戳，歌词语言自动识别。\n音频本地上传，不提供在线下载。\n默认纯黑底 · 2K 60fps · 大封面 · 翻译+频谱 · 水印 @hANDs_dB", 13.5f, a = 170))
+                c.addView(tv("版本 0.1.5.3\nKotlin 原生，Whisper 本地对齐：tiny 内置，base/small 首次下载后离线。\n强制对齐 + 逐词时间戳，歌词语言自动识别。\n音频本地上传，不提供在线下载。\n默认纯黑底 · 2K 60fps · 大封面 · 翻译+频谱 · 水印 @hANDs_dB", 13.5f, a = 170))
             }
         }
     }

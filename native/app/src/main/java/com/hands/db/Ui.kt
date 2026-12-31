@@ -139,7 +139,7 @@ class IosSwitch(ctx: Context, checked: Boolean, private val accent: Int, private
         anim?.cancel()
         anim = ValueAnimator.ofFloat(frac, to).apply {
             duration = 300
-            interpolator = if (spring) OvershootInterpolator(1.15f) else DecelerateInterpolator()
+            interpolator = if (spring) Flubber.spring else Flubber.smoother
             addUpdateListener { frac = it.animatedValue as Float; invalidate() }
             start()
         }
@@ -289,7 +289,7 @@ class IosSlider(ctx: Context, value: Float, private val min: Float, private val 
                 dragging = false
                 Haptics.tick(context, 0.4f)
                 ValueAnimator.ofFloat(thumbScale, 1f).apply {
-                    duration = 220; interpolator = OvershootInterpolator(2f)
+                    duration = 300; interpolator = Flubber.spring
                     addUpdateListener { thumbScale = it.animatedValue as Float; invalidate() }; start()
                 }
                 invalidate(); return true
@@ -307,6 +307,8 @@ class SegmentedView(ctx: Context, private val labels: List<String>, selected: In
     private var sel = selected
     private var thumbFrac = selected.toFloat()
     private var thumbAnim: ValueAnimator? = null
+    private var dragging = false; private var downX = 0f; private var dragMoved = false
+    private var thumbVel = 0f; private var lastFrac = selected.toFloat(); private var lastMoveMs = 0L
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val textP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textSize = 13.5f * d; textAlign = Paint.Align.CENTER
@@ -320,9 +322,14 @@ class SegmentedView(ctx: Context, private val labels: List<String>, selected: In
         p.color = if (dark) Color.rgb(36,36,36) else Color.rgb(240,240,242)
         cv.drawRoundRect(RectF(0f, 0f, width.toFloat(), height.toFloat()), r, r, p)
         val segW = (width - 6 * d) / labels.size
-        val tx = 3 * d + thumbFrac * segW
+        // Flubber morph: thumb stretches along travel with velocity,
+        // volume-preserving, and relaxes back to a pill when settled.
+        val (sqW, sqH) = Flubber.squash(thumbVel)
+        val tw = segW * sqW; val th = (height - 6 * d) * sqH
+        val tx = 3 * d + thumbFrac * segW + segW / 2 - tw / 2
+        val ty = height / 2f - th / 2
         p.color = if (dark) Color.rgb(58, 58, 58) else Color.WHITE
-        cv.drawRoundRect(RectF(tx, 3 * d, tx + segW, height - 3 * d), (height - 6 * d) / 2, (height - 6 * d) / 2, p)
+        cv.drawRoundRect(RectF(tx, ty, tx + tw, ty + th), th / 2, th / 2, p)
         p.style = Paint.Style.FILL
         labels.forEachIndexed { i, label ->
             val cx = 3 * d + segW * i + segW / 2
@@ -332,24 +339,65 @@ class SegmentedView(ctx: Context, private val labels: List<String>, selected: In
             cv.drawText(label, cx, height / 2f - (textP.descent() + textP.ascent()) / 2, textP)
         }
     }
-    override fun onTouchEvent(ev: MotionEvent): Boolean {
-        if (ev.actionMasked == MotionEvent.ACTION_UP) {
-            val segW = (width - 6 * d) / labels.size
-            val i = ((ev.x - 3 * d) / segW).toInt().coerceIn(0, labels.size - 1)
-            if (i != sel) {
-                sel = i; Haptics.selection(context)
-                // Nonlinear in-place thumb slide; cancel any in-flight slide so
-                // rapid taps retarget from the current position, never jump.
-                thumbAnim?.cancel()
-                thumbAnim = ValueAnimator.ofFloat(thumbFrac, i.toFloat()).apply {
-                    duration = 320; interpolator = OvershootInterpolator(0.9f)
-                    addUpdateListener { thumbFrac = it.animatedValue as Float; invalidate() }; start()
-                }
-                onPick(i)
-            } else Haptics.tick(context, 0.3f)
-            return true
+    private fun snapTo(i: Int, fire: Boolean) {
+        val changed = i != sel
+        sel = i
+        thumbAnim?.cancel()
+        val from = thumbFrac; var prev = from; var prevMs = android.os.SystemClock.uptimeMillis()
+        thumbAnim = ValueAnimator.ofFloat(from, i.toFloat()).apply {
+            duration = 380; interpolator = Flubber.spring
+            addUpdateListener {
+                thumbFrac = it.animatedValue as Float
+                val now = android.os.SystemClock.uptimeMillis()
+                val dt = max(1L, now - prevMs) / 1000f
+                thumbVel = (thumbFrac - prev) / dt * 0.45f
+                prev = thumbFrac; prevMs = now
+                invalidate()
+            }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(a: android.animation.Animator) { thumbVel = 0f; invalidate() }
+            })
+            start()
         }
-        return ev.actionMasked == MotionEvent.ACTION_DOWN || super.onTouchEvent(ev)
+        if (fire && changed) { Haptics.selection(context); onPick(i) }
+        else if (fire) Haptics.tick(context, 0.3f)
+    }
+    override fun onTouchEvent(ev: MotionEvent): Boolean {
+        val segW = (width - 6 * d) / labels.size
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                parent?.requestDisallowInterceptTouchEvent(true)
+                dragging = true; dragMoved = false; downX = ev.x
+                thumbAnim?.cancel(); lastFrac = thumbFrac
+                lastMoveMs = android.os.SystemClock.uptimeMillis()
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (!dragging) return true
+                if (abs(ev.x - downX) > 6 * d) dragMoved = true
+                if (dragMoved) {
+                    // Thumb follows the finger 1:1 with soft edge resistance.
+                    var f = (ev.x - 3 * d) / segW - 0.5f
+                    val maxF = (labels.size - 1).toFloat()
+                    if (f < 0f) f *= 0.35f else if (f > maxF) f = maxF + (f - maxF) * 0.35f
+                    val now = android.os.SystemClock.uptimeMillis()
+                    val dt = max(1L, now - lastMoveMs) / 1000f
+                    thumbVel = (f - lastFrac) / dt * 0.45f
+                    lastFrac = f; lastMoveMs = now
+                    thumbFrac = f; invalidate()
+                }
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                dragging = false
+                parent?.requestDisallowInterceptTouchEvent(false)
+                val i = if (dragMoved) thumbFrac.roundToInt().coerceIn(0, labels.size - 1)
+                    else ((ev.x - 3 * d) / segW).toInt().coerceIn(0, labels.size - 1)
+                snapTo(i, fire = ev.actionMasked == MotionEvent.ACTION_UP)
+                return true
+            }
+        }
+        return super.onTouchEvent(ev)
     }
 }
 
@@ -360,6 +408,10 @@ class NavView(ctx: Context, private val labels: List<String>, selected: Int,
     private val d = resources.displayMetrics.density
     private var sel = selected
     private var capFrac = selected.toFloat()
+    private var capAnim: ValueAnimator? = null
+    private var capVel = 0f
+    private var dragging = false; private var downX = 0f; private var dragMoved = false
+    private var lastFrac = selected.toFloat(); private var lastMoveMs = 0L
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val textP = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 11.5f * d; textAlign = Paint.Align.CENTER }
     init { isClickable = true }
@@ -367,11 +419,15 @@ class NavView(ctx: Context, private val labels: List<String>, selected: Int,
         setMeasuredDimension(MeasureSpec.getSize(wSpec), (62 * d).roundToInt())
     override fun onDraw(cv: Canvas) {
         val segW = width.toFloat() / labels.size
-        val capW = segW - 14 * d
+        // Flubber morph capsule: stretches with travel velocity, settles round.
+        val (sqW, sqH) = Flubber.squash(capVel)
+        val capW = (segW - 14 * d) * sqW
+        val capH = (height - 14 * d) * sqH
         val cx = segW * capFrac + segW / 2
+        val cy = height / 2f
         p.style = Paint.Style.FILL
         p.color = withAlpha(fg, 30)
-        cv.drawRoundRect(RectF(cx - capW / 2, 7 * d, cx + capW / 2, height - 7 * d), 26 * d, 26 * d, p)
+        cv.drawRoundRect(RectF(cx - capW / 2, cy - capH / 2, cx + capW / 2, cy + capH / 2), capH / 2, capH / 2, p)
         labels.forEachIndexed { i, label ->
             val ix = segW * i + segW / 2
             val color = if (i == sel) accent else withAlpha(fg, 150)
@@ -447,20 +503,64 @@ class NavView(ctx: Context, private val labels: List<String>, selected: Int,
         }
         p.style = Paint.Style.FILL
     }
-    override fun onTouchEvent(ev: MotionEvent): Boolean {
-        if (ev.actionMasked == MotionEvent.ACTION_UP) {
-            val i = (ev.x / (width.toFloat() / labels.size)).toInt().coerceIn(0, labels.size - 1)
-            if (i != sel) {
-                sel = i; Haptics.selection(context)
-                ValueAnimator.ofFloat(capFrac, i.toFloat()).apply {
-                    duration = 340; interpolator = OvershootInterpolator(0.8f)
-                    addUpdateListener { capFrac = it.animatedValue as Float; invalidate() }; start()
-                }
-                onPick(i)
+    private fun snapTo(i: Int, fire: Boolean) {
+        val changed = i != sel
+        sel = i
+        capAnim?.cancel()
+        val from = capFrac; var prev = from; var prevMs = android.os.SystemClock.uptimeMillis()
+        capAnim = ValueAnimator.ofFloat(from, i.toFloat()).apply {
+            duration = 420; interpolator = Flubber.spring
+            addUpdateListener {
+                capFrac = it.animatedValue as Float
+                val now = android.os.SystemClock.uptimeMillis()
+                val dt = max(1L, now - prevMs) / 1000f
+                capVel = (capFrac - prev) / dt * 0.45f
+                prev = capFrac; prevMs = now
+                invalidate()
             }
-            return true
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(a: android.animation.Animator) { capVel = 0f; invalidate() }
+            })
+            start()
         }
-        return ev.actionMasked == MotionEvent.ACTION_DOWN || super.onTouchEvent(ev)
+        if (fire && changed) { Haptics.selection(context); onPick(i) }
+    }
+    override fun onTouchEvent(ev: MotionEvent): Boolean {
+        val segW = width.toFloat() / labels.size
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                parent?.requestDisallowInterceptTouchEvent(true)
+                dragging = true; dragMoved = false; downX = ev.x
+                capAnim?.cancel(); lastFrac = capFrac
+                lastMoveMs = android.os.SystemClock.uptimeMillis()
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (!dragging) return true
+                if (abs(ev.x - downX) > 8 * d) dragMoved = true
+                if (dragMoved) {
+                    // Capsule follows the finger across tabs, soft edge resistance.
+                    var f = ev.x / segW - 0.5f
+                    val maxF = (labels.size - 1).toFloat()
+                    if (f < 0f) f *= 0.35f else if (f > maxF) f = maxF + (f - maxF) * 0.35f
+                    val now = android.os.SystemClock.uptimeMillis()
+                    val dt = max(1L, now - lastMoveMs) / 1000f
+                    capVel = (f - lastFrac) / dt * 0.45f
+                    lastFrac = f; lastMoveMs = now
+                    capFrac = f; invalidate()
+                }
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                dragging = false
+                parent?.requestDisallowInterceptTouchEvent(false)
+                val i = if (dragMoved) capFrac.roundToInt().coerceIn(0, labels.size - 1)
+                    else (ev.x / segW).toInt().coerceIn(0, labels.size - 1)
+                snapTo(i, fire = ev.actionMasked == MotionEvent.ACTION_UP)
+                return true
+            }
+        }
+        return super.onTouchEvent(ev)
     }
 }
 
