@@ -856,6 +856,8 @@ private fun drawIntroCardOverlay(cv: Canvas, w: Int, h: Int, song: Song, time: D
 /* ---- premium shader backgrounds (自研 Canvas 近似, 思路见 research-premium) ---- */
 private var premiumBgActive = false
 private var curShaderGrain = 0.5
+private var frostedKey = 0
+private var frostedBmp: Bitmap? = null
 private fun drawPremiumBg(cv: Canvas, w: Int, h: Int, song: Song, time: Double, mode: Int, u: Float) {
     val pal = curPal; val main = pal?.main ?: Color.rgb(70,60,140)
     val second = pal?.second ?: Color.rgb(40,90,160)
@@ -869,8 +871,10 @@ private fun drawPremiumBg(cv: Canvas, w: Int, h: Int, song: Song, time: Double, 
                 for (i in 0 until strips) {
                     val off = (sin(i*0.9 + time*0.25)*10*u).toFloat()
                     val srcX = (cover.width * i / strips).coerceIn(0, cover.width-2)
+                    // widen by the max sine offset so shifted strips never
+                    // leave unpainted seams at the edges
                     cv.drawBitmap(cover, Rect(srcX,0,srcX+max(1,cover.width/strips),cover.height),
-                        RectF(i*sw+off,0f,(i+1)*sw+off,h.toFloat()), p)
+                        RectF(i*sw+off-12*u,0f,(i+1)*sw+off+12*u,h.toFloat()), p)
                     p.color = Color.argb(if(i%2==0) 26 else 8,255,255,255)
                     cv.drawRect(i*sw,0f,(i+1)*sw,h.toFloat(),p)
                 }
@@ -890,9 +894,13 @@ private fun drawPremiumBg(cv: Canvas, w: Int, h: Int, song: Song, time: Double, 
             }
         }
         3 -> { // frosted transmission
-            song.cover?.let { val small = Bitmap.createScaledBitmap(it, 24, 24, true)
+            song.cover?.let { // cache the 24x24 frost source; recreating it
+                // every exported frame churned GC at 2K60
+                val key = System.identityHashCode(it)
+                if (key != frostedKey || frostedBmp == null) {
+                    frostedBmp = Bitmap.createScaledBitmap(it, 24, 24, true); frostedKey = key }
                 p.isFilterBitmap = true
-                cv.drawBitmap(small, null, RectF(-w*0.1f,-h*0.1f,w*1.1f,h*1.1f), p) }
+                cv.drawBitmap(frostedBmp!!, null, RectF(-w*0.1f,-h*0.1f,w*1.1f,h*1.1f), p) }
             cv.drawColor(Color.argb(120,240,242,248))
             cv.drawColor(rgba(main,0.18))
         }
@@ -945,6 +953,11 @@ private fun drawBgEffectLayer(cv: Canvas, w: Int, h: Int, song: Song, time: Doub
         ?: animLibraryRanked(song).firstOrNull()?.first
     curShaderGrain = st.shaderGrain.toDouble()
     val t = time * st.shaderSpeed
+    // The effect layer paints its own background: clear the suppression
+    // flag first, otherwise a stale true from a previous frame (classic
+    // template / intro paths never reset it) makes drawCardBg return
+    // immediately and the whole background renders black.
+    premiumBgActive = false
     when {
         top == null -> drawPremiumBg(cv, w, h, song, t, 0, u)
         top.template == 37 -> drawPremiumBg(cv, w, h, song, t, top.state, u)
@@ -2523,6 +2536,18 @@ private fun drawCardBg(cv: Canvas, w: Int, h: Int, song: Song, time: Double, ene
         cv.drawRect(0f,0f,w.toFloat(),h.toFloat(),p); p.shader = null
         p.shader = RadialGradient(w*0.5f,h*0.42f,max(w,h)*0.55f,rgba(accent,0.35),rgba(accent,0.0),Shader.TileMode.CLAMP)
         cv.drawRect(0f,0f,w.toFloat(),h.toFloat(),p); p.shader = null
+        // Canvas equivalent of the AGSL base (export software canvas):
+        // drifting accent glow + scanning band so frames keep moving and
+        // match the preview instead of freezing on a static gradient.
+        val gx = w * (0.5f + 0.22f * sin(time * 0.23).toFloat())
+        val gy = h * (0.42f + 0.14f * cos(time * 0.19).toFloat())
+        p.shader = RadialGradient(gx, gy, max(w,h)*0.42f, rgba(accent,0.30), rgba(accent,0.0), Shader.TileMode.CLAMP)
+        cv.drawRect(0f,0f,w.toFloat(),h.toFloat(),p); p.shader = null
+        val scanY = ((time * 0.14) % 1.0).toFloat() * h
+        p.shader = LinearGradient(0f, scanY - h*0.09f, 0f, scanY + h*0.09f,
+            intArrayOf(Color.TRANSPARENT, rgba(accent,0.16), Color.TRANSPARENT),
+            floatArrayOf(0f,0.5f,1f), Shader.TileMode.CLAMP)
+        cv.drawRect(0f,0f,w.toFloat(),h.toFloat(),p); p.shader = null
     }
     when (state) {
         -1 -> {}
@@ -2833,6 +2858,7 @@ private fun drawDiscCover(cv: Canvas, cx: Float, vy: Float, vr: Float, time: Dou
 
 fun drawFrame(cv: Canvas, w: Int, h: Int, song: Song, time: Double, st: Style,
               spectrum: FloatArray? = null, fadeAlpha: Float = 1f) {
+    premiumBgActive = false // per-frame state; never leak across frames/templates
     setCoverPalette(song, st)
     if (st.aspect == 3) {
         // Safe preset: whole composition inset clear of right rail + bottom

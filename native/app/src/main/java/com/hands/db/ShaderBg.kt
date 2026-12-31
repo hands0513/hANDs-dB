@@ -59,10 +59,18 @@ half4 main(vec2 fragCoord){
     private var shader: RuntimeShader? = null
     private var failed = false
 
-    /** Returns true if shader painted the background. */
+    /** Returns true if shader painted the background.
+     *  AGSL RuntimeShader only renders on a hardware-accelerated canvas.
+     *  Export draws each frame into a software Bitmap canvas before GL
+     *  upload, where RuntimeShader silently paints nothing/black while
+     *  reporting success -- that made exported shader backgrounds black
+     *  even though the (hardware) preview looked fine. Refuse software
+     *  canvases so callers paint their Canvas equivalent instead, and do
+     *  not poison [failed]: a later hardware preview must still work. */
     fun draw(cv: Canvas, w: Int, h: Int, mode: Int, time: Double,
              accent: Int, levels: FloatArray, beat: Double): Boolean {
         if (Build.VERSION.SDK_INT < 33 || failed) return false
+        if (!cv.isHardwareAccelerated) return false
         return try {
             val sh = shader ?: RuntimeShader(SRC).also { shader = it }
             sh.setFloatUniform("u_time", time.toFloat())
