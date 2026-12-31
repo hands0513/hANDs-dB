@@ -183,7 +183,7 @@ class MainActivity : Activity() {
     private fun resLabel() = listOf("720p","1080p","2K","4K")[listOf(720,1080,1440,2160).indexOf(res).coerceAtLeast(0)]
     private fun videoBitrateLabel() = listOf("流畅","主流","高码率","极致")[videoBitrateTier.coerceIn(0,3)]
     private fun estVideoMbps(): Double {
-        val (w,h) = when (style.aspect) { 1 -> (res*9/16) to (res*16/9); 2 -> (res*2/3) to (res*2/3); else -> (res*16/9) to res }
+        val (w,h) = when (style.aspect) { 1 -> res to (res*16/9); 2 -> (res*2/3) to (res*2/3); else -> (res*16/9) to res }
         val mainstream = (w.toDouble()*h*fps*0.12).coerceIn(2_800_000.0, 60_000_000.0)
         return mainstream * listOf(0.6,1.0,1.6,2.5)[videoBitrateTier.coerceIn(0,3)] / 1_000_000.0
     }
@@ -790,7 +790,7 @@ class MainActivity : Activity() {
                 style = style.copy(karaoke = !cmd.contains("关")); done("逐字${if (style.karaoke) "开" else "关"}")
             }
             cmd.contains("竖屏") -> {
-                style = style.copy(aspect = 1, vertical = true); res = 1080; fps = 60; done("竖屏 9:16")
+                style = style.copy(aspect = 1, vertical = true); res = 1080; fps = 60; done("抖音竖屏 1080×1920")
             }
             cmd.contains("横屏") -> {
                 style = style.copy(aspect = 0, vertical = false); res = 1440; fps = 60; done("横屏 2K60")
@@ -1712,6 +1712,9 @@ class MainActivity : Activity() {
                     startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).apply { type = "audio/*" }, 1)
                 }
                 replaceBtn.layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                replaceBtn.maxLines = 1
+                replaceBtn.ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+                replaceBtn.setPadding(dp(16), 0, dp(16), 0)
                 audioRow.addView(replaceBtn)
                 val removeBtn = btn("✕") {
                     player?.release(); player = null
@@ -1842,7 +1845,7 @@ class MainActivity : Activity() {
 
         section(content, "s3", "3 · 版式", "") { c ->
             c.addView(fieldLabel("一键预设"))
-            segmented(c, listOf("横屏 · 2K60", "竖屏 · 9:16"), if (style.aspect == 1) 1 else 0) {
+            segmented(c, listOf("横屏 · 2K60", "竖屏 · 抖音"), if (style.aspect == 1) 1 else 0) {
                 if (it == 1) { style = style.copy(aspect = 1, vertical = true, layout = 0); res = 1080; fps = 60 }
                 else { style = style.copy(aspect = 0, vertical = false, layout = 0); res = 1440; fps = 60 }
                 content.post { buildUi() }
@@ -1898,7 +1901,7 @@ class MainActivity : Activity() {
                 templateEntry(c)
             }
             c.addView(fieldLabel("画幅"))
-            segmented(c, listOf("16:9", "9:16 竖屏", "1:1"), style.aspect) {
+            segmented(c, listOf("16:9", "抖音 9:16", "1:1"), style.aspect) {
                 style = style.copy(aspect = it, vertical = it == 1)
             }
             fontEntry(c)
@@ -2098,7 +2101,7 @@ class MainActivity : Activity() {
         thread {
             try {
                 val (w, h) = when (style.aspect) {
-                    1 -> (res * 9 / 16) to (res * 16 / 9)
+                    1 -> res to (res * 16 / 9)
                     2 -> (res * 2 / 3) to (res * 2 / 3)
                     else -> (res * 16 / 9) to res
                 }
@@ -2542,7 +2545,7 @@ class MainActivity : Activity() {
                 subHeader("导出规格")
                 val c = card(); content.addView(c)
                 c.addView(fieldLabel("画幅"))
-                segmented(c, listOf("16:9", "9:16 竖屏", "1:1"), style.aspect) {
+                segmented(c, listOf("16:9", "抖音 9:16", "1:1"), style.aspect) {
                     style = style.copy(aspect = it, vertical = it == 1)
                 }
                 c.addView(fieldLabel("分辨率"))
@@ -2636,11 +2639,31 @@ class MainActivity : Activity() {
                 subHeader("关于")
                 val c = card(); content.addView(c)
                 c.addView(tv("hANDs#dB", 20f, true))
-                c.addView(tv("版本 0.1.0\nKotlin 原生，Whisper tiny 内置离线对齐。\n音频本地上传，不提供在线下载。\n默认纯黑底 · 2K 60fps · 大封面 · 翻译+频谱 · 水印 @hANDs_dB", 13.5f, a = 170))
+                c.addView(tv("版本 0.1.1\nKotlin 原生，Whisper tiny 内置离线对齐。\n音频本地上传，不提供在线下载。\n默认纯黑底 · 2K 60fps · 大封面 · 翻译+频谱 · 水印 @hANDs_dB", 13.5f, a = 170))
             }
         }
     }
 
+    /** Robust audio filename: some providers (WeChat/QQ/MediaStore) return
+     *  empty DISPLAY_NAME — fall back to path segment, MIME extension, song. */
+    private fun audioDisplayName(uri: Uri): String {
+        fun clean(n: String?) = n?.trim()?.substringAfterLast('/')?.substringAfterLast(':')
+            ?.let { try { java.net.URLDecoder.decode(it, "UTF-8") } catch (e: Exception) { it } }
+            ?.trim().orEmpty()
+        val fromProvider = try {
+            contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                null, null, null)?.use { cur ->
+                if (cur.moveToFirst() && cur.columnCount > 0) clean(cur.getString(0)) else ""
+            } ?: ""
+        } catch (e: Exception) { "" }
+        if (fromProvider.isNotEmpty() && !fromProvider.all { it.isDigit() }) return fromProvider
+        val seg = clean(uri.lastPathSegment)
+        if (seg.isNotEmpty() && seg.contains('.') && !seg.all { it.isDigit() || it == '.' }) return seg
+        val ext = android.webkit.MimeTypeMap.getSingleton()
+            .getExtensionFromMimeType(contentResolver.getType(uri) ?: "") ?: "mp3"
+        val base = song.title.trim().ifEmpty { "音频文件" }
+        return if (base.endsWith(".$ext", true)) base else "$base.$ext"
+    }
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         if (tab == 4 && settingsPage != null) { settingsPage = null; buildUi(animate = true, preserveScroll = false) }
@@ -2651,12 +2674,7 @@ class MainActivity : Activity() {
         val uri: Uri = data?.data ?: return
         when (requestCode) {
             1 -> {
-                audioName = try {
-                    contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
-                        null, null, null)?.use { cur ->
-                        if (cur.moveToFirst()) cur.getString(0) ?: "" else ""
-                    } ?: ""
-                } catch (e: Exception) { "" }
+                audioName = audioDisplayName(uri)
                 status("解码音频中…")
                 thread {
                     val p = decodePcm(this, uri)

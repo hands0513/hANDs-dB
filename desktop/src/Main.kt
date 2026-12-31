@@ -16,7 +16,7 @@ import javax.swing.border.EmptyBorder
 import kotlin.concurrent.thread
 import kotlin.math.*
 
-// hANDs#dB desktop 0.1.1 — Kotlin/JVM + Swing, zero dependencies.
+// hANDs#dB desktop 0.1.2 — Kotlin/JVM + Swing, zero dependencies.
 // Full parity with the Android app (same tabs, sections, labels, order and
 // defaults), adapted to PC habits: left nav rail, pinned center preview,
 // scrolling control column, menu bar, shortcuts, drag & drop, wheel seek,
@@ -29,7 +29,7 @@ import kotlin.math.*
 // align / merge-translation / draft JSON / default titles / MV commands are
 // ported from the Android sources.
 
-private const val VERSION = "0.1.1"
+private const val VERSION = "0.1.2"
 
 // ---------- palette (appearance: 0 follow system, 1 dark, 2 light) ----------
 object Pal {
@@ -1184,7 +1184,7 @@ class App {
         rebuildControl()
     }
     fun openAudio(file: File) {
-        audioFile = file; audioName = file.name
+        audioFile = file; audioName = file.name.ifBlank { song.title.ifBlank { "音频文件" } + "." + file.extension.ifBlank { "mp3" } }
         status("解码音频中…")
         thread {
             val dur = Ffmpeg.durationSec(file)
@@ -1545,7 +1545,7 @@ class App {
             }
             cmd.contains("竖屏") -> {
                 style = style.copy(aspect = 1, vertical = true); res = 1080; fps = 60
-                done("竖屏 9:16")
+                done("抖音竖屏 1080×1920")
             }
             cmd.contains("横屏") -> {
                 style = style.copy(aspect = 0, vertical = false); res = 1440; fps = 60
@@ -1744,13 +1744,13 @@ class App {
         listOf(720, 1080, 1440, 2160).indexOf(res).coerceAtLeast(0)]
     fun videoBitrateLabel() = listOf("流畅", "主流", "高码率", "极致")[videoBitrateTier.coerceIn(0, 3)]
     fun exportSize(): Pair<Int, Int> = when (style.aspect) {
-        1 -> (res * 9 / 16) to (res * 16 / 9) // vertical: res is the short-side tier
+        1 -> res to (res * 16 / 9) // vertical: res is the short-side tier
         2 -> (res * 2 / 3) to (res * 2 / 3)
         else -> (res * 16 / 9) to res
     }
     fun estVideoMbps(): Double {
         val (w, h) = when (style.aspect) {
-            1 -> (res * 9 / 16) to (res * 16 / 9)
+            1 -> res to (res * 16 / 9)
             2 -> (res * 2 / 3) to (res * 2 / 3)
             else -> (res * 16 / 9) to res
         }
@@ -2401,7 +2401,7 @@ class App {
         // 3 · 版式
         col.add(section("s3", "▦", "3 · 版式", "") { c ->
             c.add(fieldLabel("一键预设"))
-            c.add(Segmented(listOf("横屏 · 2K60", "竖屏 · 9:16"),
+            c.add(Segmented(listOf("横屏 · 2K60", "竖屏 · 抖音"),
                 if (style.aspect == 1) 1 else 0) { i ->
                 if (i == 1) { style = style.copy(aspect = 1, vertical = true, layout = 0); res = 1080; fps = 60 }
                 else { style = style.copy(aspect = 0, vertical = false, layout = 0); res = 1440; fps = 60 }
@@ -2462,7 +2462,7 @@ class App {
                 })
             }
             c.add(fieldLabel("画幅"))
-            c.add(Segmented(listOf("16:9", "9:16 竖屏", "1:1"), style.aspect) { i ->
+            c.add(Segmented(listOf("16:9", "抖音 9:16", "1:1"), style.aspect) { i ->
                 style = style.copy(aspect = i, vertical = i == 1)
                 saveProps(); transitionPreview(); refreshEstimate()
             })
@@ -2913,7 +2913,7 @@ class App {
                 subHeader(col, "导出规格")
                 val c = CardPanel()
                 c.add(fieldLabel("画幅"))
-                c.add(Segmented(listOf("16:9", "9:16 竖屏", "1:1"), style.aspect) { i ->
+                c.add(Segmented(listOf("16:9", "抖音 9:16", "1:1"), style.aspect) { i ->
                     style = style.copy(aspect = i, vertical = i == 1)
                     saveProps(); transitionPreview(); refreshEstimate()
                 })
