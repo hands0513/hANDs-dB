@@ -29,6 +29,9 @@ data class Style(
     var fontFamily: Int = 0, // 0 sans 1 serif 2 mono 3 rounded 4 handwriting 5 condensed
     var showIntroCard: Boolean = false, var introCardSec: Float = 3f,
     var animEffect: Int = 0, // animation library: 0 auto 1 single 2 grid 3 stack
+    var autoCoverColor: Boolean = true, var coverColorStrength: Float = 0.75f,
+    var aiTemplate: Int = 36, // AI MV template (default 紫夜卡片), user-switchable
+    var shaderChoice: Int = -1, var shaderSpeed: Float = 1f, var shaderGrain: Float = 0.5f, var shaderIntensity: Float = 0.75f,
     var spectrumStyle: Int = 0 // 0经典柱 1镜像柱 2波形线 3圆点 4阶梯块 5霓虹线 6双色渐变柱 7环形波点
 )
 
@@ -91,6 +94,75 @@ private fun accents(cover: Bitmap?): Pair<Int, Int> {
     return accentCache to accent2Cache
 }
 
+
+/* ---- cover main-color palette: ALL templates take bg tone from cover ---- */
+data class CoverPalette(val main: Int, val second: Int, val lum: Double)
+private var palCacheKey = 0; private var palCache: CoverPalette? = null
+fun coverPalette(cover: Bitmap?): CoverPalette? {
+    if (cover == null) return null
+    val key = System.identityHashCode(cover)
+    palCache?.let { if (key == palCacheKey) return it }
+    return try {
+        val small = Bitmap.createScaledBitmap(cover, 48, 48, true)
+        val px = IntArray(48*48); small.getPixels(px,0,48,0,0,48,48)
+        var wr=0.0; var wg=0.0; var wb=0.0; var wsum=0.0; var lumSum=0.0
+        val buckets = HashMap<Int, DoubleArray>()
+        for (c in px) {
+            val r=Color.red(c); val g=Color.green(c); val b=Color.blue(c)
+            val mx=max(r,max(g,b)); val mn=min(r,min(g,b))
+            val sat=if(mx==0)0.0 else (mx-mn).toDouble()/mx
+            val lum=(0.2126*r+0.7152*g+0.0722*b)/255.0; lumSum+=lum
+            val wgt=0.35+sat*1.6 // saturation-weighted main color
+            wr+=r*wgt; wg+=g*wgt; wb+=b*wgt; wsum+=wgt
+            val bk=buckets.getOrPut((r shr 5)*64+(g shr 5)*8+(b shr 5)){DoubleArray(4)}
+            bk[0]+=wgt; bk[1]+=r*wgt; bk[2]+=g*wgt; bk[3]+=b*wgt
+        }
+        val main=Color.rgb((wr/wsum).roundToInt(),(wg/wsum).roundToInt(),(wb/wsum).roundToInt())
+        val mh=FloatArray(3); Color.colorToHSV(main,mh)
+        var second=accents(cover).second; var bestScore=-1.0
+        for (bk in buckets.values) {
+            if (bk[0]<=0) continue
+            val col=Color.rgb((bk[1]/bk[0]).roundToInt(),(bk[2]/bk[0]).roundToInt(),(bk[3]/bk[0]).roundToInt())
+            val ch=FloatArray(3); Color.colorToHSV(col,ch)
+            var dh=abs(ch[0]-mh[0]); if(dh>180)dh=360-dh
+            val score=bk[0]*(0.4+dh/180.0)*(0.4+ch[1])
+            if(score>bestScore){bestScore=score;second=col}
+        }
+        CoverPalette(main,second,lumSum/px.size).also{palCacheKey=key;palCache=it}
+    } catch(e:Exception){ null }
+}
+private var curPal: CoverPalette? = null
+private var curPalStrength = 0.75
+private fun setCoverPalette(song: Song, st: Style) {
+    curPal = if (st.autoCoverColor) coverPalette(song.cover) else null
+    curPalStrength = st.coverColorStrength.toDouble().coerceIn(0.0,1.0)
+}
+private fun lumOf(c:Int)=(0.2126*Color.red(c)+0.7152*Color.green(c)+0.0722*Color.blue(c))/255.0
+private fun toneTo(c:Int, targetLum:Double):Int {
+    val hsv=FloatArray(3); Color.colorToHSV(c,hsv)
+    hsv[1]=(hsv[1]*1.15f).coerceIn(0.12f,0.92f)
+    var lo=0f; var hi=1f
+    repeat(18){ val mid=(lo+hi)/2; hsv[2]=mid
+        if(lumOf(Color.HSVToColor(hsv))<targetLum) lo=mid else hi=mid }
+    hsv[2]=(lo+hi)/2; return Color.HSVToColor(hsv)
+}
+/** Background tone from cover main color, keeping the template's light/dark
+ *  character so text contrast survives; strength blends toward default. */
+fun coverBg(default: Int): Int {
+    val pal=curPal ?: return default
+    val dl=lumOf(default)
+    val derived=when{
+        dl>0.62 -> mixColor(toneTo(pal.main,0.86), Color.WHITE, 0.35)
+        dl>0.30 -> toneTo(pal.main,0.52) // saturated mid templates (brat)
+        else -> toneTo(pal.main, max(0.045, dl*0.9))
+    }
+    return mixColor(default, derived, curPalStrength, Color.alpha(default)/255.0)
+}
+fun coverGlow(default:Int):Int {
+    val pal=curPal ?: return default
+    return mixColor(default, toneTo(pal.second,0.55), curPalStrength*0.8, Color.alpha(default)/255.0)
+}
+
 /* ---- blurred melted background, cached (HTML buildBg: blur + saturate 1.5 + brightness 1.05) ---- */
 private var bgCacheKey = ""
 private var bgCache: Bitmap? = null
@@ -132,13 +204,24 @@ private var bgCompKey = ""
 private var bgComp: Bitmap? = null
 private fun buildBgComposite(w: Int, h: Int, st: Style, song: Song, accent: Int, accent2: Int): Bitmap {
     val src = st.aiBg ?: song.cover
-    val key = "$w,$h,${src?.let { System.identityHashCode(it) }},${st.blur.roundToInt()},$accent,${st.darken}"
+    val key = "$w,$h,${src?.let { System.identityHashCode(it) }},${st.blur.roundToInt()},$accent,${st.darken},${st.autoCoverColor},${st.coverColorStrength},${curPal?.main}"
     bgComp?.let { if (key == bgCompKey) return it }
     val base = buildBg(w, h, src, st.blur, accent, accent2)
     val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
     val g = Canvas(bmp)
     g.drawBitmap(base, 0f, 0f, null)
-    g.drawColor(Color.argb((st.darken * 255).roundToInt(), 8, 9, 12))
+    curPal?.let { pal -> // main-color wash over melted cover
+        g.drawColor(rgba(toneTo(pal.main, 0.16), 0.38 * curPalStrength))
+        val p2 = Paint()
+        p2.shader = RadialGradient(w*0.28f, h*0.36f, max(w,h)*0.62f,
+            intArrayOf(rgba(pal.main, 0.30*curPalStrength), Color.TRANSPARENT), null, Shader.TileMode.CLAMP)
+        g.drawRect(0f,0f,w.toFloat(),h.toFloat(),p2)
+        p2.shader = RadialGradient(w*0.80f, h*0.78f, max(w,h)*0.55f,
+            intArrayOf(rgba(pal.second, 0.22*curPalStrength), Color.TRANSPARENT), null, Shader.TileMode.CLAMP)
+        g.drawRect(0f,0f,w.toFloat(),h.toFloat(),p2)
+    }
+    val dk = coverBg(Color.rgb(8,9,12))
+    g.drawColor(Color.argb((st.darken * 255).roundToInt(), Color.red(dk), Color.green(dk), Color.blue(dk)))
     bgCompKey = key; bgComp = bmp
     return bmp
 }
@@ -164,6 +247,7 @@ private fun overlayCache(w: Int, h: Int): Bitmap {
 }
 /** Warm every per-frame cache before encoding so frame 1 pays no setup cost. */
 fun warmRenderCaches(w: Int, h: Int, song: Song, st: Style) {
+    setCoverPalette(song, st)
     val (accent, accent2) = accents(song.cover)
     buildBgComposite(w, h, st, song, accent, accent2)
     overlayCache(w, h)
@@ -667,23 +751,161 @@ private fun titleBlock(cv: Canvas, song: Song, st: Style, cxIn: Float, y: Float,
     }
     return blockH
 }
+
+/** AI generated background segments: section hard-cut by song progress,
+ *  ping-pong frames inside a segment. Returns true if painted. */
+private fun drawAiBg(cv: Canvas, w: Int, h: Int, song: Song, time: Double, st: Style, u: Float): Boolean {
+    val segs = st.footageImages.filterNotNull()
+    if (segs.isEmpty()) return false
+    val dur = if (song.duration > 0) song.duration else (song.cues.lastOrNull()?.t ?: 0.0) + 4
+    val frac = if (dur > 0) (time / dur).coerceIn(0.0, 0.999) else 0.0
+    val seg = segs[(frac * segs.size).toInt().coerceIn(0, segs.lastIndex)]
+    if (seg.frames.isEmpty()) return false
+    val idx = ((time * 5).toInt() % seg.frames.size + seg.frames.size) % seg.frames.size
+    drawFullImage(cv, seg.frames[idx], w, h, 1.05f, sin(time * 0.05).toFloat() * 8f * u)
+    val p = Paint(); p.color = rgba(coverBg(Color.rgb(6,16,40)), 70/255.0)
+    cv.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p)
+    return true
+}
+
 private fun drawIntroCardOverlay(cv: Canvas, w: Int, h: Int, song: Song, time: Double, st: Style, accent: Int, u: Float) {
+    // 片头丝滑接入: last 0.8s morphs card/title/BPM into skeleton positions,
+    // bg wash fades revealing main video underneath (drawn by caller).
     val cs = coverStyle(song); val bpm = seaEstBpm(song)
-    drawCardBg(cv, w, h, song, time, 0.5, accent, u, -1)
-    if (!cs.light) { val pp = Paint(); pp.color = Color.argb(90,40,24,90); cv.drawRect(0f,0f,w.toFloat(),h.toFloat(),pp) }
+    val beatSec = 60.0 / bpm
+    val introEnd = (kotlin.math.round(st.introCardSec / beatSec) * beatSec).coerceAtLeast(1.2)
+    val q = easeInOut((time - (introEnd - 0.8)) / 0.8)
+    val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    if (q < 1.0) {
+        drawCardBg(cv, w, h, song, time, 0.5, accent, u, -1)
+        if (!cs.light) { p.color = rgba(coverBg(Color.rgb(40,24,90)), 90/255.0); cv.drawRect(0f,0f,w.toFloat(),h.toFloat(),p) }
+        if (q > 0.0) { // wash out to reveal main
+            p.color = Color.argb((q * 255).roundToInt(), 0, 0, 0)
+            // use saveLayer alpha trick via translucent black is wrong; instead
+            // caller draws main first and we fade overlay by alpha below
+        }
+    }
     val enter = (time / 0.6).coerceIn(0.0, 1.0)
-    val cardSize = h * 0.45f * (0.94f + 0.06f * enter.toFloat())
-    drawCoverCardImg(cv, song, w/2f, h*0.40f, cardSize, (255*enter).roundToInt(), Color.argb(180,255,255,255), u)
-    val p = Paint(Paint.ANTI_ALIAS_FLAG); p.textAlign = Paint.Align.CENTER
-    p.setFont(false, 700, 30f*u); p.color = cs.accent
-    cv.drawTextMid("$bpm BPM", w/2f, h*0.40f + cardSize/2 + 36f*u, p)
+    val pad = 52f * u
+    val cardFrom = h * 0.45f * (0.94f + 0.06f * enter.toFloat())
+    val cardTo = if (st.template == 36) h * 0.46f else h * 0.20f
+    val cardSize = (cardFrom + (cardTo - cardFrom) * q).toFloat()
+    val cardCx = (w/2f + ((if (st.template == 36) w/2f else pad + cardTo/2) - w/2f) * q).toFloat()
+    val cardCy = (h*0.40f + ((if (st.template == 36) h*0.40f else pad + cardTo/2) - h*0.40f) * q).toFloat()
+    val alpha = (255 * enter * (1 - q * if (st.template == 36) 0.25 else 0.85)).roundToInt().coerceIn(0,255)
+    drawCoverCardImg(cv, song, cardCx, cardCy, cardSize, alpha, Color.argb(180,255,255,255), u)
     val titleUp = song.title.ifEmpty { "UNTITLED" }.uppercase()
     val (tsI, _) = shrinkWrap(p, false, 900, 52f*u, 28f*u, titleUp, w*0.8f)
-    p.setFont(false, 900, tsI); p.color = cs.text
-    cv.drawTextMid(titleUp, w/2f, h*0.40f + cardSize/2 + 78f*u, p)
-    if (song.artist.isNotEmpty()) { p.setFont(false, 500, 22f*u); p.color = cs.sub
-        cv.drawTextMid(song.artist.uppercase(), w/2f, h*0.40f + cardSize/2 + 112f*u, p) }
+    // title morph: center big -> top-left skeleton
+    val titleSize = (tsI + (40f*u - tsI) * q).toFloat()
+    p.setFont(false, 900, titleSize)
+    val titleFromX = w/2f; val titleToX = pad + p.measureText(titleUp)/2
+    val titleX = (titleFromX + (titleToX - titleFromX) * q).toFloat()
+    val titleFromY = h*0.40f + cardFrom/2 + 78f*u; val titleToY = pad + 18f*u
+    val titleY = (titleFromY + (titleToY - titleFromY) * q).toFloat()
+    p.textAlign = Paint.Align.CENTER; p.color = cs.text
+    cv.drawTextMid(titleUp, titleX, titleY, p)
+    // BPM morph: under card center -> top-right
+    val bpmSize = (30f*u + (30f*u - 30f*u) * q).toFloat()
+    p.setFont(false, 700, bpmSize)
+    val bpmFromX = w/2f; val bpmToX = w - pad - p.measureText("$bpm BPM")/2
+    val bpmX = (bpmFromX + (bpmToX - bpmFromX) * q).toFloat()
+    val bpmFromY = h*0.40f + cardFrom/2 + 36f*u; val bpmToY = pad + 18f*u
+    val bpmY = (bpmFromY + (bpmToY - bpmFromY) * q).toFloat()
+    p.color = if (q > 0.5) cs.text else cs.accent
+    cv.drawTextMid("$bpm BPM", bpmX, bpmY, p)
+    if (song.artist.isNotEmpty() && q < 0.7) {
+        p.setFont(false, 500, 22f*u)
+        p.color = Color.argb(((1-q/0.7)*255).roundToInt().coerceIn(0,255),
+            Color.red(cs.sub), Color.green(cs.sub), Color.blue(cs.sub))
+        cv.drawTextMid(song.artist.uppercase(), w/2f, h*0.40f + cardFrom/2 + 112f*u, p)
+    }
 }
+
+/* ---- premium shader backgrounds (自研 Canvas 近似, 思路见 research-premium) ---- */
+private var premiumBgActive = false
+private var curShaderGrain = 0.5
+private fun drawPremiumBg(cv: Canvas, w: Int, h: Int, song: Song, time: Double, mode: Int, u: Float) {
+    val pal = curPal; val main = pal?.main ?: Color.rgb(70,60,140)
+    val second = pal?.second ?: Color.rgb(40,90,160)
+    val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    cv.drawColor(coverBg(Color.rgb(14,14,22)))
+    when (mode) {
+        1 -> { // Fluted Glass 长虹玻璃: vertical strips of cover, sine offset
+            val cover = song.cover
+            if (cover != null) {
+                val strips = 42; val sw = w.toFloat()/strips
+                for (i in 0 until strips) {
+                    val off = (sin(i*0.9 + time*0.25)*10*u).toFloat()
+                    val srcX = (cover.width * i / strips).coerceIn(0, cover.width-2)
+                    cv.drawBitmap(cover, Rect(srcX,0,srcX+max(1,cover.width/strips),cover.height),
+                        RectF(i*sw+off,0f,(i+1)*sw+off,h.toFloat()), p)
+                    p.color = Color.argb(if(i%2==0) 26 else 8,255,255,255)
+                    cv.drawRect(i*sw,0f,(i+1)*sw,h.toFloat(),p)
+                }
+                cv.drawColor(Color.argb(70,8,8,16))
+            }
+        }
+        2 -> { // aurora / backlit fog
+            for (k in 0..3) {
+                val path = Path(); val baseY = h*(0.25f+0.16f*k)
+                path.moveTo(0f, baseY)
+                for (x in 0..w step 48) path.lineTo(x.toFloat(),
+                    baseY + (sin(x*0.004+time*0.3+k*1.7)*h*0.05).toFloat())
+                path.lineTo(w.toFloat(), h.toFloat()); path.lineTo(0f,h.toFloat()); path.close()
+                p.shader = LinearGradient(0f,baseY-h*0.1f,0f,h.toFloat(),
+                    intArrayOf(rgba(if(k%2==0) main else second,0.34),Color.TRANSPARENT),null,Shader.TileMode.CLAMP)
+                cv.drawPath(path,p); p.shader=null
+            }
+        }
+        3 -> { // frosted transmission
+            song.cover?.let { val small = Bitmap.createScaledBitmap(it, 24, 24, true)
+                p.isFilterBitmap = true
+                cv.drawBitmap(small, null, RectF(-w*0.1f,-h*0.1f,w*1.1f,h*1.1f), p) }
+            cv.drawColor(Color.argb(120,240,242,248))
+            cv.drawColor(rgba(main,0.18))
+        }
+        4 -> { // pearl iridescence: thin-film hue bands
+            for (i in 0 until 26) {
+                val hsv = floatArrayOf(((i*14 + time*6) % 360).toFloat(), 0.28f, 0.92f)
+                p.color = rgba(Color.HSVToColor(hsv), 0.16)
+                val y = h*i/26f + (sin(time*0.2+i)*8*u).toFloat()
+                cv.drawRect(0f,y,w.toFloat(),y+h/26f+2,p)
+            }
+            cv.drawColor(rgba(main,0.22))
+        }
+        5 -> { // silk sheen diagonal bands
+            for (i in -4 until 14) {
+                val x = w*i/10f + (sin(time*0.25+i*0.8)*30*u).toFloat()
+                p.shader = LinearGradient(x,0f,x+w*0.16f,h.toFloat(),
+                    intArrayOf(Color.TRANSPARENT, rgba(brighten(main),0.30), Color.TRANSPARENT),
+                    floatArrayOf(0f,0.5f,1f), Shader.TileMode.CLAMP)
+                cv.drawRect(x-w*0.1f,0f,x+w*0.3f,h.toFloat(),p); p.shader=null
+            }
+        }
+        else -> { // Mesh/Grain gradient: cover three-color blobs
+            val cols = listOf(main, second, mixColor(main,second,0.5))
+            for (k in cols.indices) {
+                val cx = w*(0.25f+0.25f*k) + (sin(time*0.18+k*2.1)*w*0.06).toFloat()
+                val cy = h*(0.35f+0.15f*k) + (cos(time*0.14+k*1.6)*h*0.08).toFloat()
+                p.shader = RadialGradient(cx,cy,max(w,h)*0.55f,
+                    intArrayOf(rgba(cols[k],0.55),Color.TRANSPARENT),null,Shader.TileMode.CLAMP)
+                cv.drawRect(0f,0f,w.toFloat(),h.toFloat(),p); p.shader=null
+            }
+        }
+    }
+    // fine grain finishing (deterministic)
+    var seed = 1234567
+    p.color = Color.argb((32 * curShaderGrain).toInt().coerceIn(0,40),255,255,255)
+    repeat(900) { seed = seed*1103515245+12345; val gx = ((seed ushr 8) % max(1,w)).toFloat()
+        seed = seed*1103515245+12345; val gy = ((seed ushr 8) % max(1,h)).toFloat()
+        cv.drawRect(gx,gy,gx+1.6f*u,gy+1.6f*u,p) }
+    // vignette for text
+    p.shader = RadialGradient(w/2f,h/2f,max(w,h)*0.72f,
+        intArrayOf(Color.TRANSPARENT, Color.argb(120,0,0,0)),null,Shader.TileMode.CLAMP)
+    cv.drawRect(0f,0f,w.toFloat(),h.toFloat(),p); p.shader=null
+}
+
 private fun drawTemplate(cv: Canvas, w: Int, h: Int, song: Song, time: Double, st: Style,
                          spectrum: FloatArray?, accent: Int, accent2: Int, u: Float) {
     val portrait = h > w
@@ -695,6 +917,22 @@ private fun drawTemplate(cv: Canvas, w: Int, h: Int, song: Song, time: Double, s
     // Douyin safe rect (portrait): content top >= 0.09h, bottom <= 0.72h.
     val lyricBottom = if (portrait) h * 0.72f else h - 70f * u
     val contentTop = if (portrait) h * 0.09f else 36f * u
+    if (st.template == 37) { // 自动 shader: cover-fit top anim, zero choice
+        val top = ANIM_LIBRARY.firstOrNull { it.id == st.shaderChoice } ?: animLibraryRanked(song).firstOrNull()?.first
+        if (top != null && top.template == 37) { // premium shader bg + card skeleton
+            curShaderGrain = st.shaderGrain.toDouble()
+            drawPremiumBg(cv, w, h, song, time * st.shaderSpeed, top.state, u)
+            premiumBgActive = true
+            drawTemplate(cv, w, h, song, time,
+                st.copy(template = 36, showIntroCard = true),
+                spectrum, accent, accent2, u)
+            premiumBgActive = false
+        } else drawTemplate(cv, w, h, song, time,
+            st.copy(template = top?.template ?: 36, animEffect = (top?.state ?: 0) + 1,
+                showIntroCard = (top?.template ?: 36) == 36 || st.showIntroCard),
+            spectrum, accent, accent2, u)
+        return
+    }
     when (st.template) {
         1, 16 -> { // 经典黑胶 / 黑胶频谱 (ring spectrum in grooves)
             if (stacked) {
@@ -1032,7 +1270,7 @@ private fun drawTemplate(cv: Canvas, w: Int, h: Int, song: Song, time: Double, s
             bigLyric(cv, song, time, st, accent, cx, (boxTop + boxBot) / 2, bw - 80f * u, u, 62f, glow = true)
         }
         17 -> { // Brat: flat green, black lowercase
-            cv.drawColor(Color.rgb(138, 206, 0))
+            cv.drawColor(coverBg(Color.rgb(138, 206, 0)))
             val text = (if (song.cues.isNotEmpty()) song.cues[max(0, idx)].en else song.title).lowercase()
             val enter = cueEnter(song, idx, time)
             p.textAlign = Paint.Align.CENTER
@@ -1053,7 +1291,7 @@ private fun drawTemplate(cv: Canvas, w: Int, h: Int, song: Song, time: Double, s
             blines.forEach { cv.drawTextMid(it, cx, bcy, p) }
         }
         18 -> { // Wall of text: rows inside safe rect, title above rows
-            cv.drawColor(Color.rgb(10, 10, 12))
+            cv.drawColor(coverBg(Color.rgb(10, 10, 12)))
             val titleY = max(contentTop + 40f * u, h * 0.12f)
             val th = titleBlock(cv, song, st, cx, titleY, w * 0.72f, u)
             if (song.cues.isNotEmpty()) {
@@ -1083,7 +1321,7 @@ private fun drawTemplate(cv: Canvas, w: Int, h: Int, song: Song, time: Double, s
             }
         }
         19 -> { // Notes app: cream paper, typed lines, yellow highlight
-            cv.drawColor(Color.rgb(250, 248, 243))
+            cv.drawColor(coverBg(Color.rgb(250, 248, 243)))
             val leftX = if (portrait) w * 0.14f else pad
             val rightX = if (portrait) w * 0.86f else w - pad
             val topY = max(contentTop + 20f * u, h * 0.12f)
@@ -1118,7 +1356,7 @@ private fun drawTemplate(cv: Canvas, w: Int, h: Int, song: Song, time: Double, s
             }
         }
         20 -> { // Code rain: falling glyph columns, lyric glow center
-            cv.drawColor(Color.argb(235, 2, 10, 6))
+            cv.drawColor(coverBg(Color.argb(235, 2, 10, 6)))
             val glyphs = "アイウエオカキクケコサシスセソ0123456789XYZ"
             val colW = 34f * u; val cols = (w / colW).toInt().coerceAtLeast(8)
             p.setFont(false, 500, 24f * u); p.textAlign = Paint.Align.CENTER
@@ -1139,7 +1377,7 @@ private fun drawTemplate(cv: Canvas, w: Int, h: Int, song: Song, time: Double, s
                 Color.rgb(225, 255, 235), Color.argb(205, 170, 255, 200))
         }
         21 -> { // Chalkboard: dark board, chalk text, scribble underline
-            cv.drawColor(Color.rgb(24, 38, 34))
+            cv.drawColor(coverBg(Color.rgb(24, 38, 34)))
             val rnd = java.util.Random(7)
             p.color = Color.argb(14, 255, 255, 255)
             repeat(90) { cv.drawCircle(rnd.nextFloat() * w, rnd.nextFloat() * h, (1 + rnd.nextFloat() * 2.4f) * u, p) }
@@ -1160,7 +1398,7 @@ private fun drawTemplate(cv: Canvas, w: Int, h: Int, song: Song, time: Double, s
             cv.drawPath(path, p); p.style = Paint.Style.FILL
         }
         22 -> { // Crayon: cream paper, waxy color words, wobbly strokes
-            cv.drawColor(Color.rgb(252, 246, 232))
+            cv.drawColor(coverBg(Color.rgb(252, 246, 232)))
             val crayons = listOf(Color.rgb(230, 70, 80), Color.rgb(245, 140, 40),
                 Color.rgb(40, 150, 220), Color.rgb(60, 180, 110), Color.rgb(150, 90, 210))
             p.style = Paint.Style.STROKE; p.strokeCap = Paint.Cap.ROUND
@@ -1789,13 +2027,8 @@ private fun drawTemplate(cv: Canvas, w: Int, h: Int, song: Song, time: Double, s
                 else -> 0
             }
             val (scene, seaAccent) = seaScene(song)
-            val bgFootage = st.footageImages.firstOrNull { it != null }
-            if (bgFootage != null && bgFootage.frames.isNotEmpty()) {
-                val fr = bgFootage.frames[((time * 5).toInt() % bgFootage.frames.size + bgFootage.frames.size) % bgFootage.frames.size]
-                val zoomB = 1.04f + 0.03f * energy.toFloat()
-                drawFullImage(cv, fr, w, h, zoomB, sin(time * 0.05).toFloat() * 8f * u)
-                p.color = Color.argb(70, 6, 16, 40); cv.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p)
-            } else drawSeaBg(cv, w, h, time, energy, mood, u, scene)
+            if (!drawAiBg(cv, w, h, song, time, st, u))
+                drawSeaBg(cv, w, h, time, energy, mood, u, scene)
             val bpm = seaEstBpm(song)
             val beat = time * bpm / 60.0
             val beatPhase = beat - floor(beat)
@@ -2012,7 +2245,7 @@ private fun drawTemplate(cv: Canvas, w: Int, h: Int, song: Song, time: Double, s
             val cs36 = coverStyle(song); val lav = cs36.accent
             val titleUp = song.title.ifEmpty { "UNTITLED" }.uppercase()
             val pad36 = 52f * u
-            if (st.showIntroCard && time < st.introCardSec) {
+            if (false && st.showIntroCard && time < st.introCardSec) {
                 drawCardBg(cv, w, h, song, time, energy, accent, u, -1)
                 if (!cs36.light) { p.color = Color.argb(90,40,24,90); cv.drawRect(0f,0f,w.toFloat(),h.toFloat(),p) }
                 val enter = (time / 0.6).coerceIn(0.0, 1.0)
@@ -2038,7 +2271,7 @@ private fun drawTemplate(cv: Canvas, w: Int, h: Int, song: Song, time: Double, s
                     frac < 0.67 -> 1
                     else -> 2
                 }
-                drawCardBg(cv, w, h, song, time, energy, accent, u, state)
+                if (!drawAiBg(cv, w, h, song, time, st, u)) drawCardBg(cv, w, h, song, time, energy, accent, u, state)
                 p.textAlign = Paint.Align.LEFT
                 val (ts, _) = shrinkWrap(p, false, 900, 40f*u, 24f*u, titleUp, w*0.42f)
                 p.setFont(false, 900, ts); p.color = cs36.text
@@ -2145,7 +2378,7 @@ fun coverStyle(song: Song): CoverStyle {
         lum > 0.60 && edgeRatio > 0.10 -> CoverStyle(1, true, acc, Color.rgb(58,32,96), Color.rgb(110,80,150))
         lum > 0.60 -> CoverStyle(3, true, acc, Color.rgb(40,34,60), Color.rgb(100,92,130))
         sat < 0.16 -> CoverStyle(2, false, Color.rgb(90,220,210), Color.WHITE, Color.rgb(200,230,225))
-        else -> CoverStyle(0, false, Color.rgb(190,170,255), Color.WHITE, Color.rgb(220,210,255))
+        else -> CoverStyle(0, false, brighten(acc), Color.WHITE, mixWhite(brighten(acc),0.55))
     }
     coverStyleKey = key; coverStyleCache = style; return style
 }
@@ -2209,6 +2442,7 @@ private fun drawCoverCardImg(cv: Canvas, song: Song, cx: Float, cy: Float, size:
 }
 private fun drawCardBg(cv: Canvas, w: Int, h: Int, song: Song, time: Double, energy: Double,
                        accent: Int, u: Float, state: Int) {
+    if (premiumBgActive) return
     val p = Paint(Paint.ANTI_ALIAS_FLAG)
     val cs = coverStyle(song)
     val shaderMode = if (cs.light) 1 else if (state == 1) 0 else 3
@@ -2217,7 +2451,7 @@ private fun drawCardBg(cv: Canvas, w: Int, h: Int, song: Song, time: Double, ene
     if (shaderOk) {
         // shader painted base; skip canvas base, still draw card states below
     } else if (cs.light) {
-        p.shader = LinearGradient(0f,0f,w.toFloat(),h.toFloat(),Color.rgb(246,240,232),Color.rgb(238,228,238),Shader.TileMode.CLAMP)
+        p.shader = LinearGradient(0f,0f,w.toFloat(),h.toFloat(),coverBg(Color.rgb(246,240,232)),coverBg(Color.rgb(238,228,238)),Shader.TileMode.CLAMP)
         cv.drawRect(0f,0f,w.toFloat(),h.toFloat(),p); p.shader = null
         if (cs.kind == 1) {
             var seed = 424242
@@ -2236,7 +2470,7 @@ private fun drawCardBg(cv: Canvas, w: Int, h: Int, song: Song, time: Double, ene
             p.style = Paint.Style.FILL
         }
     } else {
-        p.shader = LinearGradient(0f,0f,w.toFloat(),h.toFloat(),Color.rgb(38,24,74),Color.rgb(16,10,38),Shader.TileMode.CLAMP)
+        p.shader = LinearGradient(0f,0f,w.toFloat(),h.toFloat(),coverBg(Color.rgb(38,24,74)),coverBg(Color.rgb(16,10,38)),Shader.TileMode.CLAMP)
         cv.drawRect(0f,0f,w.toFloat(),h.toFloat(),p); p.shader = null
         p.shader = RadialGradient(w*0.5f,h*0.42f,max(w,h)*0.55f,rgba(accent,0.35),rgba(accent,0.0),Shader.TileMode.CLAMP)
         cv.drawRect(0f,0f,w.toFloat(),h.toFloat(),p); p.shader = null
@@ -2253,7 +2487,7 @@ private fun drawCardBg(cv: Canvas, w: Int, h: Int, song: Song, time: Double, ene
                 drawCoverCardImg(cv, song, cw*(c+0.5f), ch*(r+0.5f)+jump, min(cw,ch)*0.86f,
                     if (bright) 235 else 90, Color.argb(90,255,255,255), u)
             }
-            p.color = if (cs.light) Color.argb(70,246,240,232) else Color.argb(120,20,12,44)
+            p.color = if (cs.light) rgba(coverBg(Color.rgb(246,240,232)),70/255.0) else rgba(coverBg(Color.rgb(20,12,44)),120/255.0)
             cv.drawRect(0f,0f,w.toFloat(),h.toFloat(),p)
         }
         2 -> {
@@ -2262,12 +2496,12 @@ private fun drawCardBg(cv: Canvas, w: Int, h: Int, song: Song, time: Double, ene
                 drawCoverCardImg(cv, song, w*fx, h*(0.40f + (i%2)*0.05f), h*0.42f, 240,
                     Color.argb(200,255,255,255), u, rot = -14f + i*7f)
             }
-            p.color = if (cs.light) Color.argb(60,246,240,232) else Color.argb(90,20,12,44)
+            p.color = if (cs.light) rgba(coverBg(Color.rgb(246,240,232)),60/255.0) else rgba(coverBg(Color.rgb(20,12,44)),90/255.0)
             cv.drawRect(0f,0f,w.toFloat(),h.toFloat(),p)
         }
         else -> {
             drawCoverCardImg(cv, song, w/2f, h*0.40f, h*0.46f, 200, Color.argb(70,255,255,255), u)
-            p.color = if (cs.light) Color.argb(80,246,240,232) else Color.argb(130,20,12,44)
+            p.color = if (cs.light) rgba(coverBg(Color.rgb(246,240,232)),80/255.0) else rgba(coverBg(Color.rgb(20,12,44)),130/255.0)
             cv.drawRect(0f,0f,w.toFloat(),h.toFloat(),p)
         }
     }
@@ -2332,9 +2566,9 @@ private fun drawSeaBg(cv: Canvas, w: Int, h: Int, time: Double, energy: Double,
     val p = Paint(Paint.ANTI_ALIAS_FLAG)
     val tints = listOf(Color.rgb(46, 92, 180), Color.rgb(90, 140, 220), Color.rgb(70, 110, 170),
         Color.rgb(120, 110, 190), Color.rgb(90, 90, 200))
-    val tint = tints[mood.coerceIn(0, 4)]
+    val tint = coverGlow(tints[mood.coerceIn(0, 4)])
     p.shader = LinearGradient(0f, 0f, 0f, h.toFloat(),
-        intArrayOf(Color.rgb(4, 8, 20), Color.rgb(8, 18, 42), Color.rgb(3, 6, 16)),
+        intArrayOf(coverBg(Color.rgb(4, 8, 20)), coverBg(Color.rgb(8, 18, 42)), coverBg(Color.rgb(3, 6, 16))),
         floatArrayOf(0f, 0.58f, 1f), Shader.TileMode.CLAMP)
     cv.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p); p.shader = null
     var seed = 1234567
@@ -2360,7 +2594,7 @@ private fun drawSeaBg(cv: Canvas, w: Int, h: Int, time: Double, energy: Double,
         cv.drawCircle(mx + dx * mr, my + dy * mr, rr * mr, p)
     val horizon = h * 0.58f
     p.shader = LinearGradient(0f, horizon, 0f, h.toFloat(),
-        intArrayOf(Color.rgb(10, 26, 58), Color.rgb(3, 7, 18)), null, Shader.TileMode.CLAMP)
+        intArrayOf(coverBg(Color.rgb(10, 26, 58)), coverBg(Color.rgb(3, 7, 18))), null, Shader.TileMode.CLAMP)
     cv.drawRect(0f, horizon, w.toFloat(), h.toFloat(), p); p.shader = null
     for (i in 0 until 26) {
         val yy = horizon + (h - horizon) * i / 26f
@@ -2469,16 +2703,16 @@ private fun drawSeaBg(cv: Canvas, w: Int, h: Int, time: Double, energy: Double,
 private fun drawNightBg(cv: Canvas, w: Int, h: Int, time: Double) {
     val p = Paint(Paint.ANTI_ALIAS_FLAG)
     p.shader = LinearGradient(0f, 0f, 0f, h.toFloat(),
-        intArrayOf(Color.rgb(7, 11, 24), Color.rgb(10, 18, 38), Color.rgb(4, 6, 14)),
+        intArrayOf(coverBg(Color.rgb(7, 11, 24)), coverBg(Color.rgb(10, 18, 38)), coverBg(Color.rgb(4, 6, 14))),
         floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
     cv.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p)
     val breathe = 0.85 + 0.15 * sin(time * 0.35)
     p.shader = RadialGradient(w * 0.78f, h * 0.42f, max(w, h) * 0.52f,
-        intArrayOf(Color.argb((52 * breathe).roundToInt(), 46, 92, 180), Color.TRANSPARENT),
+        intArrayOf(rgba(coverGlow(Color.rgb(46,92,180)), 52*breathe/255.0), Color.TRANSPARENT),
         null, Shader.TileMode.CLAMP)
     cv.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p)
     p.shader = RadialGradient(w * 0.22f, h * 0.62f, max(w, h) * 0.46f,
-        intArrayOf(Color.argb(30, 30, 58, 120), Color.TRANSPARENT), null, Shader.TileMode.CLAMP)
+        intArrayOf(rgba(coverGlow(Color.rgb(30,58,120)), 30/255.0), Color.TRANSPARENT), null, Shader.TileMode.CLAMP)
     cv.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p)
     p.shader = null
 }
@@ -2487,12 +2721,12 @@ private fun drawNightDisc(cv: Canvas, cx: Float, cy: Float, vr: Float, time: Dou
     // soft blue halo, layered radial falloff
     for ((rr, a) in listOf(1.34f to 26, 1.22f to 40, 1.12f to 58)) {
         p.shader = RadialGradient(cx, cy, vr * rr,
-            intArrayOf(Color.argb(a, 64, 120, 210), Color.TRANSPARENT),
+            intArrayOf(rgba(coverGlow(Color.rgb(64,120,210)), a/255.0), Color.TRANSPARENT),
             floatArrayOf(0.72f, 1f), Shader.TileMode.CLAMP)
         cv.drawCircle(cx, cy, vr * rr, p)
     }
     p.shader = null
-    p.color = Color.rgb(8, 14, 30); cv.drawCircle(cx, cy, vr * 1.045f, p)
+    p.color = coverBg(Color.rgb(8, 14, 30)); cv.drawCircle(cx, cy, vr * 1.045f, p)
     cv.save()
     val clip = Path(); clip.addCircle(cx, cy, vr, Path.Direction.CW); cv.clipPath(clip)
     cv.rotate((time * 6.0 % 360.0).toFloat(), cx, cy) // slow spin, 60s/rev
@@ -2558,11 +2792,12 @@ private fun drawDiscCover(cv: Canvas, cx: Float, vy: Float, vr: Float, time: Dou
 
 fun drawFrame(cv: Canvas, w: Int, h: Int, song: Song, time: Double, st: Style,
               spectrum: FloatArray? = null, fadeAlpha: Float = 1f) {
+    setCoverPalette(song, st)
     if (st.aspect == 3) {
         // Safe preset: whole composition inset clear of right rail + bottom
         // caption area. Default aspect is untouched; only this preset insets.
         val (accent, accent2) = accents(song.cover)
-        cv.drawColor(Color.rgb(11, 12, 15))
+        cv.drawColor(coverBg(Color.rgb(11, 12, 15)))
         cv.drawBitmap(buildBgComposite(w, h, st, song, accent, accent2), 0f, 0f, null)
         val inner = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         drawFrame(Canvas(inner), w, h, song, time, st.copy(aspect = 1, vertical = true), spectrum, 1f)
@@ -2584,14 +2819,19 @@ fun drawFrame(cv: Canvas, w: Int, h: Int, song: Song, time: Double, st: Style,
 
     /* background: melted cover + liquefy slices + breathing zoom;
        深蓝夜幕 (34) paints its own navy radial instead */
-    cv.drawColor(Color.rgb(11, 12, 15))
-    if (st.showIntroCard && st.template != 36 && time < st.introCardSec) {
+    cv.drawColor(coverBg(Color.rgb(11, 12, 15)))
+    val introEnd = run { val bs = 60.0 / seaEstBpm(song)
+        (kotlin.math.round(st.introCardSec / bs) * bs).coerceAtLeast(1.2) }
+    if (st.showIntroCard && time < introEnd) {
+        if (time > introEnd - 0.8) // morph window: main video underneath
+            drawFrame(cv, w, h, song, time, st.copy(showIntroCard = false), spectrum, 1f)
         drawIntroCardOverlay(cv, w, h, song, time, st, accent, u)
         drawTemplateChrome(cv, w, h, song, time, st, accent, accent2, u)
+        if (fadeAlpha < 1f) cv.drawColor(Color.argb(((1 - fadeAlpha) * 255).roundToInt(), 0, 0, 0))
         return
     }
     if (st.template == 34 || st.template == 35 || st.template == 36) {
-        if (st.template == 34) drawNightBg(cv, w, h, time)
+        if (st.template == 34 && !drawAiBg(cv, w, h, song, time, st, u)) drawNightBg(cv, w, h, time)
         cv.drawBitmap(overlayCache(w, h), 0f, 0f, null)
         currentFontFamily = st.fontFamily
         drawTemplate(cv, w, h, song, time, st, spectrum, accent, accent2, u)
@@ -3254,6 +3494,7 @@ private fun rankedCoverLyric(song: Song, offset: Int): Cue? {
 }
 
 fun drawCover(song: Song, w: Int, h: Int, st: Style): Bitmap {
+    setCoverPalette(song, st)
     frameW = w; frameH = h
     currentFontFamily = st.fontFamily
     val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -3262,7 +3503,7 @@ fun drawCover(song: Song, w: Int, h: Int, st: Style): Bitmap {
     val useAi = st.aiBg != null
     val brand = if (useAi) Color.rgb(225, 29, 72) else accent
     val p = Paint(Paint.ANTI_ALIAS_FLAG)
-    g.drawColor(Color.rgb(11, 12, 15))
+    g.drawColor(coverBg(Color.rgb(11, 12, 15)))
     if (useAi) {
         val ab = st.aiBg!!
         drawBitmapCover(g, ab, RectF(0f, 0f, w.toFloat(), h.toFloat()), Paint(Paint.FILTER_BITMAP_FLAG))
