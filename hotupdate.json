@@ -1,0 +1,11 @@
+{
+  "hotVersion": 1,
+  "announcement": "热更新已开启：小组件云端下发，不用重装。",
+  "schemes": [
+    {"name": "热更·蜜桃", "dark": "#FFB4A2", "light": "#E85D3D"},
+    {"name": "热更·海盐", "dark": "#7FDBDA", "light": "#0E7C86"}
+  ],
+  "dailyThemes": [],
+  "flags": {"dailyChallenge": true, "inspirationDice": true},
+  "apk": {"versionCode": 19, "versionName": "0.1.5.4", "url": "https://github.com/hands0513/hANDs-dB/releases", "notes": "同名歌手二级菜单 + 热更新"}
+}

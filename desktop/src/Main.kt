@@ -29,7 +29,7 @@ import kotlin.math.*
 // align / merge-translation / draft JSON / default titles / MV commands are
 // ported from the Android sources.
 
-private const val VERSION = "0.1.5.3"
+private const val VERSION = "0.1.5.4"
 
 // ---------- palette (appearance: 0 follow system, 1 dark, 2 light) ----------
 object Pal {
@@ -1311,6 +1311,10 @@ class App {
     var timeLabel: JLabel? = null
     var wave: WaveCanvas? = null
     var linkFieldRef: FlatField? = null
+    var sameNameEntryRef: PickerEntry? = null
+    var songTitleFieldRef: FlatField? = null
+    var songArtistFieldRef: FlatField? = null
+    var songAlbumFieldRef: FlatField? = null
     var coverPreviewRef: JComponent? = null
     val sections = mutableMapOf<String, Section>()
     var estimateLabel: JLabel? = null
@@ -1566,6 +1570,31 @@ class App {
         }
     }
 
+    // ---------- hot update （热更新） ----------
+    var hotVersion = 0
+    var hotAnnouncement = ""
+    fun checkHotUpdate(force: Boolean = false) {
+        thread {
+            try {
+                val json = httpText(
+                    "https://raw.githubusercontent.com/hands0513/hANDs-dB/main/hotupdate.json?t=" +
+                        System.currentTimeMillis() / 60000, 10000)
+                val o = Json.parse(json).asObj()
+                val v = (o?.get("hotVersion") as? Number)?.toInt() ?: 0
+                val ann = o.optString("announcement")
+                SwingUtilities.invokeLater {
+                    val isNew = v > hotVersion
+                    hotVersion = maxOf(hotVersion, v); hotAnnouncement = ann
+                    if (isNew || force) status("热更新已应用 v$hotVersion，不用重装" +
+                        if (ann.isNotEmpty()) " · $ann" else "")
+                    if (settingsPage == "hotupdate") rebuildControl()
+                }
+            } catch (e: Exception) {
+                if (force) status("热更新检查失败（网络），继续用 v$hotVersion")
+            }
+        }
+    }
+
     // ---------- generate (link or search candidates) ----------
     fun applySong(s: Song) {
         song = s; resetTrim()
@@ -1577,7 +1606,8 @@ class App {
         // Generate never closes 歌曲.
         collapsed.remove("s1")
         transSource = transCoverage(s)
-        status("已生成：${s.title} - ${s.artist}，歌词 ${s.cues.size} 行 · $transSource")
+        status("已生成：${s.title} - ${s.artist}，歌词 ${s.cues.size} 行 · $transSource" +
+            if (s.sameNameCandidates.size > 1) " · 同名歌手 ${s.sameNameCandidates.size} 位，点入口可换" else "")
         rebuildControl(); transitionPreview(); refreshPlayUi()
         if (tab == 2) ensureRealFootage()
     }
@@ -1628,6 +1658,11 @@ class App {
             background = Pal.bg; border = EmptyBorder(14, 14, 14, 14); add(sheet)
         }
         dlg.contentPane = wrap
+        dlg.rootPane.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW)
+            .put(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "closePicker")
+        dlg.rootPane.actionMap.put("closePicker", object : AbstractAction() {
+            override fun actionPerformed(e: ActionEvent?) { dlg.dispose() }
+        })
         dlg.pack(); dlg.setLocationRelativeTo(preview)
         dlg.isVisible = true
         return dlg
@@ -1748,6 +1783,58 @@ class App {
                     }
                 }
             }
+        }
+    }
+    /** Same-name singers secondary menu: ALL candidates, wheel-scrollable,
+     *  click to switch in place, Esc / 完成 closes. Entry row stays put. */
+    fun buildSameNameRows(box: JPanel, close: () -> Unit) {
+        val paints = mutableListOf<() -> Unit>()
+        song.sameNameCandidates.forEach { cand ->
+            val sub = (if (cand.album.isNotBlank()) "《${cand.album}》" else "专辑未知") +
+                (if (cand.duration > 0) " · ${fmtTime(cand.duration)}" else "") +
+                " · " + if (cand.synced) "同步歌词" else "纯文本歌词"
+            paints += pickerRow(box, "♪", cand.artist, sub,
+                selected = { normNameKey(cand.artist) == song.sameNameKey }) {
+                if (normNameKey(cand.artist) == song.sameNameKey) { close(); return@pickerRow }
+                applySameNameCandidate(song, cand)
+                style = style.copy(footageImages = emptyList(),
+                    footageCredits = emptyList(), footageFrames = emptyList())
+                resetTrim(); cachedTrimSong = null
+                previewClock = max(0.0, (song.cues.firstOrNull()?.t ?: 0.0) - 2.0)
+                clip?.microsecondPosition = (previewClock * 1e6).toLong()
+                songTitleFieldRef?.text = song.title
+                songArtistFieldRef?.text = song.artist
+                songAlbumFieldRef?.text = song.album
+                sameNameEntryRef?.valueLabel?.text = song.artist
+                transSource = transCoverage(song)
+                status("已换成 ${song.artist} 的《${song.title}》，歌词 ${song.cues.size} 行 · $transSource")
+                paints.forEach { it() }
+                close()
+                transitionPreview(); refreshPlayUi(); wave?.repaint()
+                if (song.cues.any { it.zh.isEmpty() && !mostlyHan(it.en) }) {
+                    val cuesSnap = song.cues
+                    thread {
+                        translateCues(cuesSnap)
+                        SwingUtilities.invokeLater {
+                            if (song.cues === cuesSnap) {
+                                transSource = transCoverage(song)
+                                status("已换成 ${song.artist} 的《${song.title}》，歌词 ${song.cues.size} 行 · $transSource")
+                                transitionPreview()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    fun showSameNamePicker(entry: PickerEntry) {
+        sameNameEntryRef = entry
+        val n = song.sameNameCandidates.size
+        if (n <= 1) return
+        pickerDialog("同名歌手 · $n 位") { box, close ->
+            box.add(wrapLabel("《${song.title}》有好几位歌手唱过，滚轮上下滑，点一位换成他的歌词。", 12.5f))
+            box.add(Box.createVerticalStrut(6))
+            buildSameNameRows(box, close)
         }
     }
     fun showTemplatePicker(entry: PickerEntry) {
@@ -2884,6 +2971,15 @@ class App {
             c.add(Box.createVerticalStrut(10))
             c.add(FlatButton("♪  生成", true, "回车") { generate() })
             c.add(Box.createVerticalStrut(8))
+            if (song.sameNameCandidates.size > 1) {
+                val entry = PickerEntry("♪",
+                    "同名歌手 · ${song.sameNameCandidates.size} 位",
+                    song.artist.ifEmpty { "选一下歌手" },
+                    "全部同名歌手都在二级菜单里，点开可换") { e -> showSameNamePicker(e) }
+                sameNameEntryRef = entry
+                c.add(entry)
+                c.add(Box.createVerticalStrut(8))
+            }
             if (audioFile == null) {
                 c.add(FlatButton("⤒  上传本地音频", false, "Ctrl+O，也可拖进窗口") { pickAudio() })
             } else {
@@ -2906,6 +3002,8 @@ class App {
                 val titleEt = FlatField("歌名", song.title)
                 val artistEt = FlatField("歌手", song.artist)
                 val albumEt = FlatField("专辑（可空）", song.album)
+                songTitleFieldRef = titleEt; songArtistFieldRef = artistEt
+                songAlbumFieldRef = albumEt
                 c.add(titleEt); c.add(Box.createVerticalStrut(8))
                 c.add(artistEt); c.add(Box.createVerticalStrut(8))
                 c.add(albumEt); c.add(Box.createVerticalStrut(8))
@@ -3558,6 +3656,7 @@ class App {
                 settingsRow(g2, "✦", "AI 接口",
                     if (aiConfig().valid) "${aiProvider(aiProviderId).label} · $aiModel"
                     else "免费接口", "ai")
+                settingsRow(g2, "↻", "热更新", "v$hotVersion", "hotupdate")
                 settingsRow(g2, "ⓘ", "关于", VERSION, "about")
                 col.add(g2)
             }
@@ -3789,6 +3888,16 @@ class App {
                 c.add(wrapLabel("草稿含歌曲、歌词、对齐、版式、水印；不含音频文件。设置会自动保存。"))
                 col.add(c)
             }
+            "hotupdate" -> {
+                subHeader(col, "热更新")
+                val c = CardPanel()
+                c.add(flatLabel("热更新 v$hotVersion", 19f, true)); c.gap(8)
+                c.add(wrapLabel("小组件不用重装：配色、今日挑战题库、公告、功能开关云端下发后原地生效。" +
+                    "大版本会在这里提示下载。")); c.gap(8)
+                if (hotAnnouncement.isNotEmpty()) { c.add(wrapLabel(hotAnnouncement)); c.gap(8) }
+                c.add(FlatButton("↻  检查热更新", primary = true) { checkHotUpdate(force = true) })
+                col.add(c)
+            }
             else -> {
                 subHeader(col, "关于")
                 val c = CardPanel()
@@ -3887,6 +3996,17 @@ fun demoSong(): Song {
     return Song(
         title = "Silver Lines", artist = "ANOTR", album = "Withness",
         cover = cover, duration = 214.0,
+        sameNameKey = normNameKey("ANOTR"),
+        sameNameCandidates = listOf(
+            SameNameCandidate("ANOTR", "Withness", 214.0, "[00:01.00]Silver lines", ""),
+            SameNameCandidate("Maya Chen", "Northern Lights", 198.0, "[00:01.00]Silver lines", ""),
+            SameNameCandidate("The Night Drive", "Midnight Radio", 231.0, "[00:01.00]Silver lines", ""),
+            SameNameCandidate("Luna Park", "Afterglow", 205.0, "", "Silver lines"),
+            SameNameCandidate("KAIRO", "Static Bloom", 187.0, "[00:01.00]Silver lines", ""),
+            SameNameCandidate("Velvet Static", "Slow Cinema", 244.0, "[00:01.00]Silver lines", ""),
+            SameNameCandidate("June Harbor", "Paper Moon", 176.0, "", "Silver lines"),
+            SameNameCandidate("Paper Planes Club", "First Flight", 219.0, "[00:01.00]Silver lines", ""),
+            SameNameCandidate("Noah Reyes", "Golden Hour", 202.0, "[00:01.00]Silver lines", "")),
         cues = mutableListOf(
             Cue(0.0, "Silver lines fall from your eyes", "银线从你眼里落下来"),
             Cue(4.0, "Don't run away from me tonight", "今晚别从我身边跑开"),
@@ -3957,6 +4077,31 @@ fun main(args: Array<String>) {
         val tg = trimImg.createGraphics(); panel.paint(tg); tg.dispose()
         ImageIO.write(trimImg, "png", File(outDir, "desktop-trim.png"))
         println("trim selftest: range=${app.trimRangeNow()} kept=${app.trimmedSongNow().cues.map { it.t to it.en }}")
+        // same-name singer menu (secondary scroll list, all candidates)
+        app.tab = 0; app.settingsPage = null; app.collapsed = mutableSetOf()
+        app.resetTrim(); app.rebuildAll(animate = false)
+        panel.setSize(1440, 900); layoutAll(panel)
+        val genImg = BufferedImage(1440, 900, BufferedImage.TYPE_INT_RGB)
+        val gg = genImg.createGraphics(); panel.paint(gg); gg.dispose()
+        ImageIO.write(genImg, "png", File(outDir, "desktop-samename-entry.png"))
+        val menuBox = ScrollablePanel().apply {
+            layout = BoxLayout(this, BoxLayout.Y_AXIS); isOpaque = false
+            alignmentX = Component.LEFT_ALIGNMENT
+        }
+        menuBox.add(flatLabel("同名歌手 · ${app.song.sameNameCandidates.size} 位", 18f, true))
+        menuBox.add(Box.createVerticalStrut(6))
+        app.buildSameNameRows(menuBox) {}
+        val menuScroll = scrollOf(menuBox).apply { preferredSize = Dimension(540, 560) }
+        val menuWrap = JPanel(BorderLayout()).apply {
+            background = Pal.bg; border = EmptyBorder(18, 18, 18, 18)
+            add(menuScroll)
+        }
+        menuWrap.setSize(580, 620); layoutAll(menuWrap)
+        val menuImg = BufferedImage(580, 620, BufferedImage.TYPE_INT_RGB)
+        val mg = menuImg.createGraphics(); menuWrap.paint(mg); mg.dispose()
+        ImageIO.write(menuImg, "png", File(outDir, "desktop-samename-menu.png"))
+        println("samename selftest: candidates=${app.song.sameNameCandidates.size} " +
+            "picked=${app.song.sameNameKey}")
         val frame = BufferedImage(1280, 720, BufferedImage.TYPE_INT_RGB)
         val fg = frame.createGraphics()
         drawFrame(fg, 1280, 720, app.trimmedSongNow(), 4.0, 0.0, app.style, null, 1f)

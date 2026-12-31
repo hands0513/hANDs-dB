@@ -149,7 +149,7 @@ class MainActivity : Activity() {
     private val cardC get() = if (effectiveDark) Color.rgb(30, 30, 30) else Color.WHITE
     // Color schemes: flat pure-black/white base never changes, only the
     // single accent follows the scheme (buttons, sliders, nav, handles).
-    private val schemes = ColorLib.schemes
+    private val schemes get() = ColorLib.schemes + HotUpdate.current.schemes
     private var schemeIdx = 0
     private val accent get() = schemes[schemeIdx.coerceIn(0, schemes.lastIndex)]
         .let { if (effectiveDark) it.darkAccent else it.lightAccent }
@@ -229,6 +229,12 @@ class MainActivity : Activity() {
         return wrap to et
     }
     private var song = Song()
+    // Same-name singer entry + meta fields, kept as refs so switching singer
+    // updates in place (no page rebuild, no flicker).
+    private var sameNameEntryValue: TextView? = null
+    private var songTitleEt: EditText? = null
+    private var songArtistEt: EditText? = null
+    private var songAlbumEt: EditText? = null
     private var pcm: Pcm? = null
     private var audioName: String = ""
     private var style = Style()
@@ -439,9 +445,23 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        HotUpdate.loadCached(this)
         loadSettings()
         handleSpotifyCallback(intent)
         buildUi(animate = false)
+        // Hot update: small components apply in place, no reinstall.
+        thread {
+            val before = HotUpdate.current.hotVersion
+            val msg = HotUpdate.check(this)
+            val m = HotUpdate.current
+            runOnUiThread {
+                if (m.hotVersion > before) { status(msg); buildUi(preserveScroll = true) }
+                if (m.apkVersionCode > 19 && m.apkUrl.isNotEmpty())
+                    status("有新版 ${m.apkVersionName} 可更新：${m.apkNotes}（设置→热更新里下载）")
+                else if (m.announcement.isNotEmpty() && m.hotVersion > before)
+                    status(m.announcement)
+            }
+        }
         ensureFrameLoop()
     }
 
@@ -680,7 +700,7 @@ class MainActivity : Activity() {
 
     /** Single entry row: icon + label + current value + chevron. */
     private fun pickerEntry(parent: LinearLayout, icon: String, label: String, value: String,
-                            onOpen: (TextView) -> Unit) {
+                            onOpen: (TextView) -> Unit): TextView {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             minimumHeight = dp(58); setPadding(dp(2), dp(6), dp(2), dp(6))
@@ -692,7 +712,8 @@ class MainActivity : Activity() {
         })
         row.addView(tv(label, 15f).apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f) })
         val valueTv = tv(value, 14f, a = 140).apply {
-            maxLines = 1; layoutParams = LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(6) }
+            maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(6) }
         }
         row.addView(valueTv)
         row.addView(tv("›", 22f, a = 120))
@@ -701,6 +722,110 @@ class MainActivity : Activity() {
         parent.addView(hairline().apply {
             (layoutParams as LinearLayout.LayoutParams).apply { topMargin = 0; bottomMargin = 0; leftMargin = dp(54) }
         })
+        return valueTv
+    }
+
+    /** Same-name singers: ONE compact entry row in the song section; ALL
+     *  candidates live in the secondary scrolling sheet. Never auto-pops,
+     *  never flat-tiled, entry stays so the singer can be switched anytime. */
+    private fun sameNameEntry(parent: LinearLayout) {
+        val n = song.sameNameCandidates.size
+        sameNameEntryValue = pickerEntry(parent, "♪", "同名歌手 · $n 位",
+            song.artist.ifEmpty { "选一下歌手" }) { valueTv ->
+            sameNameEntryValue = valueTv
+            showSameNameSheet()
+        }
+    }
+    private fun showSameNameSheet() {
+        val cands = song.sameNameCandidates
+        if (cands.size <= 1) return
+        var dlg: Dialog? = null
+        dlg = showPickerSheet("同名歌手 · ${cands.size} 位") { box ->
+            box.addView(tv("《${song.title}》有好几位歌手唱过，上下滑，点一位换成他的歌词。",
+                12.5f, a = 150).apply {
+                layoutParams = LinearLayout.LayoutParams(-1, -2)
+                    .apply { topMargin = dp(2); bottomMargin = dp(4) }
+            })
+            val paints = mutableListOf<() -> Unit>()
+            cands.forEach { cand ->
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    minimumHeight = dp(58); setPadding(dp(14), dp(8), dp(14), dp(8))
+                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) }
+                    contentDescription = cand.artist
+                }
+                val texts = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                }
+                val artistTv = tv(cand.artist, 15f, true).apply {
+                    maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+                }
+                val sub = (if (cand.album.isNotBlank()) "《${cand.album}》" else "专辑未知") +
+                    (if (cand.duration > 0) " · ${fmtTime(cand.duration)}" else "") +
+                    " · " + if (cand.synced) "同步歌词" else "纯文本歌词"
+                val subTv = tv(sub, 12.5f, a = 160).apply {
+                    maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+                }
+                texts.addView(artistTv); texts.addView(subTv)
+                val checkTv = tv("✓", 16f, true).apply {
+                    gravity = Gravity.CENTER
+                    layoutParams = LinearLayout.LayoutParams(dp(24), -2)
+                }
+                row.addView(texts); row.addView(checkTv)
+                fun paint() {
+                    val on = normNameKey(cand.artist) == song.sameNameKey
+                    row.background = if (on) glass(if (dark) Color.WHITE else Color.rgb(28, 28, 30), 18)
+                        else glass(if (dark) Color.rgb(38, 38, 38) else Color.rgb(240, 240, 242),
+                            18, if (dark) 200 else 235)
+                    val fg = if (on) (if (dark) Color.BLACK else Color.WHITE) else alpha(textC, 220)
+                    artistTv.setTextColor(fg)
+                    subTv.setTextColor(alpha(fg, 165))
+                    checkTv.setTextColor(fg)
+                    checkTv.visibility = if (on) View.VISIBLE else View.INVISIBLE
+                }
+                paint(); paints += ::paint; pressAnim(row)
+                row.setOnClickListener {
+                    if (normNameKey(cand.artist) == song.sameNameKey) { dlg?.dismiss(); return@setOnClickListener }
+                    Haptics.selection(this@MainActivity)
+                    // In place: artist/album/lyrics swap, entry + fields +
+                    // preview update with nonlinear transition, no rebuild.
+                    applySameNameCandidate(song, cand)
+                    style = style.copy(footageImages = emptyList(), footageCredits = emptyList())
+                    resetTrim()
+                    playTime = max(0.0, (song.cues.firstOrNull()?.t ?: 0.0) - 2.0)
+                    previewPlaying = previewAutoplay
+                    previewLastMs = SystemClock.elapsedRealtime()
+                    songTitleEt?.setText(song.title)
+                    songArtistEt?.setText(song.artist)
+                    songAlbumEt?.setText(song.album)
+                    sameNameEntryValue?.text = song.artist
+                    transSource = transCoverage(song)
+                    status("已换成 ${song.artist} 的《${song.title}》，歌词 ${song.cues.size} 行 · $transSource")
+                    paints.forEach { it() }
+                    dlg?.dismiss()
+                    wave?.apply {
+                        duration = pcm?.duration ?: song.duration
+                        cueTimes = song.cues.map { it.t + offset }; invalidate()
+                    }
+                    transitionPreview(); refreshPlayUi()
+                    if (song.cues.any { it.zh.isEmpty() && !mostlyHan(it.en) }) {
+                        val cuesSnap = song.cues
+                        thread {
+                            translateCues(cuesSnap)
+                            runOnUiThread {
+                                if (song.cues === cuesSnap) {
+                                    transSource = transCoverage(song)
+                                    status("已换成 ${song.artist} 的《${song.title}》，歌词 ${song.cues.size} 行 · $transSource")
+                                    transitionPreview()
+                                }
+                            }
+                        }
+                    }
+                }
+                box.addView(row)
+            }
+        }
     }
     private fun templateEntry(parent: LinearLayout) =
         pickerEntry(parent, "▦", "视频模板", templateName()) { showTemplatePicker(it) }
@@ -1475,7 +1600,7 @@ class MainActivity : Activity() {
             accordionExclusive = sp.getBoolean("accordionExclusive", false)
             normalize = sp.getBoolean("normalize", normalize); fade = sp.getBoolean("fade", fade)
             uiRadius = sp.getInt("uiRadius", uiRadius); if (!sp.getBoolean("uiV6", false)) { if (uiRadius >= 30) uiRadius = 20 }; uiFontScale = sp.getFloat("uiFontScale", uiFontScale)
-            appearanceMode = sp.getInt("appearanceMode", 1); schemeIdx = sp.getInt("schemeIdx", 0).coerceIn(0, 9); spotifyClientId = sp.getString("spotifyClientId", "") ?: ""
+            appearanceMode = sp.getInt("appearanceMode", 1); schemeIdx = sp.getInt("schemeIdx", 0).coerceAtLeast(0); spotifyClientId = sp.getString("spotifyClientId", "") ?: ""
             aiBaseUrl = sp.getString("aiBaseUrl", "") ?: ""; aiModel = sp.getString("aiModel", "") ?: ""
             aiProviderId = sp.getString("aiProvider", null)
                 ?: if (aiBaseUrl.isBlank()) "free" else "custom" // migrate pre-preset saves
@@ -1903,7 +2028,8 @@ class MainActivity : Activity() {
                 previewPlaying = previewAutoplay; previewLastMs = SystemClock.elapsedRealtime()
                 collapsed.remove("s1") // keep every section open, never hide features
                 transSource = transCoverage(s)
-                status("已生成：${s.title} - ${s.artist}，歌词 ${s.cues.size} 行 · $transSource")
+                status("已生成：${s.title} - ${s.artist}，歌词 ${s.cues.size} 行 · $transSource" +
+                    if (s.sameNameCandidates.size > 1) " · 同名歌手 ${s.sameNameCandidates.size} 位，点入口可换" else "")
                 buildUi()
                 if (aiMv) ensureRealFootage()
             }
@@ -1995,6 +2121,7 @@ class MainActivity : Activity() {
                     } catch (e: Exception) { Haptics.error(this@MainActivity); status("生成失败：${e.message}") }
                 }
             })
+            if (song.sameNameCandidates.size > 1) sameNameEntry(c)
             if (pcm == null) {
                 c.addView(btn("⤒  上传本地音频") {
                     startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).apply { type = "audio/*" }, 1)
@@ -2031,6 +2158,7 @@ class MainActivity : Activity() {
                 val titleEt = input("歌名", song.title)
                 val artistEt = input("歌手", song.artist)
                 val albumEt = input("专辑（可空）", song.album)
+                songTitleEt = titleEt; songArtistEt = artistEt; songAlbumEt = albumEt
                 c.addView(titleEt); c.addView(artistEt); c.addView(albumEt)
                 c.addView(smallBtn("应用歌名歌手专辑") {
                     song = song.copy(title = titleEt.text.toString().trim(),
@@ -3588,11 +3716,11 @@ class MainActivity : Activity() {
      *  date + an inspiration dice that rolls template/spectrum/font/aspect
      *  and applies it in place. Everything animates locally, no rebuild. */
     private fun commFunCard(body: LinearLayout) {
-        val themes = listOf(
+        val themes = HotUpdate.current.dailyThemes.ifEmpty { listOf(
             "下雨天一个人听的歌", "凌晨三点的歌", "夏天骑车吹风的歌", "开口第一句就抓人的歌",
             "老歌新听：20 年前的歌", "迪斯科复兴之夜", "失恋但要跳舞的歌", "城市夜景配乐",
             "一首歌讲一个故事", "副歌必须大合唱", "冷门小众宝藏", "电影片尾曲气质",
-            "起床第一首提神歌", "只用黑白画面剪一首")
+            "起床第一首提神歌", "只用黑白画面剪一首") }
         val day = System.currentTimeMillis() / 86_400_000L
         val theme = themes[(day % themes.size).toInt()]
         val c = card(); body.addView(c)
@@ -4350,7 +4478,8 @@ class MainActivity : Activity() {
             settingsRow(g2, "◉", "震动与预览", if (hapticsOn) "震动开" else "震动关", "haptics")
             settingsRow(g2, "▤", "草稿", if (song.title.isEmpty()) "无" else song.title, "draft")
             settingsRow(g2, "✦", "AI 接口", if (aiConfig().valid) "${aiProvider(aiProviderId).label} · $aiModel" else "免费接口", "ai")
-            settingsRow(g2, "ⓘ", "关于", "0.1.5.3", "about", last = true)
+            settingsRow(g2, "↻", "热更新", "v${HotUpdate.current.hotVersion}", "hotupdate")
+            settingsRow(g2, "ⓘ", "关于", "0.1.5.4", "about", last = true)
             return
         }
         when (page) {
@@ -4605,11 +4734,39 @@ class MainActivity : Activity() {
                 })
                 c.addView(tv("草稿含歌曲、歌词、对齐、版式、水印、调色盘；不含音频文件。设置会自动保存。", 12f, a = 150))
             }
+            "hotupdate" -> {
+                subHeader("热更新")
+                val c = card(); content.addView(c)
+                val m = HotUpdate.current
+                c.addView(tv("热更新 v${m.hotVersion}", 19f, true))
+                c.addView(tv("小组件不用重装：配色、今日挑战题库、公告、功能开关，云端下发后原地生效。" +
+                    "大版本（原生代码变化）会在这里提示下载新安装包。", 13f, a = 160))
+                if (m.announcement.isNotEmpty())
+                    c.addView(tv(m.announcement, 13.5f, true).apply {
+                        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) }
+                    })
+                val statusHot = tv("", 13f, a = 160)
+                c.addView(btn("↻  检查热更新", true) {
+                    statusHot.text = "检查中…"
+                    thread {
+                        val msg = HotUpdate.check(this, force = true)
+                        runOnUiThread { statusHot.text = msg; status(msg); buildUi(preserveScroll = true) }
+                    }
+                })
+                c.addView(statusHot)
+                if (m.apkVersionCode > 19 && m.apkUrl.isNotEmpty()) {
+                    c.addView(tv("新版 ${m.apkVersionName}：${m.apkNotes}", 13.5f, true))
+                    c.addView(btn("⤓  下载新版安装包") {
+                        try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(m.apkUrl))) }
+                        catch (e: Exception) { status("打不开下载链接") }
+                    })
+                } else c.addView(tv("安装包已是最新（0.1.5.4）。", 13f, a = 150))
+            }
             else -> {
                 subHeader("关于")
                 val c = card(); content.addView(c)
                 c.addView(tv("hANDs#dB", 20f, true))
-                c.addView(tv("版本 0.1.5.3\nKotlin 原生，Whisper 本地对齐：tiny 内置，base/small 首次下载后离线。\n强制对齐 + 逐词时间戳，歌词语言自动识别。\n音频本地上传，不提供在线下载。\n默认纯黑底 · 2K 60fps · 大封面 · 翻译+频谱 · 水印 @hANDs_dB", 13.5f, a = 170))
+                c.addView(tv("版本 0.1.5.4\nKotlin 原生，Whisper 本地对齐：tiny 内置，base/small 首次下载后离线。\n强制对齐 + 逐词时间戳，歌词语言自动识别。\n音频本地上传，不提供在线下载。\n默认纯黑底 · 2K 60fps · 大封面 · 翻译+频谱 · 水印 @hANDs_dB", 13.5f, a = 170))
             }
         }
     }

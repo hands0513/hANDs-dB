@@ -16,7 +16,74 @@ import java.io.FileOutputStream
 data class Word(val text: String, val start: Double, val end: Double)
 data class Cue(var t: Double, val en: String, var zh: String = "", var words: List<Word> = emptyList())
 data class Song(var title: String = "", var artist: String = "", var coverUrl: String = "",
-                var cover: Bitmap? = null, var album: String = "", var duration: Double = 0.0, var cues: MutableList<Cue> = mutableListOf())
+                var cover: Bitmap? = null, var album: String = "", var duration: Double = 0.0, var cues: MutableList<Cue> = mutableListOf(),
+                // Same-title different-artist LRCLIB records (ALL of them,
+                // deduped by artist) for the secondary scroll menu; empty or
+                // single => no entry row. sameNameKey = picked artist key.
+                var sameNameCandidates: List<SameNameCandidate> = emptyList(),
+                var sameNameKey: String = "")
+
+/** One same-name singer candidate: best LRCLIB record for that artist. */
+data class SameNameCandidate(val artist: String, val album: String, val duration: Double,
+                             val syncedLyrics: String, val plainLyrics: String) {
+    val synced: Boolean get() = syncedLyrics.isNotEmpty()
+}
+fun normNameKey(s: String): String =
+    s.lowercase().replace(Regex("[\\s\\-_·・'’‘()（）\\[\\].,!?，。！？&/]"), "")
+
+/** ALL same-name singers: dedupe by normalized artist (best record per
+ *  artist: synced first, then duration closeness), never capped.
+ *  Order: exact preferred artist, then synced, then original order. */
+fun dedupeSameNameCandidates(records: List<SameNameCandidate>,
+                             preferredArtist: String = "",
+                             refDuration: Double = 0.0): List<SameNameCandidate> {
+    val best = LinkedHashMap<String, SameNameCandidate>()
+    val firstIdx = HashMap<String, Int>()
+    fun score(c: SameNameCandidate): Double {
+        var sc = if (c.synced) 0.0 else 100000.0
+        sc += when {
+            refDuration > 0 && c.duration > 0 -> kotlin.math.abs(c.duration - refDuration)
+            c.duration <= 0 -> 1000.0
+            else -> 0.0
+        }
+        return sc
+    }
+    records.forEachIndexed { i, c ->
+        if (c.artist.isBlank() || (!c.synced && c.plainLyrics.isBlank())) return@forEachIndexed
+        val k = normNameKey(c.artist); if (k.isEmpty()) return@forEachIndexed
+        if (k !in best) { best[k] = c; firstIdx[k] = i }
+        else if (score(c) < score(best[k]!!)) best[k] = c
+    }
+    val pref = normNameKey(preferredArtist)
+    return best.entries.sortedWith(compareBy(
+        { if (pref.isNotEmpty() && it.key == pref) 0 else 1 },
+        { if (it.value.synced) 0 else 1 },
+        { firstIdx[it.key] ?: Int.MAX_VALUE }
+    )).map { it.value }
+}
+
+fun cuesFromSameName(c: SameNameCandidate, fallbackDuration: Double = 0.0): MutableList<Cue> {
+    if (c.synced) return parseLRC(c.syncedLyrics)
+    val lines = c.plainLyrics.split(Regex("\\r?\\n")).map { it.trim() }.filter { it.isNotEmpty() }
+    val dur = when { c.duration > 0 -> c.duration; fallbackDuration > 0 -> fallbackDuration; else -> 240.0 }
+    val step = maxOf(2.0, (dur - 15) / maxOf(1, lines.size))
+    val out = lines.mapIndexed { i, line ->
+        val (en, zh) = splitTrans(line); Cue(5 + i * step, en, zh)
+    }.toMutableList()
+    buildWords(out)
+    return out
+}
+
+/** Switch the song to another same-name singer in place: artist / album /
+ *  duration / lyrics follow the pick; cover and title stay (they came from
+ *  the link). Caller re-translates and refreshes the preview in place. */
+fun applySameNameCandidate(song: Song, c: SameNameCandidate) {
+    song.artist = c.artist
+    song.album = c.album
+    if (c.duration > 0) song.duration = c.duration
+    song.cues = cuesFromSameName(c, song.duration)
+    song.sameNameKey = normNameKey(c.artist)
+}
 
 fun httpText(url: String, timeout: Int = 15000): String {
     val c = URL(url).openConnection() as HttpURLConnection
@@ -165,7 +232,7 @@ fun fetchSong(inputRaw: String): Song {
             val title = o.optString("title")
             val parts = title.split(" - ")
             song.title = parts.getOrNull(0)?.trim() ?: title
-            song.artist = parts.getOrNull(1)?.trim() ?: ""
+            song.artist = parts.drop(1).joinToString(" - ").trim()
             song.coverUrl = o.optString("thumbnail_url")
             fillLrclib(song); fillItunes(song, "${song.title} ${song.artist}")
         }
@@ -185,7 +252,17 @@ fun fetchSong(inputRaw: String): Song {
         }
         input.contains("youtube.com") || input.contains("youtu.be") -> {
             val o = httpJson("https://www.youtube.com/oembed?format=json&url=${enc(input)}") as JSONObject
-            song.title = o.optString("title"); song.artist = o.optString("author_name")
+            val rawTitle = o.optString("title")
+                .replace(Regex("\\s*[\\(\\[【].*?(official|video|audio|lyric|mv|hd|4k|remaster).*?[\\)\\]】]", RegexOption.IGNORE_CASE), "")
+                .trim()
+            val dash = rawTitle.split(Regex("\\s+[-–—]\\s+"))
+            if (dash.size >= 2) {
+                song.artist = dash[0].trim(); song.title = dash.drop(1).joinToString(" - ").trim()
+            } else {
+                song.title = rawTitle
+                song.artist = o.optString("author_name")
+                    .removeSuffix(" - Topic").removeSuffix("VEVO").trim()
+            }
             song.coverUrl = o.optString("thumbnail_url")
             fillLrclib(song)
         }
@@ -218,26 +295,39 @@ fun fillMeting(song: Song, server: String, id: String) {
 fun fillLrclib(song: Song) {
     if (song.title.isEmpty()) return
     try {
-        val arr = httpJson("https://lrclib.net/api/search?track_name=${enc(song.title)}" +
-            if (song.artist.isNotEmpty()) "&artist_name=${enc(song.artist)}" else "") as? JSONArray ?: return
-        for (i in 0 until arr.length()) {
-            val r = arr.optJSONObject(i) ?: continue
-            val synced = r.optString("syncedLyrics")
-            if (synced.isNotEmpty()) {
-                song.cues = parseLRC(synced)
-                if (song.duration == 0.0) song.duration = r.optDouble("duration", 0.0)
-                return
+        fun search(artist: String): List<SameNameCandidate> {
+            val arr = httpJson("https://lrclib.net/api/search?track_name=${enc(song.title)}" +
+                if (artist.isNotEmpty()) "&artist_name=${enc(artist)}" else "") as? JSONArray
+                ?: return emptyList()
+            val out = mutableListOf<SameNameCandidate>()
+            for (i in 0 until arr.length()) {
+                val r = arr.optJSONObject(i) ?: continue
+                out.add(SameNameCandidate(
+                    artist = r.optString("artistName"), album = r.optString("albumName"),
+                    duration = r.optDouble("duration", 0.0),
+                    syncedLyrics = r.optString("syncedLyrics"),
+                    plainLyrics = r.optString("plainLyrics")))
             }
+            return out
         }
-        val r0 = arr.optJSONObject(0)
-        val plain = r0?.optString("plainLyrics") ?: ""
-        if (plain.isNotEmpty()) {
-            val lines = plain.split(Regex("\\r?\\n")).map { it.trim() }.filter { it.isNotEmpty() }
-            val dur = if (song.duration > 0) song.duration else 240.0
-            val step = maxOf(2.0, (dur - 15) / maxOf(1, lines.size))
-            song.cues = lines.mapIndexed { i, s -> val (en, zh) = splitTrans(s); Cue(5 + i * step, en, zh) }.toMutableList()
-            buildWords(song.cues)
-        }
+        // Known artist (Apple / parsed Spotify / YouTube / search pick):
+        // exact search first so the pick never regresses, then title-only
+        // search collects ALL same-name singers for the secondary menu.
+        // Unknown artist: title-only search is the collection.
+        val knownArtist = song.artist
+        val exact = if (knownArtist.isNotEmpty()) search(knownArtist) else emptyList()
+        val all = search("")
+        val candidates = dedupeSameNameCandidates(exact + all, knownArtist, song.duration)
+        if (candidates.isEmpty()) return
+        song.sameNameCandidates = candidates
+        val exactCands = dedupeSameNameCandidates(exact, knownArtist, song.duration)
+        val pick = exactCands.firstOrNull { it.synced } ?: exactCands.firstOrNull()
+            ?: candidates.firstOrNull { it.synced } ?: candidates.first()
+        song.sameNameKey = normNameKey(pick.artist)
+        if (song.artist.isEmpty()) song.artist = pick.artist
+        if (song.album.isEmpty()) song.album = pick.album
+        if (song.duration == 0.0 && pick.duration > 0) song.duration = pick.duration
+        song.cues = cuesFromSameName(pick, song.duration)
     } catch (e: Exception) { }
 }
 
@@ -1155,3 +1245,4 @@ fun songFromCandidate(c: Candidate): Song {
     if (song.cues.any { it.zh.isEmpty() && !mostlyHan(it.en) }) translateCues(song.cues)
     return song
 }
+

@@ -98,6 +98,56 @@
   .cand .lab{color:var(--warn);font-size:13px}
   .cand button{border:1px solid var(--line2);background:var(--candBg);color:var(--candInk);border-radius:999px;
     padding:7px 13px;font-size:13px;min-height:36px}
+  /* 同名歌手：页面里只留一条入口，全部候选进二级滚动菜单 */
+  .cand.on{display:block}
+  .cand .candEntry{display:flex;align-items:center;gap:10px;width:100%;text-align:left;
+    border:0;background:var(--inset);color:var(--ink);border-radius:14px;
+    padding:13px 16px;font-size:14.5px;font-weight:600;min-height:52px;
+    transition:transform .25s var(--spring),background .25s var(--ease)}
+  .cand .candEntry:active{transform:scale(.985)}
+  .cand .candEntry .ceLab{flex:0 0 auto}
+  .cand .candEntry .ceCur{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;
+    white-space:nowrap;color:var(--muted);font-weight:500;text-align:right}
+  .cand .candEntry .ceChev{flex:0 0 auto;color:var(--faint);font-size:20px;line-height:1}
+  .candSheetWrap{position:fixed;inset:0;z-index:90}
+  .candSheetWrap[hidden]{display:none}
+  .candBackdrop{position:absolute;inset:0;background:rgba(0,0,0,.5);opacity:0;
+    transition:opacity .35s var(--ease)}
+  .candSheet{position:absolute;left:50%;bottom:max(12px,env(safe-area-inset-bottom,0px));
+    width:min(560px,calc(100% - 24px));background:var(--card);color:var(--ink);
+    border-radius:22px;padding:12px 18px 16px;box-shadow:var(--shadow);
+    transform:translate(-50%,calc(100% + 24px));
+    transition:transform .48s cubic-bezier(.32,.72,0,1)}
+  .candSheetWrap.on .candBackdrop{opacity:1}
+  .candSheetWrap.on .candSheet{transform:translate(-50%,0)}
+  .candGrab{width:40px;height:5px;border-radius:99px;margin:0 auto 12px;
+    background:color-mix(in srgb,var(--ink) 28%,transparent)}
+  .candSheetHead{display:flex;align-items:center;gap:10px;margin-bottom:6px}
+  .candSheetHead b{flex:1;font-size:17px}
+  .candSheetHead .candDone{border:0;background:var(--inset);color:var(--ink);
+    border-radius:999px;padding:8px 16px;font-size:13.5px;font-weight:600}
+  .candSheetSub{color:var(--muted);font-size:12.5px;margin:0 0 8px}
+  .candList{overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;
+    max-height:min(52vh,480px);padding:2px 0 4px;scrollbar-width:thin}
+  .candRow{display:flex;align-items:center;gap:12px;width:100%;text-align:left;border:0;
+    background:var(--inset);color:var(--ink);border-radius:16px;padding:12px 14px;
+    margin-top:8px;min-height:58px;transition:transform .22s var(--spring),background .25s var(--ease)}
+  .candRow:active{transform:scale(.985)}
+  .candRow .crMain{flex:1;min-width:0}
+  .candRow .crArtist{display:block;font-size:15px;font-weight:700;overflow:hidden;
+    text-overflow:ellipsis;white-space:nowrap}
+  .candRow .crSub{display:block;color:var(--muted);font-size:12.5px;margin-top:2px;
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .candRow .crBadge{flex:0 0 auto;font-size:11.5px;font-weight:700;color:var(--accentInk);
+    background:color-mix(in srgb,var(--accent) 14%,transparent);
+    border-radius:999px;padding:4px 9px}
+  .candRow .crCheck{flex:0 0 auto;width:24px;text-align:center;font-size:16px;
+    font-weight:900;visibility:hidden}
+  .candRow.on{background:var(--ink);color:var(--bg)}
+  .candRow.on .crSub{color:color-mix(in srgb,var(--bg) 68%,transparent)}
+  .candRow.on .crCheck{visibility:visible}
+  @media (prefers-reduced-motion:reduce){
+    .candSheet,.candBackdrop,.cand .candEntry,.candRow{transition:none}}
 
   /* ---------- 布局 ---------- */
   .layout{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(330px,1fr);gap:16px;align-items:start}
@@ -1329,6 +1379,16 @@
     <button class="dockMain" id="dockMain" type="button">生成</button>
   </div>
 </div>
+<div class="candSheetWrap" id="candSheetWrap" hidden>
+  <div class="candBackdrop" id="candBackdrop"></div>
+  <div class="candSheet" role="dialog" aria-modal="true" aria-labelledby="candSheetTitle">
+    <div class="candGrab" aria-hidden="true"></div>
+    <div class="candSheetHead"><b id="candSheetTitle">同名歌手</b>
+      <button class="candDone" id="candDone" type="button">完成</button></div>
+    <p class="candSheetSub" id="candSheetSub"></p>
+    <div class="candList" id="candList"></div>
+  </div>
+</div>
 <audio id="audioEl" preload="auto"></audio>
 <script>
 (function(){
@@ -1467,8 +1527,9 @@ function openSub(name){
 function stepSummary(n){
   if(n===1){
     if($("genBtn").disabled)return"正在生成歌名、封面、歌词和翻译…";
-    if($("candBox").classList.contains("on"))
-      return"同名歌曲好几首，在里面选一下歌手";
+    if($("candBox").classList.contains("on")&&typeof candState!=="undefined"&&candState.list.length>1)
+      return"《"+song.title+"》"+(song.artist?" · "+song.artist:"")+
+        " · 同名歌手 "+candState.list.length+" 位，点开可换";
     if(song.title&&!ui.genFailed)
       return"《"+song.title+"》"+(song.artist?" · "+song.artist:"")+
         (cues.length?" · "+cues.length+" 行歌词":" · 没抓到歌词");
@@ -2042,6 +2103,7 @@ function resetSteps(){
 $("steps").classList.add("on");
 ["parse","cover","lyrics","trans"].forEach(function(n){setStep(n,"")});
 $("candBox").className="cand";$("candBox").innerHTML="";
+candState={list:[],parsed:null,pickedKey:""};closeCandSheet(true);
 }
 function genMsg(html){$("genMsg").innerHTML=html}
 
@@ -2682,15 +2744,11 @@ if(i2){applyCover(i2);setStep("cover","done");}else setStep("cover","fail");
 });
 var lyricP=lrclibSearch(title).then(function(list){
 if(seq!==state.genSeq)return null;
-/* 同名不同歌手时给候选 */
-var seen={},cands=[];
-list.forEach(function(r){
-var k=norm(r.artistName);
-if(!seen[k]){seen[k]=true;cands.push(r);}
-});
-var pick=list.filter(function(r){return r.syncedLyrics})[0]||list[0];
-if(cands.length>1)showCandidates(cands.slice(0,5),parsed);
-return pick||null;
+/* 同名不同歌手：全部候选（按歌手去重，每位留最好的一条）进二级滚动菜单，不截断 */
+var cands=dedupeSameName(list,"",0);
+var pick=cands.filter(function(r){return r.syncedLyrics})[0]||cands[0]||null;
+if(cands.length>1)showCandidates(cands,parsed,pick);
+return pick;
 }).then(function(rec){
 if(!rec){setStep("lyrics","fail");return null;}
 var cs=cuesFromLRCLIB(rec);
@@ -2702,33 +2760,121 @@ return rec;
 return Promise.all([coverP,lyricP]).then(function(res){
 var rec=res[1];
 return maybeTranslate(cues).then(function(){
-genMsg("已生成 <b>"+esc(title)+"</b>"+(rec?"（歌手按歌词库匹配为 "+esc(rec.artistName)+"，不对就点候选或在第 3 步手改）":"")+
+genMsg("已生成 <b>"+esc(title)+"</b>"+(rec?"（歌手按歌词库匹配为 "+esc(rec.artistName)+"，不对就点「同名歌手」换一位，或在第 3 步手改）":"")+
 "。\n"+audioPrompt());
 });
 });
 });
 }
-function showCandidates(cands,parsed){
+/* 同名歌手二级滚动菜单：页面只留一条入口「同名歌手 · N 位 › 当前歌手」，
+   点开底部 sheet，全部候选可滚动；选中原地换歌手/专辑/歌词/翻译，
+   入口保留，随时可再打开换人。不自动弹、不全屏刷新。 */
+var candState={list:[],parsed:null,pickedKey:""};
+function dedupeSameName(list,preferredArtist,refDuration){
+var best={},order=[];
+(list||[]).forEach(function(r){
+if(!r||!r.artistName||(!r.syncedLyrics&&!r.plainLyrics))return;
+var k=norm(r.artistName);if(!k)return;
+if(!(k in best)){best[k]=r;order.push(k);return;}
+var cur=best[k];
+var score=function(x){
+var sc=x.syncedLyrics?0:100000;
+if(refDuration>0&&x.duration>0)sc+=Math.abs(x.duration-refDuration);
+else if(!x.duration)sc+=1000;
+return sc;};
+if(score(r)<score(cur))best[k]=r;
+});
+var pref=norm(preferredArtist||"");
+return order.map(function(k,i){return{rec:best[k],i:i}}).sort(function(a,b){
+var ea=pref&&norm(a.rec.artistName)===pref?0:1;
+var eb=pref&&norm(b.rec.artistName)===pref?0:1;
+if(ea!==eb)return ea-eb;
+var sa=a.rec.syncedLyrics?0:1,sb=b.rec.syncedLyrics?0:1;
+if(sa!==sb)return sa-sb;
+return a.i-b.i;
+}).map(function(x){return x.rec});
+}
+function showCandidates(cands,parsed,pick){
+candState={list:cands||[],parsed:parsed||null,
+pickedKey:pick?norm(pick.artistName):norm(song.artist)};
+renderCandEntry();
+}
+function renderCandEntry(){
 var box=$("candBox");
-box.innerHTML="<span class='lab'>同名歌曲好几首，歌手是哪个？</span>";
-cands.forEach(function(rec){
-var b=document.createElement("button");b.type="button";
-b.textContent=rec.artistName+(rec.albumName?" · 《"+rec.albumName+"》":"");
-b.addEventListener("click",function(){
-var cs=cuesFromLRCLIB(rec);
-applySong({title:song.title,artist:rec.artistName,album:rec.albumName||"",
-source:song.source,sourceUrl:parsed?parsed.url:song.sourceUrl,
-duration:rec.duration||0},cs);
-setStep("lyrics",cs.length?"done":"fail");
-box.className="cand";box.innerHTML="";
-maybeTranslate(cues);
-ui.done[1]=true;advanceFrom(1);
-});
+if(!candState.list||candState.list.length<=1){
+box.className="cand";box.innerHTML="";return;}
+box.innerHTML="";
+var b=document.createElement("button");b.type="button";b.className="candEntry";
+b.setAttribute("aria-haspopup","dialog");
+var lab=document.createElement("span");lab.className="ceLab";
+lab.textContent="同名歌手 · "+candState.list.length+" 位";
+var cur=document.createElement("span");cur.className="ceCur";
+cur.textContent=song.artist||"选一下歌手";
+var chev=document.createElement("span");chev.className="ceChev";
+chev.textContent="›";chev.setAttribute("aria-hidden","true");
+b.appendChild(lab);b.appendChild(cur);b.appendChild(chev);
+b.addEventListener("click",openCandSheet);
 box.appendChild(b);
-});
 box.className="cand on";
 }
-
+function openCandSheet(){
+var wrap=$("candSheetWrap"),listEl=$("candList");
+if(!candState.list.length)return;
+$("candSheetTitle").textContent="同名歌手 · "+candState.list.length+" 位";
+$("candSheetSub").textContent="《"+(song.title||"")+"》有好几位歌手唱过，上下滑，点一位换成他的歌词。";
+listEl.innerHTML="";
+candState.list.forEach(function(rec){
+var on=norm(rec.artistName)===candState.pickedKey;
+var b=document.createElement("button");b.type="button";
+b.className="candRow"+(on?" on":"");
+b.setAttribute("aria-pressed",String(on));
+var main=document.createElement("span");main.className="crMain";
+var a=document.createElement("span");a.className="crArtist";
+a.textContent=rec.artistName;
+var sub=document.createElement("span");sub.className="crSub";
+sub.textContent=(rec.albumName?"《"+rec.albumName+"》":"专辑未知")+
+(rec.duration?" · "+fmt(rec.duration):"");
+main.appendChild(a);main.appendChild(sub);
+var badge=document.createElement("span");badge.className="crBadge";
+badge.textContent=rec.syncedLyrics?"同步歌词":"纯文本";
+var check=document.createElement("span");check.className="crCheck";
+check.textContent="✓";check.setAttribute("aria-hidden","true");
+b.appendChild(main);b.appendChild(badge);b.appendChild(check);
+b.addEventListener("click",function(){selectCandidate(rec);});
+listEl.appendChild(b);
+});
+wrap.hidden=false;
+/* 下一帧再加 .on，sheet 从底部非线性滑入（原地动画，不刷新页面） */
+requestAnimationFrame(function(){requestAnimationFrame(function(){
+wrap.classList.add("on");
+var cur=listEl.querySelector(".candRow.on");
+if(cur)cur.scrollIntoView({block:"nearest"});
+});});
+}
+function closeCandSheet(instant){
+var wrap=$("candSheetWrap");
+if(!wrap||wrap.hidden)return;
+wrap.classList.remove("on");
+if(instant||reducedMotion()){wrap.hidden=true;return;}
+setTimeout(function(){if(!wrap.classList.contains("on"))wrap.hidden=true;},500);
+}
+function selectCandidate(rec){
+candState.pickedKey=norm(rec.artistName);
+var cs=cuesFromLRCLIB(rec);
+applySong({title:song.title,artist:rec.artistName,album:rec.albumName||"",
+source:song.source,sourceUrl:candState.parsed?candState.parsed.url:song.sourceUrl,
+duration:rec.duration||0},cs);
+setStep("lyrics",cs.length?"done":"fail");
+closeCandSheet();
+renderCandEntry(); /* 入口保留，当前歌手更新，随时再换 */
+ui.done[1]=true;refreshUI();
+maybeTranslate(cues);
+genMsg("已换成 <b>"+esc(rec.artistName)+"</b> 的《"+esc(song.title)+"》。"+audioPrompt());
+}
+$("candBackdrop").addEventListener("click",function(){closeCandSheet();});
+$("candDone").addEventListener("click",function(){closeCandSheet();});
+document.addEventListener("keydown",function(e){
+if(e.key==="Escape")closeCandSheet();});
 /* Apple Music */
 function genApple(parsed,seq){
 return fetchJSON("https://itunes.apple.com/lookup?id="+parsed.id+"&country=US")
@@ -2745,8 +2891,14 @@ return img||loadCover(r.artworkUrl100);
 }).then(function(img){
 if(img){applyCover(img);setStep("cover","done");}else setStep("cover","fail");
 });
-var lyricP=lrclibGet(r.artistName,r.trackName,song.duration).then(function(rec){
-if(!rec)return lrclibSearch(r.trackName,r.artistName).then(function(l){return l[0]||null});
+var lyricP=Promise.all([lrclibGet(r.artistName,r.trackName,song.duration),
+lrclibSearch(r.trackName,r.artistName),lrclibSearch(r.trackName)])
+.then(function(res){
+var all=(res[0]?[res[0]]:[]).concat(res[1]||[],res[2]||[]);
+var cands=dedupeSameName(all,r.artistName,song.duration);
+var rec=cands.filter(function(x){return norm(x.artistName)===norm(r.artistName)})[0]||
+cands.filter(function(x){return x.syncedLyrics})[0]||cands[0]||null;
+if(cands.length>1)showCandidates(cands,parsed,rec);
 return rec;
 }).then(function(rec){
 var cs=cuesFromLRCLIB(rec);
@@ -2780,9 +2932,12 @@ else return loadCover(oe.thumbnail_url).then(function(i2){
 if(i2){applyCover(i2);setStep("cover","done");}else setStep("cover","fail");
 });
 });
-var lyricP=lrclibSearch(title,artist).then(function(list){
-var rec=list[0]||null;
-if(!rec)return lrclibSearch(title).then(function(l){return l[0]||null});
+var lyricP=Promise.all([lrclibSearch(title,artist),lrclibSearch(title)])
+.then(function(res){
+var cands=dedupeSameName((res[0]||[]).concat(res[1]||[]),artist,0);
+var rec=cands.filter(function(x){return norm(x.artistName)===norm(artist)})[0]||
+cands.filter(function(x){return x.syncedLyrics})[0]||cands[0]||null;
+if(cands.length>1)showCandidates(cands,parsed,rec);
 return rec;
 }).then(function(rec){
 var cs=cuesFromLRCLIB(rec);
@@ -2816,6 +2971,9 @@ var cs=cuesFromLRCLIB(rec);
 applySong({title:title,artist:artist,album:rec?rec.albumName||"":(it?it.collectionName||"":""),
 source:"搜索生成",sourceUrl:"",coverUrl:cover,
 duration:rec?rec.duration||0:(it&&it.trackTimeMillis?it.trackTimeMillis/1000:0)},cs);
+var sameName=dedupeSameName(list.filter(function(r){
+return norm(r.trackName)===norm(title);}),artist,song.duration);
+if(sameName.length>1)showCandidates(sameName,null,rec);
 setStep("lyrics",cs.length?"done":"fail");
 var coverP=cover?loadCover(cover).then(function(img){
 return img||loadCover(it&&it.artworkUrl100);

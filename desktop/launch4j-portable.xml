@@ -2,8 +2,8 @@
 <launch4jConfig>
   <dontWrapJar>false</dontWrapJar>
   <headerType>gui</headerType>
-  <jar>/home/hatch/workspace/your_files/yin-le-shi-pin-mo-ban-dao-chu/hANDs-dB-desktop-v0.1.5.3.jar</jar>
-  <outfile>/home/hatch/workspace/your_files/yin-le-shi-pin-mo-ban-dao-chu/hANDs-dB-desktop-v0.1.5.3.exe</outfile>
+  <jar>/home/hatch/workspace/your_files/yin-le-shi-pin-mo-ban-dao-chu/hANDs-dB-desktop-v0.1.5.4.jar</jar>
+  <outfile>/tmp/portable0154/hANDs-dB-desktop-v0.1.5.4/hANDs-dB-desktop-v0.1.5.4.exe</outfile>
   <errTitle>hANDs#dB</errTitle>
   <cmdLine></cmdLine>
   <chdir>.</chdir>
@@ -33,16 +33,16 @@
     </options>
   </jre>
   <versionInfo>
-    <fileVersion>0.1.5.3</fileVersion>
-    <txtFileVersion>0.1.5.3</txtFileVersion>
+    <fileVersion>0.1.5.4</fileVersion>
+    <txtFileVersion>0.1.5.4</txtFileVersion>
     <fileDescription>hANDs#dB - lyric video generator (desktop)</fileDescription>
     <copyright>hANDs</copyright>
-    <productVersion>0.1.5.3</productVersion>
-    <txtProductVersion>0.1.5.3</txtProductVersion>
+    <productVersion>0.1.5.4</productVersion>
+    <txtProductVersion>0.1.5.4</txtProductVersion>
     <productName>hANDs#dB</productName>
     <companyName>hANDs</companyName>
     <internalName>hANDs-dB-desktop</internalName>
-    <originalFilename>hANDs-dB-desktop-v0.1.5.3.exe</originalFilename>
+    <originalFilename>hANDs-dB-desktop-v0.1.5.4.exe</originalFilename>
   </versionInfo>
   <messages>
     <startupErr>Failed to start hANDs#dB. Keep the jre and ffmpeg folders next to the exe.</startupErr>

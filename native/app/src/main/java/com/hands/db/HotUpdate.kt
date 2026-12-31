@@ -1,0 +1,121 @@
+package com.hands.db
+
+import android.content.Context
+import android.graphics.Color
+import org.json.JSONObject
+
+/**
+ * Hot update （热更新）: small components update without reinstalling the APK.
+ *
+ * A JSON manifest is published in the GitHub repo (hotupdate.json on main)
+ * and mirrored by the community server. On launch (throttled) and on manual
+ * check the app downloads it, caches it, and applies it in place:
+ *  - extra accent color schemes （配色）
+ *  - daily-challenge themes （今日挑战题库）
+ *  - announcement banner text
+ *  - feature flags (daily challenge / inspiration dice on-off)
+ *  - big-release notice: when native code itself changes, the manifest
+ *    carries the new APK version + download URL and the app prompts in-app
+ *    instead of the user hunting for the installer. Native code is never
+ *    hot-swapped (unsafe/unverifiable); only data/components are.
+ *
+ * Publishing a hot update = edit hotupdate.json in the repo, bump
+ * hotVersion. Users get it next launch, no reinstall.
+ */
+object HotUpdate {
+    const val MANIFEST_URL =
+        "https://raw.githubusercontent.com/hands0513/hANDs-dB/main/hotupdate.json"
+    const val FALLBACK_URL = "https://hands-community.go.altare.global/api/hotupdate"
+
+    data class Manifest(
+        val hotVersion: Int = 0,
+        val announcement: String = "",
+        val schemes: List<ColorLib.Scheme> = emptyList(),
+        val dailyThemes: List<String> = emptyList(),
+        val flags: Map<String, Boolean> = emptyMap(),
+        val apkVersionCode: Int = 0,
+        val apkVersionName: String = "",
+        val apkUrl: String = "",
+        val apkNotes: String = ""
+    )
+
+    @Volatile var current: Manifest = Manifest()
+        private set
+
+    fun flag(name: String, default: Boolean = true): Boolean =
+        current.flags[name] ?: default
+
+    private fun parseColor(s: String): Int? = try {
+        Color.parseColor(if (s.startsWith("#")) s else "#$s")
+    } catch (e: Exception) { null }
+
+    fun parse(json: String): Manifest? = try {
+        val o = JSONObject(json)
+        val schemes = mutableListOf<ColorLib.Scheme>()
+        o.optJSONArray("schemes")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val s = arr.optJSONObject(i) ?: continue
+                val dark = parseColor(s.optString("dark")) ?: continue
+                val light = parseColor(s.optString("light")) ?: dark
+                val name = s.optString("name").ifBlank { "热更配色${i + 1}" }
+                schemes.add(ColorLib.Scheme(name, dark, light))
+            }
+        }
+        val themes = mutableListOf<String>()
+        o.optJSONArray("dailyThemes")?.let { arr ->
+            for (i in 0 until arr.length()) arr.optString(i).takeIf { it.isNotBlank() }?.let { themes.add(it) }
+        }
+        val flags = mutableMapOf<String, Boolean>()
+        o.optJSONObject("flags")?.let { f ->
+            f.keys().forEach { k -> flags[k] = f.optBoolean(k, true) }
+        }
+        val apk = o.optJSONObject("apk")
+        Manifest(
+            hotVersion = o.optInt("hotVersion", 0),
+            announcement = o.optString("announcement"),
+            schemes = schemes,
+            dailyThemes = themes,
+            flags = flags,
+            apkVersionCode = apk?.optInt("versionCode", 0) ?: 0,
+            apkVersionName = apk?.optString("versionName") ?: "",
+            apkUrl = apk?.optString("url") ?: "",
+            apkNotes = apk?.optString("notes") ?: ""
+        )
+    } catch (e: Exception) { null }
+
+    /** Load the cached manifest (applied instantly, offline-safe). */
+    fun loadCached(ctx: Context) {
+        val json = ctx.getSharedPreferences("hotupdate", Context.MODE_PRIVATE)
+            .getString("manifest", null) ?: return
+        parse(json)?.let { current = it }
+    }
+
+    /**
+     * Fetch the newest manifest. Returns a human status line; updates
+     * [current] + cache only when hotVersion actually increases (or forced).
+     * Call off the UI thread.
+     */
+    fun check(ctx: Context, force: Boolean = false): String {
+        val sp = ctx.getSharedPreferences("hotupdate", Context.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        if (!force && now - sp.getLong("lastCheck", 0L) < 6 * 3600_000L)
+            return "热更新 v${current.hotVersion}（6 小时内已查）"
+        var json: String? = null
+        for (url in listOf(MANIFEST_URL, FALLBACK_URL)) {
+            try { json = httpText(url + "?t=" + now / 60_000, 10000); break }
+            catch (e: Exception) { }
+        }
+        sp.edit().putLong("lastCheck", now).apply()
+        val m = json?.let { parse(it) } ?: return "热更新检查失败（网络），继续用 v${current.hotVersion}"
+        val isNew = m.hotVersion > current.hotVersion
+        if (isNew || force) {
+            current = m
+            sp.edit().putString("manifest", json).apply()
+        }
+        return when {
+            isNew -> "热更新已应用 v${m.hotVersion}，不用重装"
+            m.hotVersion == current.hotVersion -> "已是最新热更新 v${m.hotVersion}"
+            else -> "已是最新热更新 v${current.hotVersion}"
+        }
+    }
+}
