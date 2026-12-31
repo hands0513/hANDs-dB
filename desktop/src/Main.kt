@@ -16,7 +16,7 @@ import javax.swing.border.EmptyBorder
 import kotlin.concurrent.thread
 import kotlin.math.*
 
-// hANDs#dB desktop 0.1.2 — Kotlin/JVM + Swing, zero dependencies.
+// hANDs#dB desktop 0.1.3 — Kotlin/JVM + Swing + ONNX Runtime (AI align).
 // Full parity with the Android app (same tabs, sections, labels, order and
 // defaults), adapted to PC habits: left nav rail, pinned center preview,
 // scrolling control column, menu bar, shortcuts, drag & drop, wheel seek,
@@ -29,7 +29,7 @@ import kotlin.math.*
 // align / merge-translation / draft JSON / default titles / MV commands are
 // ported from the Android sources.
 
-private const val VERSION = "0.1.2"
+private const val VERSION = "0.1.3"
 
 // ---------- palette (appearance: 0 follow system, 1 dark, 2 light) ----------
 object Pal {
@@ -972,6 +972,8 @@ class App {
     var transSource = "—"
     var collapsed = mutableSetOf("s2", "s3", "s4") // only 歌曲 open by default
     var tapMode = false; var tapIdx = 0
+    var alignTier = 1 // AI align model: 0 快速 tiny, 1 准确 base (default), 2 最准 small
+    @Volatile var aiAligning = false
     var coverTitles = ""; var coverBatch = 0
     var playlistName = ""; var playlistTracks: List<PlaylistTrack> = emptyList()
     var playlistLink = ""
@@ -1063,6 +1065,7 @@ class App {
             fadeInSec = f("fadeInSec", 1f); fadeOutSec = f("fadeOutSec", 1.5f)
             expLenSec = i("expLenSec", 0); expStartSec = f("expStartSec", 0f)
             previewAutoplay = b("previewAutoplay", true)
+            alignTier = i("alignTier", 1).coerceIn(0, 2)
             spotifyClientId = s("spotifyClientId", "")
             aiBase = s("aiBaseUrl", ""); aiModel = s("aiModel", "")
             rememberKey = b("rememberKey", false)
@@ -1097,6 +1100,7 @@ class App {
         put("fadeInSec", fadeInSec); put("fadeOutSec", fadeOutSec)
         put("expLenSec", expLenSec); put("expStartSec", expStartSec)
         put("previewAutoplay", previewAutoplay)
+        put("alignTier", alignTier)
         put("spotifyClientId", spotifyClientId)
         put("aiBaseUrl", aiBase); put("aiModel", aiModel)
         put("rememberKey", rememberKey)
@@ -1632,6 +1636,53 @@ class App {
         }
         cues.sortBy { it.t }; buildWords(cues)
         return "波形对齐完成${if (msg.isNotEmpty()) "（$msg）" else ""}，吸附 $snapped 句"
+    }
+    /** AI 自动对齐: Whisper (tiny bundled / base / small download) on a
+     *  background thread; any failure falls back to waveform align. */
+    fun aiAlign() {
+        if (audioFile == null) { status("先上传音频"); return }
+        if (song.cues.isEmpty()) { status("没有歌词"); return }
+        if (aiAligning) { status("AI 对齐中…"); return }
+        aiAligning = true
+        status("AI 对齐中（${WhisperAlign.tiers[alignTier].label}，离线）…")
+        val src = audioFile!!
+        val tier = alignTier
+        thread {
+            try {
+                // 16k mono mid-channel decode for alignment (vocals centered);
+                // fall back to parsing the preview wav.
+                val alignWav = File(cacheDir.apply { mkdirs() }, "align16k.wav")
+                var decoded = try {
+                    val p = ProcessBuilder(Ffmpeg.bin("ffmpeg"), "-y", "-v", "error",
+                        "-i", src.absolutePath, "-vn",
+                        "-af", "pan=mono|c0=0.5*c0+0.5*c1",
+                        "-ar", "16000", "-c:a", "pcm_s16le", alignWav.absolutePath)
+                        .redirectErrorStream(true).start()
+                    p.inputStream.readBytes(); p.waitFor() == 0 && alignWav.exists()
+                } catch (e: Exception) { false }
+                if (!decoded) decoded = try {
+                    val p = ProcessBuilder(Ffmpeg.bin("ffmpeg"), "-y", "-v", "error",
+                        "-i", src.absolutePath, "-vn", "-ac", "1",
+                        "-ar", "16000", "-c:a", "pcm_s16le", alignWav.absolutePath)
+                        .redirectErrorStream(true).start()
+                    p.inputStream.readBytes(); p.waitFor() == 0 && alignWav.exists()
+                } catch (e: Exception) { false }
+                val samples = if (decoded) WhisperAlign.readWav16k(alignWav)
+                    else WhisperAlign.readWav16k(File(cacheDir, "preview.wav"))
+                val msg = WhisperAlign.align(song.cues, samples, tier, env) { status(it) }
+                SwingUtilities.invokeLater {
+                    aiAligning = false
+                    status(msg); rebuildControl(); updatePreview()
+                }
+            } catch (e: Exception) {
+                SwingUtilities.invokeLater {
+                    aiAligning = false
+                    val msg = alignCuesEnv()
+                    status("AI 对齐失败（${e.message}），已退回波形对齐：$msg")
+                    rebuildControl(); updatePreview()
+                }
+            }
+        }
     }
     fun mergeTranslation(imported: List<Cue>): Int {
         var n = 0
@@ -2311,9 +2362,21 @@ class App {
                         rebuildControl(); updatePreview()
                     }
                 },
+                SmallButton("AI 自动对齐", "Whisper 识别人声对齐歌词，离线") { aiAlign() },
                 SmallButton(if (tapMode) "退出点按" else "点按对齐", "播放时逐句点按") {
                     tapMode = !tapMode; tapIdx = 0; rebuildControl()
                 }))
+            c.add(fieldLabel("AI 对齐模型"))
+            c.add(Segmented(listOf("快速 tiny", "准确 base", "最准 small"), alignTier,
+                "准确/最准首次使用需下载模型，之后离线") { i ->
+                alignTier = i; saveProps()
+                status("AI 对齐模型：${WhisperAlign.tiers[i].label}" +
+                    if (i == 0) "（内置，离线）"
+                    else "（首次下载约 ${WhisperAlign.tiers[i].downloadMb}MB，之后离线）")
+            })
+            c.add(Box.createVerticalStrut(6))
+            c.add(wrapLabel("快速 tiny 内置离线 · 准确 base 首次下载约 77MB · " +
+                "最准 small 约 249MB，下载后离线可用，音频不离开本机。", 12f))
             if (tapMode) {
                 val next = song.cues.getOrNull(tapIdx)
                 c.add(Box.createVerticalStrut(8))
@@ -3130,6 +3193,14 @@ fun demoSong(): Song {
 }
 
 fun main(args: Array<String>) {
+    if (args.contains("--align-selftest")) {
+        System.setProperty("java.awt.headless", "true")
+        val wav = args.getOrNull(args.indexOf("--align-selftest") + 1)
+            ?.takeIf { !it.startsWith("--") }
+        val tier = args.getOrNull(args.indexOf("--tier") + 1)?.toIntOrNull() ?: 0
+        WhisperAlign.selfTest(wav, tier)
+        kotlin.system.exitProcess(0)
+    }
     if (args.contains("--screenshot")) {
         System.setProperty("java.awt.headless", "true")
         val app = App()
@@ -3166,6 +3237,15 @@ fun main(args: Array<String>) {
             ImageIO.write(img, "png", File(outDir, "desktop-tab-${tabNames[i]}.png"))
             if (i == 0) ImageIO.write(img, "png", File(outDir, "desktop-ui.png"))
         }
+        // align section expanded (AI 自动对齐 + model tiers)
+        app.tab = 0; app.settingsPage = null
+        app.audioFile = File("demo.mp3"); app.audioName = "demo.mp3"
+        app.collapsed = mutableSetOf("s1", "s3", "s4")
+        app.rebuildAll(animate = false)
+        panel.setSize(1440, 900); layoutAll(panel)
+        val alignImg = BufferedImage(1440, 900, BufferedImage.TYPE_INT_RGB)
+        val ag = alignImg.createGraphics(); panel.paint(ag); ag.dispose()
+        ImageIO.write(alignImg, "png", File(outDir, "desktop-align.png"))
         val frame = BufferedImage(1280, 720, BufferedImage.TYPE_INT_RGB)
         val fg = frame.createGraphics()
         drawFrame(fg, 1280, 720, app.song, 5.0, 0.0, app.style, null, 1f)

@@ -15,9 +15,9 @@
 
 ## 下载
 
-到 [Releases](https://github.com/hands0513/hANDs-dB/releases) 下载最新版 **0.1.1**：
+到 [Releases](https://github.com/hands0513/hANDs-dB/releases) 下载最新版 **0.1.2**：
 
-- **Android**：`hANDs-dB-v0.1.1.apk`（46 MB，Android 8.0+，直接安装）
+- **Android**：`hANDs-dB-v0.1.2.apk`（46 MB，Android 8.0+，直接安装）
 
 ## 怎么用
 
@@ -32,7 +32,7 @@
 ### 歌词视频
 - 高清封面：网易云 2000px、QQ 1200px、Apple 3000px。前景封面不模糊，背景封面融化。
 - 同步歌词 + 中文翻译，官方译文优先；逐字卡拉 OK、频谱、平滑滚动。
-- 歌词对齐：时长校正 + 波形 + Whisper tiny 离线 AI，音频不上传。
+- 歌词对齐：时长校正 + 波形 + Whisper 离线 AI（快速 tiny 内置 / 准确 base / 最准 small，base、small 首次使用按需下载模型，音频不上传）。VAD 跳过静音、按歌词语言识别、置信度过滤与重试、DTW 全局对齐 + 已知歌词强制对齐精修、真实词级时间戳，低置信句自动退回原时间。
 - 导出：720p / 1080p / 2K / 4K，30 / 60fps；视频码率流畅 / **主流** / 高 / 极致，音频 192k / 256k / **320k**。离线逐帧生成，不是录屏。
 - 画幅 16:9 / 抖音 9:16（1080×1920，安全区排版）/ 1:1。歌词、歌名、歌手自动排版，永不压前景封面；抖音竖屏内容居中且避开右侧操作栏、底部信息、水印和进度条；背景等比裁切不拉伸。
 
@@ -94,7 +94,7 @@
 
 ## 技术与来源
 
-链接解析 Meting / LRCLIB / iTunes / Spotify oEmbed + OAuth PKCE / YouTube oEmbed；翻译官方优先；AI 文案 Pollinations 免费接口或自备 OpenAI 兼容接口；AI MV 素材 Wikimedia Commons / Openverse；对齐 Whisper tiny + ONNX Runtime 离线；Android MediaCodec 逐帧导出。界面 Kotlin 原生 Views，零第三方 UI 依赖。
+链接解析 Meting / LRCLIB / iTunes / Spotify oEmbed + OAuth PKCE / YouTube oEmbed；翻译官方优先；AI 文案 Pollinations 免费接口或自备 OpenAI 兼容接口；AI MV 素材 Wikimedia Commons / Openverse；对齐 Whisper（tiny/base/small 量化 ONNX）+ ONNX Runtime 离线，模型按需下载；Android MediaCodec 逐帧导出。界面 Kotlin 原生 Views，零第三方 UI 依赖。
 
 借鉴思路不抄代码：Kirakara、MiliKara、LyricCinema、L1MV、Folia、Versecraft、coverbeat。区别是链接驱动：一条链接备齐封面歌词翻译封面文案。
 
@@ -108,6 +108,9 @@ bash native/build.sh
 网页版直接打开 `index.html`。
 
 ## 更新日志
+
+### 0.1.2
+歌词对齐 AI 准确度大修：模型三档（快速 tiny 内置 / 准确 base 约 77MB 按需下载 / 最准 small 约 249MB 按需下载，默认准确，下载失败自动退 tiny）；按歌词语言（中/日/韩/英）识别，不再写死英文；VAD 中置声道跳静音、窗口重叠去重；置信度（logprob + no-speech）过滤、低置信自动温度重试；DTW 全局单调对齐 + 已知歌词强制对齐逐词精修，词级时间戳来自真实识别，低置信句保留原时间不乱改。
 
 ### 0.1.1
 歌词排版大修：歌词/歌名/歌手自动排版（长标题换行缩字、译文两行内、邻行硬裁剪），永不触碰遮挡前景专辑封面；9:16 改抖音画幅安全区（1080×1920，内容真居中，避右侧操作栏、底部信息、水印、进度条），修复竖屏导出尺寸错误导致的背景拉伸，背景/封面全部等比裁切不拉伸；音频导入文件名空白修复（多路兜底显示真实文件名）。

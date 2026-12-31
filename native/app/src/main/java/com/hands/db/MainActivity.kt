@@ -225,6 +225,7 @@ class MainActivity : Activity() {
     private var fadeInSec = 1f; private var fadeOutSec = 1.5f
     private var expLenSec = 0; private var expStartSec = 0f
     private var offset = 0f
+    private var whisperTier = 1 // 0 快速 tiny(内置) 1 准确 base(默认) 2 最准 small
     private var player: MediaPlayer? = null
     private var playTime = 0.0
     private val handler = Handler(Looper.getMainLooper())
@@ -1203,6 +1204,7 @@ class MainActivity : Activity() {
             .putString("pal", pal.name)
             .putInt("customBg", customBg ?: Int.MIN_VALUE).putInt("customCard", customCard ?: Int.MIN_VALUE)
             .putInt("customAccent", customAccent ?: Int.MIN_VALUE).putInt("customButton", customButton ?: Int.MIN_VALUE)
+            .putInt("whisperTier", whisperTier)
             .putInt("res", res).putInt("fps", fps).putInt("videoBitrateTier", videoBitrateTier).putInt("audioBitrateKbps", audioBitrateKbps).putBoolean("accordionExclusive", accordionExclusive).putBoolean("normalize", normalize).putBoolean("fade", fade)
             .putInt("uiRadius", uiRadius).putBoolean("uiV6", true).putFloat("uiFontScale", uiFontScale)
             .putBoolean("hapticsOn", hapticsOn).putFloat("hapticIntensity", hapticIntensity)
@@ -1224,6 +1226,7 @@ class MainActivity : Activity() {
             fun col(k: String): Int? = sp.getInt(k, Int.MIN_VALUE).takeIf { it != Int.MIN_VALUE }
             customBg = col("customBg"); customCard = col("customCard")
             customAccent = col("customAccent"); customButton = col("customButton")
+            whisperTier = sp.getInt("whisperTier", 1).coerceIn(0, 2)
             res = sp.getInt("res", res); fps = sp.getInt("fps", fps)
             videoBitrateTier = sp.getInt("videoBitrateTier", 1).coerceIn(0,3); audioBitrateKbps = sp.getInt("audioBitrateKbps", 320)
             accordionExclusive = sp.getBoolean("accordionExclusive", true)
@@ -1754,6 +1757,28 @@ class MainActivity : Activity() {
                 onSeek = { t -> player?.seekTo((t * 1000).toInt()); playTime = t; updatePreview(); invalidate() }
             }
             c.addView(wave)
+            c.addView(fieldLabel("AI 对齐模型"))
+            val tierHint = tv("", 12.5f, a = 145)
+            fun tierHintText(t: Int): String = when (t) {
+                0 -> "内置模型，离线可用，最快"
+                2 -> if (Whisper.isCached(this, Whisper.Tier.SMALL)) "small 已下载，离线可用，最准也最慢"
+                     else "首次使用下载约 249MB，之后离线；最准也最慢"
+                else -> if (Whisper.isCached(this, Whisper.Tier.BASE)) "base 已下载，离线可用"
+                        else "首次使用下载约 77MB，之后离线；准确度和速度的平衡点"
+            }
+            tierHint.text = tierHintText(whisperTier)
+            segmented(c, listOf("快速 tiny", "准确 base", "最准 small"), whisperTier) {
+                whisperTier = it
+                // in-place nonlinear hint swap; segmented thumb already slides
+                tierHint.animate().alpha(0f).setDuration(120)
+                    .setInterpolator(android.view.animation.DecelerateInterpolator())
+                    .withEndAction {
+                        tierHint.text = tierHintText(it)
+                        tierHint.animate().alpha(1f).setDuration(220)
+                            .setInterpolator(android.view.animation.DecelerateInterpolator(1.6f)).start()
+                    }.start()
+            }
+            c.addView(tierHint)
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             row.addView(smallBtn("波形对齐") {
                 val p = pcm
@@ -1764,10 +1789,10 @@ class MainActivity : Activity() {
                 val p = pcm
                 if (p == null) status("先上传音频")
                 else {
-                    status("AI 对齐中（内置 Whisper，离线）…")
+                    status("AI 对齐中（Whisper ${listOf("tiny", "base", "small")[whisperTier.coerceIn(0,2)]}，本地运行）…")
                     thread {
                         try {
-                            val msg = Whisper.alignWithWhisper(this, song.cues, p) { status(it) }
+                            val msg = Whisper.alignWithWhisper(this, song.cues, p, whisperTier) { status(it) }
                             runOnUiThread { haptic(HapticFeedbackConstants.LONG_PRESS); status(msg); buildUi() }
                         } catch (e: Exception) {
                             // fallback to waveform
@@ -2525,7 +2550,7 @@ class MainActivity : Activity() {
             settingsRow(g2, "◉", "震动与预览", if (hapticsOn) "震动开" else "震动关", "haptics")
             settingsRow(g2, "▤", "草稿", if (song.title.isEmpty()) "无" else song.title, "draft")
             settingsRow(g2, "✦", "AI 接口", if (aiConfig().valid) aiModel else "免费接口", "ai")
-            settingsRow(g2, "ⓘ", "关于", "0.1.0", "about", last = true)
+            settingsRow(g2, "ⓘ", "关于", "0.1.2", "about", last = true)
             return
         }
         when (page) {
@@ -2639,7 +2664,7 @@ class MainActivity : Activity() {
                 subHeader("关于")
                 val c = card(); content.addView(c)
                 c.addView(tv("hANDs#dB", 20f, true))
-                c.addView(tv("版本 0.1.1\nKotlin 原生，Whisper tiny 内置离线对齐。\n音频本地上传，不提供在线下载。\n默认纯黑底 · 2K 60fps · 大封面 · 翻译+频谱 · 水印 @hANDs_dB", 13.5f, a = 170))
+                c.addView(tv("版本 0.1.2\nKotlin 原生，Whisper 本地对齐：tiny 内置，base/small 首次下载后离线。\n强制对齐 + 逐词时间戳，歌词语言自动识别。\n音频本地上传，不提供在线下载。\n默认纯黑底 · 2K 60fps · 大封面 · 翻译+频谱 · 水印 @hANDs_dB", 13.5f, a = 170))
             }
         }
     }

@@ -2,8 +2,8 @@
 <launch4jConfig>
   <dontWrapJar>false</dontWrapJar>
   <headerType>gui</headerType>
-  <jar>/home/hatch/workspace/your_files/yin-le-shi-pin-mo-ban-dao-chu/hANDs-dB-desktop-v0.1.2.jar</jar>
-  <outfile>/home/hatch/workspace/your_files/yin-le-shi-pin-mo-ban-dao-chu/hANDs-dB-desktop-v0.1.2.exe</outfile>
+  <jar>/home/hatch/workspace/your_files/yin-le-shi-pin-mo-ban-dao-chu/hANDs-dB-desktop-v0.1.3.jar</jar>
+  <outfile>/home/hatch/workspace/your_files/yin-le-shi-pin-mo-ban-dao-chu/hANDs-dB-desktop-v0.1.3.exe</outfile>
   <errTitle>hANDs#dB</errTitle>
   <cmdLine></cmdLine>
   <chdir>.</chdir>
@@ -27,22 +27,22 @@
     <jdkPreference>preferJre</jdkPreference>
     <runtimeBits>64/32</runtimeBits>
     <initialHeapSize>256</initialHeapSize>
-    <maxHeapSize>2048</maxHeapSize>
+    <maxHeapSize>4096</maxHeapSize>
     <options>
       <option>-Dfile.encoding=UTF-8</option>
     </options>
   </jre>
   <versionInfo>
-    <fileVersion>0.1.2.0</fileVersion>
-    <txtFileVersion>0.1.2</txtFileVersion>
+    <fileVersion>0.1.3.0</fileVersion>
+    <txtFileVersion>0.1.3</txtFileVersion>
     <fileDescription>hANDs#dB - lyric video generator (desktop)</fileDescription>
     <copyright>hANDs</copyright>
-    <productVersion>0.1.2.0</productVersion>
-    <txtProductVersion>0.1.2</txtProductVersion>
+    <productVersion>0.1.3.0</productVersion>
+    <txtProductVersion>0.1.3</txtProductVersion>
     <productName>hANDs#dB</productName>
     <companyName>hANDs</companyName>
     <internalName>hANDs-dB-desktop</internalName>
-    <originalFilename>hANDs-dB-desktop-v0.1.2.exe</originalFilename>
+    <originalFilename>hANDs-dB-desktop-v0.1.3.exe</originalFilename>
   </versionInfo>
   <messages>
     <startupErr>Failed to start hANDs#dB. Please install JDK/JRE 17+ and ffmpeg.</startupErr>

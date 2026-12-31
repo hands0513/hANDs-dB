@@ -36,7 +36,7 @@ if [ ! -f handsdb-v001.keystore ]; then
   keytool -genkeypair -keystore handsdb-v001.keystore -alias handsdb -keyalg RSA -keysize 2048 -validity 10000 -storepass handsdb123 -keypass handsdb123 -dname "CN=hANDs dB"
 fi
 mkdir -p ~/workspace/your_files/yin-le-shi-pin-mo-ban-dao-chu
-OUT=~/workspace/your_files/yin-le-shi-pin-mo-ban-dao-chu/hANDs-dB-v0.1.1.apk
+OUT=~/workspace/your_files/yin-le-shi-pin-mo-ban-dao-chu/hANDs-dB-v0.1.2.apk
 $BT/apksigner sign --ks handsdb-v001.keystore --ks-pass pass:handsdb123 --key-pass pass:handsdb123 --out $OUT build/aligned.apk
 $BT/apksigner verify --print-certs $OUT | head -5 || true
 $BT/aapt2 dump badging $OUT | head -8 || true
