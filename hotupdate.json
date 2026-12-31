@@ -1,5 +1,5 @@
 {
-  "hotVersion": 13,
+  "hotVersion": 14,
   "announcement": "更新已开启：小组件云端下发，不用重装；大版本在 设置→关于→更新 里直接下载安装。",
   "notes": [
     "0.1.5.12 安卓先行：shader 生成移出模板，改独立「背景效果」入口，任意模板可叠加；高级感六条真正进素材库",
@@ -25,12 +25,12 @@
     "inspirationDice": true
   },
   "apk": {
-    "versionCode": 26,
-    "versionName": "0.1.5.11",
-    "url": "https://github.com/hands0513/hANDs-dB/releases/download/v0.1.5.11/hANDs-dB-v0.1.5.11.apk",
-    "size": 47875955,
-    "sha256": "813a1793d9d7ee3589d25f72517fbf8dd7c52632bc6b369c0905ccce93ba14c8",
-    "notes": "修更新推送：多镜像拉取清单，国内网络也能收到；失败如实提示"
+    "versionCode": 27,
+    "versionName": "0.1.5.12",
+    "url": "https://github.com/hands0513/hANDs-dB/releases/download/v0.1.5.12/hANDs-dB-v0.1.5.12.apk",
+    "size": 47880051,
+    "sha256": "a9c51767c457e0defc2e6b89f6f03d3a78c8b94cc9f6a29ec6f67465035bf897",
+    "notes": "shader移出模板改背景效果/API真实调用测试/修AI生成/解说清理/片头每模板定制"
   },
   "desktop": {
     "versionName": "0.1.5.8",
