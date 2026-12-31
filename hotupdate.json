@@ -1,5 +1,5 @@
 {
-  "hotVersion": 7,
+  "hotVersion": 8,
   "announcement": "更新已开启：小组件云端下发，不用重装；大版本在 设置→关于→更新 里直接下载安装。",
   "notes": [
     "0.1.5.9 安卓先行（桌面/网页后补）：新模板深蓝夜幕、夜海 dB、紫夜卡片上架模板市场，社区广场置顶官方卡点「应用模板」直接套用",
@@ -26,12 +26,12 @@
     "inspirationDice": true
   },
   "apk": {
-    "versionCode": 23,
-    "versionName": "0.1.5.8",
-    "url": "https://github.com/hands0513/hANDs-dB/releases/download/v0.1.5.8/hANDs-dB-v0.1.5.8.apk",
-    "size": 47798131,
-    "sha256": "81d5af00b35220a434dcbed6a44aad1c726ea9005764d22835f7257325b2f5ac",
-    "notes": "封面分栏加回来；修聊天室气泡只显示三个字"
+    "versionCode": 24,
+    "versionName": "0.1.5.9",
+    "url": "https://github.com/hands0513/hANDs-dB/releases/download/v0.1.5.9/hANDs-dB-v0.1.5.9.apk",
+    "size": 47839091,
+    "sha256": "6e914dcf7a1ee5e8a5874b7902279e39323a4039b34369b3ada705a89d8f986a",
+    "notes": "紫夜卡片/夜海dB/深蓝夜幕模板，片头独立开关，AI MV全自动，动画素材库封面适合度"
   },
   "desktop": {
     "versionName": "0.1.5.8",
