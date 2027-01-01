@@ -366,6 +366,14 @@ class MainActivity : Activity() {
     // Export lives in a bottom sheet opened from the thumb-zone button on
     // the 生成 tab; it is no longer a section in the page.
     private var exportSheet: Dialog? = null
+    // Real system-bar insets (edge-to-edge). Defaults are overwritten by the
+    // first insets dispatch; status-bar fallback avoids a first-frame jump.
+    private var insetTopPx = -1
+    private var insetBottomPx = 0
+    private fun statusBarFallbackPx(): Int {
+        val id = resources.getIdentifier("status_bar_height", "dimen", "android")
+        return if (id > 0) resources.getDimensionPixelSize(id) else dp(24)
+    }
     private fun goPage(i: Int) {
         prevTab = tab; tab = i; if (i != 4) settingsPage = null
         buildUi(animate = true, preserveScroll = false)
@@ -1001,9 +1009,40 @@ class MainActivity : Activity() {
     private fun transitionEntry(parent: LinearLayout) =
         pickerEntry(parent, "⟳", "转场风格", transitionName()) { showTransitionPicker(it) }
 
-    /** Second-level picker sheet (bottom, floating rounded card). The pinned
-     *  preview stays visible above it, so picks preview live. */
-    private fun showPickerSheet(title: String, heightFrac: Float = 0.48f, build: (LinearLayout) -> Unit): Dialog {
+    /** Bottom edge (screen px) of the pinned preview, or null when no
+     *  preview is on screen (other tabs). Every popup sheet caps its height
+     *  below this line so it never covers the preview video. */
+    private fun previewBottomPx(): Int? {
+        val wrap = previewWrap ?: return null
+        if (tab != 0 || !wrap.isShown || wrap.height <= 0) return null
+        val loc = IntArray(2); wrap.getLocationOnScreen(loc)
+        return loc[1] + wrap.height
+    }
+
+    /** Max total height for a bottom sheet: from just below the preview
+     *  (16dp gap) to 16dp above the screen bottom. Without a preview,
+     *  86% of the screen. Content taller than this scrolls inside. */
+    private fun sheetMaxHeightPx(): Int {
+        val screenH = resources.displayMetrics.heightPixels
+        val bottom = previewBottomPx()
+        val avail = if (bottom != null) screenH - bottom - dp(16) - dp(16)
+            else (screenH * 0.86f).toInt()
+        return avail.coerceAtLeast(dp(260))
+    }
+
+    /** No dim over the preview: picks must preview live at full brightness.
+     *  Dim only on tabs without a preview. */
+    private fun sheetDimAmount(default: Float): Float =
+        if (previewBottomPx() != null) 0f else default
+
+    /** Second-level picker sheet (bottom, floating rounded card). Height is
+     *  capped below the pinned preview; taller content scrolls inside the
+     *  sheet instead of flat-tiling over the video.
+     *  scrollContent=false: inner gets the full capped height and manages
+     *  its own scrolling region (background picker). */
+    private fun showPickerSheet(title: String, heightFrac: Float = 0.48f,
+                                scrollContent: Boolean = true,
+                                build: (LinearLayout) -> Unit): Dialog {
         lateinit var dialog: Dialog
         val sheet = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(16), dp(24), dp(24))
@@ -1027,13 +1066,21 @@ class MainActivity : Activity() {
         sheet.addView(head)
         val inner = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         build(inner)
-        val scroll = SmoothScrollView(this).apply {
-            isVerticalScrollBarEnabled = false
-            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
-            layoutParams = LinearLayout.LayoutParams(-1,
-                min(dp(720), (resources.displayMetrics.heightPixels * heightFrac).toInt()))
+        // chrome: padding 16+24 + grabber 5+12 + header ~40 = ~97dp
+        val contentH = min(
+            min(dp(720), (resources.displayMetrics.heightPixels * heightFrac).toInt()),
+            sheetMaxHeightPx() - dp(97)).coerceAtLeast(dp(160))
+        if (scrollContent) {
+            val scroll = SmoothScrollView(this).apply {
+                isVerticalScrollBarEnabled = false
+                overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+                layoutParams = LinearLayout.LayoutParams(-1, contentH)
+            }
+            scroll.addView(inner); sheet.addView(scroll)
+        } else {
+            inner.layoutParams = LinearLayout.LayoutParams(-1, contentH)
+            sheet.addView(inner)
         }
-        scroll.addView(inner); sheet.addView(scroll)
         dialog = Dialog(this).apply {
             setContentView(sheet)
             setCanceledOnTouchOutside(true)
@@ -1041,7 +1088,7 @@ class MainActivity : Activity() {
                 setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
                 setGravity(Gravity.BOTTOM)
                 setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT)
-                setDimAmount(0.32f)
+                setDimAmount(sheetDimAmount(0.32f))
                 attributes = attributes.apply { y = dp(16) }
             }
         }
@@ -1503,7 +1550,7 @@ class MainActivity : Activity() {
                 setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
                 setGravity(Gravity.BOTTOM)
                 setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT)
-                setDimAmount(0.45f)
+                setDimAmount(sheetDimAmount(0.45f))
                 attributes = attributes.apply { y = dp(16) }
             }
             // refresh rows/values (and apply radius/font) once, after adjusting
@@ -1666,14 +1713,19 @@ class MainActivity : Activity() {
         if (wrap.layoutParams.width == fw && wrap.layoutParams.height == fh) return
         previewBmp = null
         pv.layoutParams = FrameLayout.LayoutParams(fw, fh)
-        wrap.layoutParams = LinearLayout.LayoutParams(fw, fh).apply {
-            gravity = Gravity.CENTER_HORIZONTAL
-            if (previewSticky) { topMargin = dp(12); bottomMargin = dp(4) }
-            else bottomMargin = dp(16)
+        wrap.layoutParams = if (previewSticky) {
+            FrameLayout.LayoutParams(fw, fh,
+                Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+                topMargin = insetTopPx.coerceAtLeast(0) + dp(12)
+            }
+        } else {
+            LinearLayout.LayoutParams(fw, fh).apply {
+                gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(16)
+            }
         }
         if (previewSticky && ::content.isInitialized) {
-            currentStickyTopPad = dp(14)
-            content.setPadding(dp(20), currentStickyTopPad, dp(20), content.paddingBottom)
+            currentStickyTopPad = insetTopPx.coerceAtLeast(0) + dp(12) + fh + dp(12)
+            content.setPadding(dp(16), currentStickyTopPad, dp(16), content.paddingBottom)
         }
         wrap.scaleX = 0.97f; wrap.scaleY = 0.97f
         wrap.animate().scaleX(1f).scaleY(1f).setDuration(340)
@@ -1812,15 +1864,29 @@ class MainActivity : Activity() {
     /** 背景二级分栏 (0.1.5.14 替换版): 不单开一级分栏, 背景嵌在「3 · 版式」
      *  里作二级切换 (版式 / 背景), 背景内再分 效果素材 / AI 背景 / 取色与参数。
      *  生成页用 tabGenerate(aiMv=false); AI MV 入口已隐藏, 代码保留。 */
-    private fun bgSecondarySection(c: LinearLayout, aiMv: Boolean,
+    private fun bgSecondarySection(parent: LinearLayout, aiMv: Boolean,
                                    rebuild: (() -> Unit)? = null,
-                                   onChanged: ((String) -> Unit)? = null) {
+                                   onChanged: ((String) -> Unit)? = null,
+                                   fillHeight: Boolean = false) {
         // AI 背景已隐藏（代码保留，bgSubTab==1 分支不再可达）
         if (bgSubTab == 1) bgSubTab = 0
-        segmented(c, listOf("效果素材", "取色与参数"), if (bgSubTab == 2) 1 else 0) {
+        segmented(parent, listOf("效果素材", "取色与参数"), if (bgSubTab == 2) 1 else 0) {
             val target = if (it == 1) 2 else 0
             if (bgSubTab != target) { bgSubTab = target; rebuild?.invoke() ?: buildUi() }
         }
+        // 背景分栏滚动不平铺：分段头固定，下方内容在自己的滚动区里滚，
+        // 效果列表不再整页展开压住预览。
+        val c: LinearLayout = if (fillHeight) {
+            val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            val bodyScroll = SmoothScrollView(this).apply {
+                isVerticalScrollBarEnabled = false
+                overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+                layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+                addView(body)
+            }
+            parent.addView(bodyScroll)
+            body
+        } else parent
         when (bgSubTab) {
             1 -> {
                 c.addView(fieldLabel("AI 选效"))
@@ -2448,7 +2514,8 @@ class MainActivity : Activity() {
         val root = rootRef ?: return
         Haptics.click(this)
         val scrim = FrameLayout(this).apply {
-            setBackgroundColor(Color.argb(90, 0, 0, 0)); alpha = 0f; isClickable = true
+            // transparent scrim: popup must not dim/cover the preview
+            setBackgroundColor(Color.TRANSPARENT); alpha = 0f; isClickable = true
             setOnClickListener { hideGlassMenu() }
         }
         val card = LinearLayout(this).apply {
@@ -2456,7 +2523,7 @@ class MainActivity : Activity() {
             setPadding(dp(10), dp(10), dp(10), dp(10))
             background = glass(if (dark) Color.rgb(34, 34, 34) else Color.WHITE, 26, 235)
             layoutParams = FrameLayout.LayoutParams(dp(248), -2,
-                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(104) }
+                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(104) + insetBottomPx }
         }
         fun item(label: String, act: () -> Unit) {
             card.addView(tv(label, 15f, true).apply {
@@ -2491,20 +2558,61 @@ class MainActivity : Activity() {
     private fun buildUi(animate: Boolean = false, preserveScroll: Boolean = true) {
         saveSettings()
         val savedScroll = if (preserveScroll) (scrollView?.scrollY ?: 0) else 0
-        window.statusBarColor = bg; window.navigationBarColor = bg
-        window.decorView.systemUiVisibility = if (dark) 0 else
-            (View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR)
+        // Edge-to-edge: without decorFits=false the decor consumes insets
+        // and systemWindowInsetTop arrives as 0 on device (status-bar
+        // adaptation silently did nothing). Bars go transparent, app bg
+        // shows through, and we pad by the real insets ourselves.
+        window.statusBarColor = Color.TRANSPARENT
+        window.navigationBarColor = Color.TRANSPARENT
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(false)
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility =
+                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+        }
+        if (!dark) {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = window.decorView.systemUiVisibility or
+                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or
+                View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        }
+        if (insetTopPx < 0) insetTopPx = statusBarFallbackPx()
         val root = FrameLayout(this).apply { setBackgroundColor(bg) }
         rootRef = root; previewOverlayFull = null; previewFullImg = null; previewExpandP = 0f; glassMenu = null
         val bgView = BgView(this, bg, accent, dark)
         root.addView(bgView, FrameLayout.LayoutParams(-1, -1))
-        val main = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        // Status/navigation bar adaptation: content clears system bars.
+        val main = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = FrameLayout.LayoutParams(-1, -1)
+        }
+        // Apply real insets: preview sits below status bar, nav/export
+        // clear the gesture/nav bar, scroll content starts below preview.
         root.setOnApplyWindowInsetsListener { _, insets ->
-            main.setPadding(0, insets.systemWindowInsetTop, 0, insets.systemWindowInsetBottom)
+            insetTopPx = insets.systemWindowInsetTop
+            insetBottomPx = insets.systemWindowInsetBottom
+            previewWrap?.let { wrap ->
+                (wrap.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+                    lp.topMargin = insetTopPx + dp(12); wrap.layoutParams = lp
+                }
+            }
+            navWrapRef?.setPadding(0, 0, 0, insetBottomPx)
+            exportFabRef?.let { fab ->
+                (fab.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+                    lp.bottomMargin = dp(97) + insetBottomPx; fab.layoutParams = lp
+                }
+            }
+            if (tab == 0 && previewSticky && ::content.isInitialized) {
+                val fh = previewWrap?.layoutParams?.height ?: 0
+                if (fh > 0) content.setPadding(dp(16),
+                    insetTopPx + dp(12) + fh + dp(12), dp(16), content.paddingBottom)
+            } else if (::content.isInitialized) {
+                content.setPadding(dp(16), insetTopPx + dp(24), dp(16), content.paddingBottom)
+            }
             insets
         }
-        root.requestApplyInsets()
         handler.removeCallbacks(navShowRunnable); navHidden = false; exportFabRef = null
         val scroll = SmoothScrollView(this).apply {
             scrollView = this
@@ -2512,7 +2620,7 @@ class MainActivity : Activity() {
             isVerticalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
         }
-        content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(24), dp(16), if (tab == 0) dp(188) else dp(124)) }
+        content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), insetTopPx + dp(24), dp(16), if (tab == 0) dp(188) else dp(124)) }
         scroll.addView(content); main.addView(scroll); root.addView(main)
         attachNavAutoHide(scroll)
 
@@ -2595,21 +2703,23 @@ class MainActivity : Activity() {
                 gravity = Gravity.BOTTOM; leftMargin = dp(8); rightMargin = dp(8); bottomMargin = dp(6)
             })
             if (previewSticky) {
-                // Pinned header ABOVE the scroll area (not an overlay):
-                // title/content scroll underneath the preview's own box,
-                // never under the preview itself (截图: 预览压住「生成」标题).
-                wrap.layoutParams = LinearLayout.LayoutParams(fw, fh).apply {
-                    gravity = Gravity.CENTER_HORIZONTAL
-                    topMargin = dp(12); bottomMargin = dp(4)
+                // Floating overlay pinned below the status bar. The gaps
+                // around the video (sides/top/bottom) are transparent:
+                // scrolling content shows through them, no black block.
+                // Content top padding reserves the preview's space so the
+                // title starts below it and only scrolls under on purpose.
+                wrap.layoutParams = FrameLayout.LayoutParams(fw, fh,
+                    Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+                    topMargin = insetTopPx + dp(12)
                 }
-                main.addView(wrap, 0)
-                stickyTopPad = dp(14)
+                root.addView(wrap)
+                stickyTopPad = insetTopPx + dp(12) + fh + dp(12)
             } else {
                 wrap.layoutParams = LinearLayout.LayoutParams(fw, fh).apply {
                     gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(16)
                 }
                 content.addView(wrap)
-                stickyTopPad = dp(18)
+                stickyTopPad = insetTopPx + dp(18)
             }
             content.setPadding(dp(16), stickyTopPad, dp(16), dp(188)) // clear nav + thumb export button
             playBtn = null; timeTv = null; previewWave = null
@@ -2625,6 +2735,7 @@ class MainActivity : Activity() {
         // Five-tab bottom nav (flat solid + hairline, never auto-hides).
         val navWrap = FrameLayout(this).apply {
             setBackgroundColor(bg)
+            setPadding(0, 0, 0, insetBottomPx)
             layoutParams = FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM)
         }
         val navCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -2657,7 +2768,7 @@ class MainActivity : Activity() {
                 contentDescription = "导出，打开导出面板"
                 layoutParams = FrameLayout.LayoutParams(-2, dp(56),
                     Gravity.BOTTOM or Gravity.END).apply {
-                    rightMargin = dp(16); bottomMargin = dp(97)
+                    rightMargin = dp(16); bottomMargin = dp(97) + insetBottomPx
                 }
                 pressAnim(this)
                 setOnClickListener { haptic(); showExportSheet() }
@@ -2671,6 +2782,7 @@ class MainActivity : Activity() {
         // adjustNothing: IME overlays without resizing/moving the bottom nav.
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
         setContentView(root)
+        root.requestApplyInsets()
         if (animate) {
             // Direction-aware lightweight entrance: slide from the side the
             // tab came from + staggered card rise (first 8 children only,
@@ -2908,11 +3020,12 @@ class MainActivity : Activity() {
                 if (style.bgShader) (animLibraryAll().firstOrNull { it.id == style.shaderChoice }
                     ?.name?.substringBefore("·") ?: "效果素材") else "模板自带") { valueTv ->
                 lateinit var refill: () -> Unit
-                showPickerSheet("背景", 0.72f) { box ->
+                showPickerSheet("背景", 0.72f, scrollContent = false) { box ->
                     refill = {
                         box.removeAllViews()
                         bgSecondarySection(box, aiMv, rebuild = { refill() },
-                            onChanged = { name -> valueTv.text = name })
+                            onChanged = { name -> valueTv.text = name },
+                            fillHeight = true)
                         box.alpha = 0f; box.translationY = dp(10).toFloat()
                         box.animate().alpha(1f).translationY(0f).setDuration(300)
                             .setInterpolator(DecelerateInterpolator(1.8f)).start()
@@ -3213,8 +3326,10 @@ class MainActivity : Activity() {
         val scroll = SmoothScrollView(this).apply {
             isVerticalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            // cap below the preview; export controls scroll inside
             layoutParams = LinearLayout.LayoutParams(-1,
-                (resources.displayMetrics.heightPixels * 0.72f).toInt())
+                min((resources.displayMetrics.heightPixels * 0.72f).toInt(),
+                    sheetMaxHeightPx() - dp(97)).coerceAtLeast(dp(160)))
         }
         scroll.addView(inner); sheet.addView(scroll)
         dialog = Dialog(this).apply {
@@ -3225,7 +3340,7 @@ class MainActivity : Activity() {
                 setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
                 setGravity(Gravity.BOTTOM)
                 setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT)
-                setDimAmount(0.32f)
+                setDimAmount(sheetDimAmount(0.32f))
                 attributes = attributes.apply { y = dp(16) }
             }
         }
@@ -3522,7 +3637,7 @@ class MainActivity : Activity() {
                 setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
                 setGravity(Gravity.BOTTOM)
                 setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT)
-                setDimAmount(0.45f); attributes = attributes.apply { y = dp(16) }
+                setDimAmount(sheetDimAmount(0.45f)); attributes = attributes.apply { y = dp(16) }
             }
         }
         sheet.layoutParams = FrameLayout.LayoutParams(-1, -2).apply {
@@ -3595,7 +3710,7 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     Haptics.success(this); status("已保存到下载")
                     ring.setProgress(1f); pctTv.text = "✓"; pctTv.textSize = 32f; bar.progress = 1000
-                    etaTv.text = "导出完成 · 已保存到「下载」"
+                    etaTv.text = "导出完成 · 已保存到「下载」" + ExportTiming.lastReport.takeIf { it.isNotEmpty() }?.let { "\n$it" }.orEmpty()
                     etaTv.textSize = 16f; etaTv.setTextColor(textC)
                     ringWrap.scaleX = 0.86f; ringWrap.scaleY = 0.86f
                     ringWrap.animate().scaleX(1f).scaleY(1f).setDuration(560)
@@ -4099,11 +4214,14 @@ class MainActivity : Activity() {
         dialog.setCanceledOnTouchOutside(false)
         dialog.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            // bottom-anchored like every other popup: never covers preview
+            setGravity(Gravity.BOTTOM)
             setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT)
-            setDimAmount(0.55f)
+            setDimAmount(sheetDimAmount(0.55f))
+            attributes = attributes.apply { y = dp(16) }
         }
         sheet.layoutParams = FrameLayout.LayoutParams(-1, -2).apply {
-            leftMargin = dp(28); rightMargin = dp(28) }
+            leftMargin = dp(16); rightMargin = dp(16) }
         dialog.show()
         sheet.alpha = 0f; sheet.scaleX = 0.94f; sheet.scaleY = 0.94f
         sheet.translationY = dp(26).toFloat()

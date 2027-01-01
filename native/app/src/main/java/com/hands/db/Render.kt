@@ -4,6 +4,24 @@ import android.graphics.*
 import android.os.Build
 import kotlin.math.*
 
+/** Per-thread render state. drawFrame used to keep every cache and
+ *  per-frame flag in process globals, which forced segmented export to
+ *  serialize all drawing on one lock (encoders parallel, drawing not).
+ *  Thread-isolating the state lets each export segment draw on its own
+ *  core with identical pixels: every value below is either a pure cache
+ *  keyed by its inputs or per-frame state drawFrame sets before use.
+ *  Preview (UI thread) and export segments no longer race either. */
+class RenderThreadLocal<T>(private val init: () -> T) {
+    private val tl = ThreadLocal<T>()
+    operator fun getValue(thisRef: Any?, prop: kotlin.reflect.KProperty<*>): T {
+        var v = tl.get()
+        if (v == null) { v = init(); if (v != null) tl.set(v) }
+        @Suppress("UNCHECKED_CAST") return v as T
+    }
+    operator fun setValue(thisRef: Any?, prop: kotlin.reflect.KProperty<*>, value: T) { tl.set(value) }
+}
+private fun <T> renderTl(init: () -> T) = RenderThreadLocal(init)
+
 /**
  * Video/cover rendering ported 1:1 from the HTML version's draw() / drawLyrics() /
  * drawVinyl() / drawCoverCard() / drawBiliCover() (hands-db-repo/index.html).
@@ -61,9 +79,9 @@ private fun brighten(c: Int): Int {
 }
 
 /* ---- accent extraction (same buckets/scoring as HTML extractAccent) ---- */
-private var accentCacheKey = 0
-private var accentCache = Color.rgb(225, 29, 72)
-private var accent2Cache = Color.rgb(79, 70, 229)
+private var accentCacheKey by renderTl { 0 }
+private var accentCache by renderTl { Color.rgb(225, 29, 72) }
+private var accent2Cache by renderTl { Color.rgb(79, 70, 229) }
 private fun accents(cover: Bitmap?): Pair<Int, Int> {
     if (cover == null) return Color.rgb(225, 29, 72) to Color.rgb(79, 70, 229)
     val key = System.identityHashCode(cover)
@@ -103,7 +121,7 @@ private fun accents(cover: Bitmap?): Pair<Int, Int> {
 
 /* ---- cover main-color palette: ALL templates take bg tone from cover ---- */
 data class CoverPalette(val main: Int, val second: Int, val lum: Double)
-private var palCacheKey = 0; private var palCache: CoverPalette? = null
+private var palCacheKey by renderTl { 0 }; private var palCache: CoverPalette? by renderTl { null }
 fun coverPalette(cover: Bitmap?): CoverPalette? {
     if (cover == null) return null
     val key = System.identityHashCode(cover)
@@ -137,8 +155,8 @@ fun coverPalette(cover: Bitmap?): CoverPalette? {
         CoverPalette(main,second,lumSum/px.size).also{palCacheKey=key;palCache=it}
     } catch(e:Exception){ null }
 }
-private var curPal: CoverPalette? = null
-private var curPalStrength = 0.75
+private var curPal: CoverPalette? by renderTl { null }
+private var curPalStrength by renderTl { 0.75 }
 private fun setCoverPalette(song: Song, st: Style) {
     curPal = if (st.autoCoverColor) coverPalette(song.cover) else null
     curPalStrength = st.coverColorStrength.toDouble().coerceIn(0.0,1.0)
@@ -154,8 +172,8 @@ private fun toneTo(c:Int, targetLum:Double):Int {
 }
 /** Background tone from cover main color, keeping the template's light/dark
  *  character so text contrast survives; strength blends toward default. */
-private val coverBgCache = HashMap<Long, Int>()
-private var coverBgPalKey = Long.MIN_VALUE
+private val coverBgCache by renderTl { HashMap<Long, Int>() }
+private var coverBgPalKey by renderTl { Long.MIN_VALUE }
 fun coverBg(default: Int): Int {
     val pal=curPal ?: return default
     val palKey = (pal.main.toLong() shl 20) or (curPalStrength * 1000).toLong()
@@ -177,8 +195,8 @@ fun coverGlow(default:Int):Int {
 }
 
 /* ---- blurred melted background, cached (HTML buildBg: blur + saturate 1.5 + brightness 1.05) ---- */
-private var bgCacheKey = ""
-private var bgCache: Bitmap? = null
+private var bgCacheKey by renderTl { "" }
+private var bgCache: Bitmap? by renderTl { null }
 private fun buildBg(w: Int, h: Int, cover: Bitmap?, blur: Float, accent: Int, accent2: Int): Bitmap {
     val blurQ = blur.roundToInt().coerceIn(0, 120)
     val key = "$w,$h,${cover?.let { System.identityHashCode(it) }},$blurQ,$accent"
@@ -213,8 +231,8 @@ private fun buildBg(w: Int, h: Int, cover: Bitmap?, blur: Float, accent: Int, ac
     return bmp
 }
 
-private var bgCompKey = ""
-private var bgComp: Bitmap? = null
+private var bgCompKey by renderTl { "" }
+private var bgComp: Bitmap? by renderTl { null }
 private fun buildBgComposite(w: Int, h: Int, st: Style, song: Song, accent: Int, accent2: Int): Bitmap {
     val src = st.aiBg ?: song.cover
     // Blurred backdrop is soft by construction: cache it at half res and
@@ -244,8 +262,8 @@ private fun buildBgComposite(w: Int, h: Int, st: Style, song: Song, accent: Int,
     bgCompKey = key; bgComp = bmp
     return bmp
 }
-private var overlayKey = ""
-private var overlayBmp: Bitmap? = null
+private var overlayKey by renderTl { "" }
+private var overlayBmp: Bitmap? by renderTl { null }
 private fun overlayCache(wIn: Int, hIn: Int): Bitmap {
     // Vignette gradient: half res upscaled is indistinguishable, 4x cheaper.
     val w = wIn; val h = hIn // full-res overlay (quality restore)
@@ -274,7 +292,7 @@ fun warmRenderCaches(w: Int, h: Int, song: Song, st: Style) {
     overlayCache(w, h)
     if (st.grain) noise()
 }
-private var noiseBmp: Bitmap? = null
+private var noiseBmp: Bitmap? by renderTl { null }
 private fun noise(): Bitmap {
     noiseBmp?.let { return it }
     val bmp = Bitmap.createBitmap(180, 180, Bitmap.Config.ARGB_8888)
@@ -284,8 +302,8 @@ private fun noise(): Bitmap {
     noiseBmp = bmp; return bmp
 }
 
-private val typefaceCache = HashMap<Int, Typeface>()
-var currentFontFamily = 0 // set by drawFrame/drawCover; render is single-threaded per frame
+private val typefaceCache by renderTl { HashMap<Int, Typeface>() }
+var currentFontFamily: Int by renderTl { 0 } // set by drawFrame/drawCover per thread
 /** Font ids: 0-5 中文, 10-15 English, 20-23 日本語, 30-33 한국어.
  *  Style index: 0 sans 1 serif 2 mono 3 rounded 4 handwriting 5 condensed. */
 fun fontStyleIndex(id: Int): Int = when (id) {
@@ -367,8 +385,9 @@ private fun wrapLines(p: Paint, textIn: String, maxW: Float): List<String> {
 }
 
 /* ---- auto-layout frame state: set by drawFrame/drawCover each frame ---- */
-private var frameW = 0
-private var frameH = 0
+private var frameW by renderTl { 0 }
+private var aspectInnerBmp: Bitmap? by renderTl { null } // aspect==3 scratch, reused per thread
+private var frameH by renderTl { 0 }
 /** Ellipsize [text] so it never paints wider than [maxW] at the paint's current font. */
 private fun ellipsize(p: Paint, text: String, maxW: Float): String {
     if (maxW <= 0f || p.measureText(text) <= maxW) return text
@@ -457,8 +476,8 @@ private fun layoutCue(p: Paint, cue: Cue, maxW: Float, u: Float, baseSize: Float
 }
 
 /* ---- spectrum bars: HTML simulated shape, amplitude from native envelope when present ---- */
-private var smoothBars: FloatArray? = null
-private var smoothBarsT = -1.0
+private var smoothBars: FloatArray? by renderTl { null }
+private var smoothBarsT by renderTl { -1.0 }
 private fun spectrumBars(n: Int, t: Double, spectrum: FloatArray?): FloatArray {
     val bars = FloatArray(n)
     val amp = if (spectrum != null && spectrum.isNotEmpty())
@@ -480,8 +499,8 @@ private fun spectrumBars(n: Int, t: Double, spectrum: FloatArray?): FloatArray {
     return prev
 }
 
-private var lyricLayoutKey = ""
-private var lyricLayoutCache: Pair<List<CueLayout>, FloatArray>? = null
+private var lyricLayoutKey by renderTl { "" }
+private var lyricLayoutCache: Pair<List<CueLayout>, FloatArray>? by renderTl { null }
 private fun lyricLayouts(p: Paint, song: Song, maxW: Float, u: Float, baseSize: Float,
                          center: Boolean, st: Style): Pair<List<CueLayout>, FloatArray> {
     val first = song.cues.firstOrNull(); val last = song.cues.lastOrNull()
@@ -498,8 +517,39 @@ private fun lyricLayouts(p: Paint, song: Song, maxW: Float, u: Float, baseSize: 
     lyricLayoutKey = key; lyricLayoutCache = out
     return out
 }
-private var lyricAnim = 0.0
-private var lyricLastT = -1.0
+/**
+ * Lyric scroll position (in cue-index units) as a PURE function of frame
+ * time t — no carried state. The old implementation kept a global
+ * lyricAnim/lyricLastT exponential smoother advanced per drawLyrics call;
+ * preview calls it monotonically so it glided, but segmented parallel
+ * export interleaves segment times (t=0, 60, 120, 0.016, ...) under
+ * drawFrameLock, so every call saw dt<0 or dt>1s (or |anim-idx|>3) and
+ * snapped lyricAnim straight to idx: exported lyrics jump-cut line to
+ * line with no scroll animation (user-reported). Same bug class as the
+ * spectrumBars segmented freeze, fixed there by reset; here the exact
+ * closed form of the same exponential approach (tau=130ms toward the
+ * current cue, starting from wherever the previous cue's approach had
+ * reached) makes preview and export identical at the same t, whatever
+ * the call order, seek, or segment interleaving.
+ */
+private fun lyricScrollPos(song: Song, idx: Int, t: Double): Double {
+    if (idx <= 0) return 0.0 // intro / first line held at center
+    val tau = 0.130
+    // Walk back to a cue preceded by a settling gap (>=1.2s => previous
+    // approach done to <0.05%) or the first cue; cap the walk so dense
+    // cue sheets stay O(1)-ish per frame (error decays exp over the walk).
+    var start = idx
+    while (start > 0 && idx - start < 128 &&
+        song.cues[start].t - song.cues[start - 1].t < 1.2) start--
+    // animStart = scroll position at the instant cue `start` becomes current
+    var animStart = if (start == 0) 0.0 else (start - 1).toDouble()
+    for (k in start + 1..idx) {
+        val gap = max(0.0, song.cues[k].t - song.cues[k - 1].t)
+        animStart = (k - 1) - ((k - 1) - animStart) * exp(-gap / tau)
+    }
+    val pos = idx - (idx - animStart) * exp(-max(0.0, t - song.cues[idx].t) / tau)
+    return if (abs(idx - pos) < 0.002) idx.toDouble() else pos
+}
 
 
 /* ---- video templates (ideas only, original implementations) ----
@@ -623,8 +673,8 @@ private fun footageGrade(style: String): android.graphics.ColorFilter? {
     }
     return android.graphics.ColorMatrixColorFilter(m)
 }
-private var blurCacheKey = 0
-private var blurCacheBmp: Bitmap? = null
+private var blurCacheKey by renderTl { 0 }
+private var blurCacheBmp: Bitmap? by renderTl { null }
 /** Soft-blurred copy of a real footage frame for the blur-dissolve transition. */
 private fun blurredFootage(bmp: Bitmap): Bitmap {
     val key = System.identityHashCode(bmp)
@@ -798,8 +848,8 @@ private fun titleBlock(cv: Canvas, song: Song, st: Style, cxIn: Float, y: Float,
 
 /** AI generated background segments: section hard-cut by song progress,
  *  ping-pong frames inside a segment. Returns true if painted. */
-private var aiSegsKey = 0
-private var aiSegsCache: List<*> = emptyList<Any>()
+private var aiSegsKey by renderTl { 0 }
+private var aiSegsCache: List<*> by renderTl { emptyList<Any>() }
 private fun drawAiBg(cv: Canvas, w: Int, h: Int, song: Song, time: Double, st: Style, u: Float): Boolean {
     // filterNotNull allocated a fresh list every frame; cache by identity
     val segsKey = System.identityHashCode(st.footageImages)
@@ -838,8 +888,8 @@ fun introPrependSec(song: Song, st: Style): Double =
 /** Background animation phase override: during/after the intro the
  *  background keeps animating on video time while the song clock is
  *  offset, so the background never jumps at intro exit. */
-private var bgPhaseOverride: Double? = null
-private val filterPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+private var bgPhaseOverride: Double? by renderTl { null }
+private val filterPaint by renderTl { Paint(Paint.FILTER_BITMAP_FLAG) }
 
 private fun drawMainBackground(cv: Canvas, w: Int, h: Int, song: Song, time: Double,
                                st: Style, spectrum: FloatArray?, accent: Int, accent2: Int, u: Float) {
@@ -1061,7 +1111,8 @@ private fun drawIntroCardOverlay(cv: Canvas, w: Int, h: Int, song: Song, time: D
             lerp(cardCx, tgt.coverCx),
             lerp(cardCy + rise, tgt.coverCy),
             lerp(cardSize, tgt.coverSize), heroAlpha,
-            Color.argb(borderA * heroAlpha / 255, 255, 255, 255), u)
+            Color.argb(borderA * heroAlpha / 255, 255, 255, 255), u,
+            softShadow = true)
     }
     val titleUp = st.introTitle.ifBlank { song.title }.ifEmpty { "UNTITLED" }.uppercase()
     val (tsI, _) = shrinkWrap(p, false, 900, 48f * u, 26f * u, titleUp, w * 0.82f)
@@ -1157,18 +1208,18 @@ private fun drawIntroCardOverlay(cv: Canvas, w: Int, h: Int, song: Song, time: D
 }
 
 /* ---- premium shader backgrounds (自研 Canvas 近似, 思路见 research-premium) ---- */
-private var premiumBgActive = false
+private var premiumBgActive by renderTl { false }
 /** True while drawFrame already painted the shared background layer;
  *  template-internal background (35/36/37) must not repaint it. */
-private var suppressTemplateBg = false
+private var suppressTemplateBg by renderTl { false }
 /** True while drawing the frozen main frame underneath the intro exit:
  *  its cover/vinyl/title heroes must NOT paint — the travelling intro
  *  heroes are the only set on screen (双层重叠 bug 2027-01-02). Lyrics,
  *  sub-line, spectrum etc. still fade in underneath. */
-private var suppressHeroes = false
-private var curShaderGrain = 0.5
-private var frostedKey = 0
-private var frostedBmp: Bitmap? = null
+private var suppressHeroes by renderTl { false }
+private var curShaderGrain by renderTl { 0.5 }
+private var frostedKey by renderTl { 0 }
+private var frostedBmp: Bitmap? by renderTl { null }
 private fun drawPremiumBg(cv: Canvas, w: Int, h: Int, song: Song, time: Double, mode: Int, u: Float) {
     val pal = curPal; val main = pal?.main ?: Color.rgb(70,60,140)
     val second = pal?.second ?: Color.rgb(40,90,160)
@@ -3117,7 +3168,7 @@ private fun drawTemplate(cv: Canvas, w: Int, h: Int, song: Song, time: Double, s
 /** Cover-driven effect mapping + animation library (shared rules with desktop/web).
  *  kind: 0 dark, 1 light pixel/cross-stitch, 2 sketch, 3 light photo. */
 data class CoverStyle(val kind: Int, val light: Boolean, val accent: Int, val text: Int, val sub: Int)
-private var coverStyleKey = 0; private var coverStyleCache: CoverStyle? = null
+private var coverStyleKey by renderTl { 0 }; private var coverStyleCache: CoverStyle? by renderTl { null }
 fun coverStyle(song: Song): CoverStyle {
     val cover = song.cover ?: return CoverStyle(0, false, Color.rgb(190,170,255), Color.WHITE, Color.rgb(220,210,255))
     val key = System.identityHashCode(cover)
@@ -3395,8 +3446,8 @@ val ANIM_LIBRARY = listOf(
         }
 }
 /** Built-in 30 + hot-delivered effects (manifest effects segment). */
-private var animLibKey = 0
-private var animLibCache: List<AnimEntry>? = null
+private var animLibKey by renderTl { 0 }
+private var animLibCache: List<AnimEntry>? by renderTl { null }
 fun animLibraryAll(): List<AnimEntry> {
     // Called every frame by drawBgEffectLayer: rebuilding a 298-entry map
     // per frame was pure allocation churn during export. Cache until the
@@ -3412,8 +3463,8 @@ fun animLibraryAll(): List<AnimEntry> {
     }
     return byName.values.toList().also { animLibKey = key; animLibCache = it }
 }
-private var rankedKey = 0
-private var rankedCache: List<Pair<AnimEntry, Int>>? = null
+private var rankedKey by renderTl { 0 }
+private var rankedCache: List<Pair<AnimEntry, Int>>? by renderTl { null }
 fun animLibraryRanked(song: Song): List<Pair<AnimEntry, Int>> {
     val rKey = System.identityHashCode(song.cover) * 31 + System.identityHashCode(HotUpdate.current.effects)
     rankedCache?.let { if (rKey == rankedKey) return it }
@@ -3432,23 +3483,42 @@ fun animLibraryRanked(song: Song): List<Pair<AnimEntry, Int>> {
     }.sortedByDescending { it.second }.also { rankedKey = rKey; rankedCache = it }
 }
 private fun drawCoverCardImg(cv: Canvas, song: Song, cx: Float, cy: Float, size: Float,
-                             alpha: Int, border: Int, u: Float, rot: Float = 0f) {
-    val p = Paint(Paint.ANTI_ALIAS_FLAG)
+                             alpha: Int, border: Int, u: Float, rot: Float = 0f,
+                             softShadow: Boolean = false) {
+    val p = Paint(Paint.ANTI_ALIAS_FLAG or
+        if (softShadow) Paint.FILTER_BITMAP_FLAG else 0)
     cv.save(); cv.rotate(rot, cx, cy)
     val rect = RectF(cx - size/2, cy - size/2, cx + size/2, cy + size/2)
-    p.color = Color.argb(alpha/3, 0, 0, 0)
-    cv.drawRoundRect(RectF(rect.left+8*u, rect.top+12*u, rect.right+8*u, rect.bottom+12*u), 10*u, 10*u, p)
+    // 片头 (softShadow): same blurred shadow + 18u radius as the main
+    // cover card (drawCoverCardRaw) — the old flat offset rect read as
+    // a hard grey strip on the right/bottom edge (2027-01-02 视频证据)
+    // and popped at morph arrival. Collage callers keep the cheap flat
+    // shadow (many covers/frame, blur would cost).
+    val radius = if (softShadow) 18f * u else 10f * u
+    if (softShadow) {
+        p.setShadowLayer(55f * u, 0f, 24f * u,
+            Color.argb(alpha * 153 / 255, 0, 0, 0))
+        p.color = Color.argb(alpha, 26, 28, 32)
+        cv.drawRoundRect(rect, radius, radius, p)
+        p.clearShadowLayer()
+    } else {
+        p.color = Color.argb(alpha/3, 0, 0, 0)
+        cv.drawRoundRect(RectF(rect.left+8*u, rect.top+12*u, rect.right+8*u, rect.bottom+12*u), radius, radius, p)
+    }
     val cover = song.cover
     if (cover != null) {
         cv.save()
-        val path = Path(); path.addRoundRect(rect, 10*u, 10*u, Path.Direction.CW); cv.clipPath(path)
+        val path = Path(); path.addRoundRect(rect, radius, radius, Path.Direction.CW); cv.clipPath(path)
         p.alpha = alpha
         val side = min(cover.width, cover.height)
         cv.drawBitmap(cover, Rect((cover.width-side)/2,(cover.height-side)/2,(cover.width+side)/2,(cover.height+side)/2), rect, p)
         p.alpha = 255; cv.restore()
-    } else { p.color = Color.argb(alpha, 90, 60, 160); cv.drawRoundRect(rect, 10*u, 10*u, p) }
-    p.style = Paint.Style.STROKE; p.strokeWidth = 2f*u; p.color = border
-    cv.drawRoundRect(rect, 10*u, 10*u, p); p.style = Paint.Style.FILL
+    } else { p.color = Color.argb(alpha, 90, 60, 160); cv.drawRoundRect(rect, radius, radius, p) }
+    // softShadow border matches main card exactly (1.4u) so morph
+    // arrival has no stroke pop either.
+    p.style = Paint.Style.STROKE
+    p.strokeWidth = if (softShadow) 1.4f * u else 2f * u; p.color = border
+    cv.drawRoundRect(rect, radius, radius, p); p.style = Paint.Style.FILL
     cv.restore()
 }
 private fun drawCardBg(cv: Canvas, w: Int, h: Int, song: Song, time: Double, energy: Double,
@@ -3555,7 +3625,7 @@ private fun cardCommentary(time: Double, count: Int, energy: Double, dur: Double
 
 /** 夜海 dB (35): BPM/energy/mood/scene analysis + procedural night-sea bg.
  *  Background animation follows lyric imagery + genre energy. */
-private var bpmKey = 0; private var bpmCache = 128
+private var bpmKey by renderTl { 0 }; private var bpmCache by renderTl { 128 }
 fun seaEstBpm(song: Song): Int {
     // Was zip+sort allocation every frame (drawFrame intro math + templates)
     val key = System.identityHashCode(song.cues) * 31 + song.cues.size
@@ -3567,7 +3637,7 @@ fun seaEstBpm(song: Song): Int {
     while (bpm > 170) bpm /= 2
     return bpm.roundToInt().also { bpmKey = key; bpmCache = it }
 }
-private var moodKey = Long.MIN_VALUE; private var moodCache = 0
+private var moodKey by renderTl { Long.MIN_VALUE }; private var moodCache by renderTl { 0 }
 private fun seaMood(song: Song, cueIdx: Int): Int {
     val key = System.identityHashCode(song.cues).toLong() * 100000L + cueIdx
     if (key == moodKey) return moodCache
@@ -3836,7 +3906,11 @@ fun drawFrame(cv: Canvas, w: Int, h: Int, song: Song, time: Double, st: Style,
         val (accent, accent2) = accents(song.cover)
         cv.drawColor(coverBg(Color.rgb(11, 12, 15)))
         cv.drawBitmap(buildBgComposite(w, h, st, song, accent, accent2), null, RectF(0f, 0f, w.toFloat(), h.toFloat()), filterPaint)
-        val inner = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        // Reused scratch (was a fresh full-frame alloc every frame).
+        var inner = aspectInnerBmp
+        if (inner == null || inner.width != w || inner.height != h) {
+            inner = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888); aspectInnerBmp = inner
+        }
         drawFrame(Canvas(inner), w, h, song, time, st.copy(aspect = 1, vertical = true), spectrum, 1f)
         val dst = RectF(w * 0.03f, h * 0.09f, w * 0.79f, h * 0.68f)
         val path = Path().apply { addRoundRect(dst, w * 0.045f, w * 0.045f, Path.Direction.CW) }
@@ -4113,15 +4187,9 @@ private fun drawLyrics(cv: Canvas, song: Song, t: Double, cxIn: Float, cyIn: Flo
         return
     }
     val idx = cueAt(song, t)
-    if (idx < 0) lyricAnim = 0.0 // intro: first line held at center
-    if (idx >= 0) {
-        val dt = if (lyricLastT >= 0) (t - lyricLastT) * 1000 else 16.7
-        if (abs(lyricAnim - idx) > 3 || dt < 0 || dt > 1000) lyricAnim = idx.toDouble()
-        val f = 1 - exp(-dt.coerceIn(1.0, 100.0) / 130.0)
-        lyricAnim += (idx - lyricAnim) * f
-        if (abs(idx - lyricAnim) < 0.002) lyricAnim = idx.toDouble()
-    }
-    lyricLastT = t
+    // Pure function of t (see lyricScrollPos): preview, legacy export and
+    // interleaved segmented export all glide identically; no global state.
+    val lyricAnim = lyricScrollPos(song, idx, t)
     val center = st.layout == 2
     // auto-scale by available height so the current block fits its column
     val avail = bottomBound - topBound
@@ -4253,8 +4321,8 @@ private fun drawLyrics(cv: Canvas, song: Song, t: Double, cxIn: Float, cyIn: Flo
     cv.restore() // lyric column clip
 }
 
-private var coverCardKey = ""
-private var coverCardBmp: Bitmap? = null
+private var coverCardKey by renderTl { "" }
+private var coverCardBmp: Bitmap? by renderTl { null }
 private fun drawCoverCard(cv: Canvas, cx: Float, cy: Float, size: Float, u: Float,
                           song: Song, accent: Int, accent2: Int) {
     if (suppressHeroes) return

@@ -1,7 +1,8 @@
 {
-  "hotVersion": 32,
+  "hotVersion": 33,
   "announcement": "更新已开启：小组件云端下发，不用重装；大版本在 设置→关于→更新 里直接下载安装。",
   "notes": [
+    "0.1.6.1：片头阴影对齐、新图标、弹出不挡预览、导出加速",
     "0.1.6：四栏瘦身、拇指导出、真实频谱、64新背景、Shader模板、黑白灰默认",
     "0.1.5.27 替换版：片头背景同步主视频背景，渐隐不跳变",
     "0.1.5.27：MeloX UI 四项（预览跟手/底栏透镜/歌词逐字/列表滑动）",
@@ -27,12 +28,12 @@
     "inspirationDice": true
   },
   "apk": {
-    "versionCode": 46,
-    "versionName": "0.1.6",
-    "url": "https://github.com/hands0513/hANDs-dB/releases/download/v0.1.6/hANDs-dB-v0.1.6.apk",
-    "size": 48207414,
-    "sha256": "16f90198750d2d9c5a4e83c66d1090612eeafb13bae7602b51a50b0f0408bc33",
-    "notes": "0.1.6 大版本：四栏、拇指导出弹出、背景/片头弹出、搜索合并、真实频谱BPM、64新效果、Shader六模板、片头独立框架平移、导出动画修复、黑白灰默认、退出停播"
+    "versionCode": 47,
+    "versionName": "0.1.6.1",
+    "url": "https://github.com/hands0513/hANDs-dB/releases/download/v0.1.6.1/hANDs-dB-v0.1.6.1.apk",
+    "size": 48211510,
+    "sha256": "8e806c917645cacc08e077e07d96fb49d09bafe604be59cc04586b1839e5faf4",
+    "notes": "0.1.6.1：片头封面阴影与正片衔接对齐、新桌面图标、弹出栏不挡预览、状态栏适配、歌词滚动导出修复、导出多核并行加速"
   },
   "desktop": {
     "versionName": "0.1.5.8",
@@ -4608,5 +4609,5 @@
     "watermark": "@hANDs_dB",
     "defaultBgCat": "推荐"
   },
-  "checksum": "085f9613b00c6f6484105aaa46a0be231c740476490b790f1c95eeba703b9aec"
+  "checksum": "88165d65ec80abe98cd0a042de1df494e95270e81b02a71996264fb756a3a2d7"
 }

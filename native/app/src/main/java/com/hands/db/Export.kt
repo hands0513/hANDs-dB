@@ -107,6 +107,15 @@ private class GlFrameRenderer(surface: Surface, private val width: Int, private 
         aPosLoc = GLES20.glGetAttribLocation(program, "aPos")
         aTexLoc = GLES20.glGetAttribLocation(program, "aTex")
         uTexLoc = GLES20.glGetUniformLocation(program, "uTex")
+        GLES20.glViewport(0, 0, width, height)
+        GLES20.glUseProgram(program)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture)
+        GLES20.glEnableVertexAttribArray(aPosLoc)
+        GLES20.glVertexAttribPointer(aPosLoc, 2, GLES20.GL_FLOAT, false, 0, posBuf)
+        GLES20.glEnableVertexAttribArray(aTexLoc)
+        GLES20.glVertexAttribPointer(aTexLoc, 2, GLES20.GL_FLOAT, false, 0, texBuf)
+        GLES20.glUniform1i(uTexLoc, 0)
     }
     private fun compile(type: Int, src: String): Int {
         val sh = GLES20.glCreateShader(type)
@@ -119,21 +128,11 @@ private class GlFrameRenderer(surface: Surface, private val width: Int, private 
         check(EGL14.eglMakeCurrent(display, eglSurface, eglSurface, context)) { "eglMakeCurrent failed" }
     }
     fun draw(bitmap: Bitmap, ptsNs: Long) {
-        makeCurrent()
-        GLES20.glViewport(0, 0, width, height)
-        GLES20.glUseProgram(program)
-        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture)
+        // EGL context owned by single upload thread, made current once
+        // in init with viewport/program/attribs. Per frame: upload+quad+PTS+swap.
         if (!texReady) { GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0); texReady = true }
         else GLUtils.texSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, bitmap)
-        val aPos = aPosLoc; val aTex = aTexLoc
-        GLES20.glEnableVertexAttribArray(aPos)
-        GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, 0, posBuf)
-        GLES20.glEnableVertexAttribArray(aTex)
-        GLES20.glVertexAttribPointer(aTex, 2, GLES20.GL_FLOAT, false, 0, texBuf)
-        GLES20.glUniform1i(uTexLoc, 0)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
-        GLES20.glDisableVertexAttribArray(aPos); GLES20.glDisableVertexAttribArray(aTex)
         EGLExt.eglPresentationTimeANDROID(display, eglSurface, ptsNs)
         check(EGL14.eglSwapBuffers(display, eglSurface)) { "eglSwapBuffers failed" }
     }
@@ -179,6 +178,18 @@ private fun renderIntroCoverJpeg(song: Song, st: Style, width: Int, height: Int)
 
 /** Source audio for passthrough: local path or an open fd (uploaded Uri).
  *  startSec/endSec are the trim range inside the source file. */
+/** Last export wall-clock breakdown, for logcat + in-app display. */
+object ExportTiming {
+    @Volatile var lastReport: String = ""
+    fun record(path: String, frames: Int, segments: Int, startNs: Long, drawNsTotal: Long) {
+        val sec = (System.nanoTime() - startNs) / 1e9
+        val drawMs = if (frames > 0) drawNsTotal / 1e6 / frames else 0.0
+        lastReport = "%s %d帧 %.1fs %.1ffps 绘制%.1fms/帧 分段%d".format(
+            path, frames, sec, if (sec > 0) frames / sec else 0.0, drawMs, segments)
+        try { android.util.Log.i("hANDs#dB-export", lastReport) } catch (_: Exception) { }
+    }
+}
+
 class AudioSource(val path: String?, val fd: android.os.ParcelFileDescriptor?,
                   val startSec: Double, val endSec: Double)
 
@@ -373,8 +384,8 @@ private fun exportMp4Legacy(out: File, song: Song, st: Style, pcm: Pcm?, width: 
     val failed = AtomicBoolean(false)
     val failureRef = java.util.concurrent.atomic.AtomicReference<Exception?>(null)
 
-    // Parallel prep: warm render caches while codecs spin up.
-    val warm = thread(name = "handsdb-warm") { try { warmRenderCaches(width, height, song, st) } catch (_: Exception) { } }
+    val exportStartNs = System.nanoTime()
+    var drawNsTotal = 0L
 
     val vDone = AtomicBoolean(false)
     val drainThread = thread(name = "handsdb-vdrain") {
@@ -525,7 +536,8 @@ private fun exportMp4Legacy(out: File, song: Song, st: Style, pcm: Pcm?, width: 
       }
     }
     try {
-        warm.join(3000)
+        // Warm this thread's render caches (thread-local state now).
+        try { warmRenderCaches(width, height, song, st) } catch (_: Exception) { }
         // DISABLED hardware-canvas direct draw: Surface.lockHardwareCanvas
         // has no per-frame presentation-time API, so buffers reach the
         // encoder with wall-clock timestamps a few ms apart and the
@@ -578,7 +590,9 @@ private fun exportMp4Legacy(out: File, song: Song, st: Style, pcm: Pcm?, width: 
                     failureRef.get()?.let { throw it }
                     bmp = freeBitmaps.poll(100, java.util.concurrent.TimeUnit.MILLISECONDS)
                 }
+                val d0 = System.nanoTime()
                 drawFrame(frameCanvases[bmp]!!, width, height, song, t, st, spec, fade)
+                drawNsTotal += System.nanoTime() - d0
                 uploadQueue.put(bmp to frame * 1_000_000_000L / effFps)
             } else {
                 // Last resort only (GL unavailable): lockCanvas also has
@@ -608,6 +622,7 @@ private fun exportMp4Legacy(out: File, song: Song, st: Style, pcm: Pcm?, width: 
             throw IllegalStateException(
                 "video frames dropped: encoded $vSampleIdx of ${totalFrames + 1}")
         progress(1f)
+        ExportTiming.record("单段", totalFrames + 1, 1, exportStartNs, drawNsTotal)
     } finally {
         uploadDone.set(true)
         try { uploadThread?.join(2000) } catch (_: Exception) { }
@@ -631,12 +646,10 @@ private fun exportMp4Legacy(out: File, song: Song, st: Style, pcm: Pcm?, width: 
 // ---------------------------------------------------------------------------
 // 方案1+3+4 pipeline: GPU direct-draw into encoder surfaces, AAC audio
 // passthrough (no re-encode), segmented parallel video encode + remux.
-// drawFrame global render state is not thread-safe, so drawing itself is
-// serialized on drawFrameLock; encoders, surface posts and muxing run in
-// parallel per segment. Any failure falls back to exportMp4Legacy.
+// drawFrame state is thread-local (RenderThreadLocal), so segments draw
+// truly in parallel; animation inputs are pure functions of frame time t,
+// so segment interleaving cannot change pixels. Failure -> legacy.
 // ---------------------------------------------------------------------------
-
-private val drawFrameLock = Object()
 
 private fun avcFormat(width: Int, height: Int, fps: Int, bitrate: Int, opMul: Int) =
     MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
@@ -683,17 +696,20 @@ private fun probeEffFps(width: Int, height: Int, fps: Int, bitrate: Int): Int {
 }
 
 private fun segmentCount(duration: Double, width: Int, height: Int, fps: Int, thermal: Int): Int {
-    if (duration < 24.0) return 1
+    if (duration < 18.0) return 1
     if (thermal >= 3) return 1 // THERMAL_STATUS_SEVERE+: don't cook the phone
     val cores = Runtime.getRuntime().availableProcessors()
-    var n = when { cores >= 8 -> 3; cores >= 4 -> 2; else -> 1 }
+    // Drawing is thread-isolated (RenderThreadLocal): segments truly
+    // draw in parallel; cap by cores, leaving encoder/audio headroom.
+    var n = when { cores >= 8 -> 4; cores >= 6 -> 3; cores >= 4 -> 2; else -> 1 }
     if (width.toLong() * height > 2560L * 1440) n = min(n, 2)
     if (fps > 60) n = min(n, 2)
     if (thermal == 2) n = min(n, 2) // MODERATE
-    // Heap headroom: per segment allow ~96MB (surface buffers + GL fallback bitmap)
+    // Heap per segment: 2 pipeline bitmaps + ~3 cached full-frame layers + misc.
+    val perSeg = width.toLong() * height * 4 * 5 + 32L * 1024 * 1024
     val rt = Runtime.getRuntime()
     val freeHeap = rt.maxMemory() - (rt.totalMemory() - rt.freeMemory())
-    while (n > 1 && freeHeap < n * 96L * 1024 * 1024) n--
+    while (n > 1 && freeHeap < n * perSeg) n--
     return n
 }
 
@@ -911,7 +927,8 @@ private fun encodeSegment(tmp: File, song: Song, st: Style, width: Int, height: 
                           effFps: Int, bitrate: Int, frameStart: Int, frameEnd: Int,
                           duration: Double, introDur: Double, fadeIn: Double, fadeOut: Double,
                           spectrumAt: (Double) -> FloatArray?, cancelled: () -> Boolean,
-                          framesDone: java.util.concurrent.atomic.AtomicInteger) {
+                          framesDone: java.util.concurrent.atomic.AtomicInteger,
+                          drawNsTotal: java.util.concurrent.atomic.AtomicLong) {
     val codec = createAvcEncoder(width, height, effFps, bitrate)
     val surface = codec.createInputSurface()
     codec.start()
@@ -958,63 +975,80 @@ private fun encodeSegment(tmp: File, song: Song, st: Style, width: Int, height: 
             }
         } catch (e: Exception) { drainErr.set(e); drainDone.set(true) }
     }
-    var gl: GlFrameRenderer? = null
-    var bmp: Bitmap? = null
-    // Hardware-canvas direct draw disabled: no presentation-time API ->
-    // encoder drops frames -> still-picture export. GL path only.
-    var hwOk = false
+    // Pipeline: this thread draws (thread-local render state, monotonic
+    // t inside segment so spectrum smoothing matches preview), GL upload
+    // thread owns EGL and blocks on encoder backpressure. Double-buffer
+    // overlaps CPU draw with GPU upload/encode. Hardware-canvas direct
+    // draw stays disabled (no PTS API -> dropped frames). GL only.
+    val uploadQueue = java.util.concurrent.ArrayBlockingQueue<Pair<Bitmap, Long>>(2)
+    val freeBitmaps = java.util.concurrent.ArrayBlockingQueue<Bitmap>(2)
+    val uploadErr = java.util.concurrent.atomic.AtomicReference<Exception?>(null)
+    val glLatch = java.util.concurrent.CountDownLatch(1)
+    val glReady = AtomicBoolean(false)
+    val uploadThread = thread(name = "handsdb-segupload") {
+        var gl: GlFrameRenderer? = null
+        try { gl = GlFrameRenderer(surface, width, height); glReady.set(true) }
+        catch (e: Exception) { uploadErr.set(e) }
+        glLatch.countDown()
+        if (gl != null) {
+            try {
+                while (true) {
+                    val item = uploadQueue.poll(100, java.util.concurrent.TimeUnit.MILLISECONDS)
+                        ?: continue
+                    if (item.second < 0) break
+                    gl.draw(item.first, item.second)
+                    freeBitmaps.offer(item.first)
+                }
+            } catch (e: Exception) { uploadErr.set(e) }
+            finally { try { gl.release() } catch (_: Exception) { } }
+        }
+    }
     try {
+        glLatch.await(5000, java.util.concurrent.TimeUnit.MILLISECONDS)
+        uploadErr.get()?.let { throw it }
+        if (!glReady.get()) throw IllegalStateException("GL upload unavailable")
+        val canvases = HashMap<Bitmap, Canvas>()
+        repeat(2) {
+            val b = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            canvases[b] = Canvas(b); freeBitmaps.offer(b)
+        }
+        try { warmRenderCaches(width, height, song, st) } catch (_: Exception) { }
         for (frame in frameStart until frameEnd) {
             if (cancelled()) throw java.util.concurrent.CancellationException("cancelled")
             drainErr.get()?.let { throw it }
+            uploadErr.get()?.let { throw it }
             val t = frame.toDouble() / effFps
             val fade = when {
                 fadeIn > 0 && t < fadeIn -> (t / fadeIn).toFloat()
                 fadeOut > 0 && t > duration - fadeOut -> max(0.0, (duration - t) / fadeOut).toFloat()
                 else -> 1f
             }
-            var drew = false
-            if (hwOk) {
-                try {
-                    val canvas = surface.lockHardwareCanvas()
-                    try {
-                        synchronized(drawFrameLock) {
-                            val spec = if (t < introDur) null else spectrumAt(t - introDur)
-                            drawFrame(canvas, width, height, song, t, st, spec, fade)
-                        }
-                    } finally { surface.unlockCanvasAndPost(canvas) }
-                    drew = true
-                } catch (e: java.util.concurrent.CancellationException) { throw e }
-                catch (_: Exception) { hwOk = false }
+            var bmp = freeBitmaps.poll(100, java.util.concurrent.TimeUnit.MILLISECONDS)
+            while (bmp == null) {
+                if (cancelled()) throw java.util.concurrent.CancellationException("cancelled")
+                uploadErr.get()?.let { throw it }
+                bmp = freeBitmaps.poll(100, java.util.concurrent.TimeUnit.MILLISECONDS)
             }
-            if (!drew) {
-                if (gl == null) {
-                    gl = GlFrameRenderer(surface, width, height)
-                    bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                }
-                val b = bmp!!
-                synchronized(drawFrameLock) {
-                    val spec = if (t < introDur) null else spectrumAt(t - introDur)
-                    drawFrame(Canvas(b), width, height, song, t, st, spec, fade)
-                }
-                gl!!.draw(b, (frame - frameStart) * 1_000_000_000L / effFps)
-            }
+            val spec = if (t < introDur) null else spectrumAt(t - introDur)
+            val d0 = System.nanoTime()
+            drawFrame(canvases[bmp]!!, width, height, song, t, st, spec, fade)
+            drawNsTotal.addAndGet(System.nanoTime() - d0)
+            uploadQueue.put(bmp to (frame - frameStart) * 1_000_000_000L / effFps)
             framesDone.incrementAndGet()
         }
+        uploadQueue.put(Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888) to -1L)
+        uploadThread.join(120000)
+        uploadErr.get()?.let { throw it }
         codec.signalEndOfInputStream()
         drain.join(120000)
         drainErr.get()?.let { throw it }
         if (!drainDone.get()) throw IllegalStateException("segment drain timeout")
-        // Frame-drop guard: a segment that encoded far fewer samples
-        // than submitted frames would remux into a still video; throw
-        // so exportMp4 falls back to the single-segment legacy path.
         val expected = frameEnd - frameStart
         if (sampleIdx < expected * 0.9)
             throw IllegalStateException(
                 "segment frames dropped: encoded $sampleIdx of $expected")
     } finally {
-        try { gl?.release() } catch (_: Exception) { }
-        try { bmp?.recycle() } catch (_: Exception) { }
+        uploadThread.join(2000)
         try { codec.stop() } catch (_: Exception) { }
         try { codec.release() } catch (_: Exception) { }
         try { surface.release() } catch (_: Exception) { }
@@ -1026,17 +1060,24 @@ private fun encodeSegment(tmp: File, song: Song, st: Style, width: Int, height: 
 
 private class SampleCursor(val ptsUs: Long, val buf: ByteBuffer, val flags: Int, val size: Int = buf.remaining())
 
-private fun extractorCursor(ex: MediaExtractor, bufSize: Int): SampleCursor? {
-    val size = ex.sampleSize
-    if (size < 0) return null
-    val buf = ByteBuffer.allocateDirect(max(bufSize, size.toInt()))
-    val read = ex.readSampleData(buf, 0)
-    if (read < 0) return null
-    val pts = ex.sampleTime
-    val flags = if (ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0)
-        MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
-    ex.advance()
-    return SampleCursor(pts, buf, flags, read)
+/** Reusable sample reader: remux previously allocateDirect(1MB) for
+ *  EVERY video sample. One buffer per stream, grown only on demand;
+ *  cursor consumed before next read on same reader. */
+private class CursorReader(private val minBuf: Int) {
+    private var buf: ByteBuffer = ByteBuffer.allocateDirect(minBuf)
+    fun next(ex: MediaExtractor): SampleCursor? {
+        val size = ex.sampleSize
+        if (size < 0) return null
+        if (buf.capacity() < size) buf = ByteBuffer.allocateDirect(size.toInt())
+        buf.clear()
+        val read = ex.readSampleData(buf, 0)
+        if (read < 0) return null
+        val pts = ex.sampleTime
+        val flags = if (ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0)
+            MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
+        ex.advance()
+        return SampleCursor(pts, buf, flags, read)
+    }
 }
 
 /**
@@ -1067,13 +1108,18 @@ fun exportMp4(out: File, song: Song, st: Style, pcm: Pcm?, width: Int, height: I
     // 母带响度档: one LUFS measurement of the kept range drives every
     // encode path (legacy / segmented re-encode) with the same gain.
     val loudnessGainDb = pcm?.loudnessGainDb(loudnessTier) ?: 0.0
-    // 特征表只读渲染: real per-frame bands replace the envelope fake.
-    // The shared buffer is safe: drawFrame calls are serialised
-    // (single draw thread in legacy, drawFrameLock in segmented).
+    // 特征表只读渲染: real per-frame bands; buffer per draw thread
+    // (segments draw in parallel now).
     val feat = features ?: pcm?.let { try { it.features() } catch (_: Exception) { null } }
-    val specBuf = FloatArray(feat?.bandCount ?: 64)
+    val specBufTl = ThreadLocal<FloatArray>()
     val effectiveSpectrumAt: (Double) -> FloatArray? =
-        if (feat != null) { t -> feat.bandsAt(t, specBuf) } else spectrumAt
+        if (feat != null) { t ->
+            var buf = specBufTl.get()
+            if (buf == null || buf.size != feat.bandCount) {
+                buf = FloatArray(feat.bandCount); specBufTl.set(buf)
+            }
+            feat.bandsAt(t, buf)
+        } else spectrumAt
     // 方案3 直通: AAC source copied bit-exact; fade requires re-encode.
     // A loudness tier that actually moves the level (>0.5 dB) also
     // requires re-encode — passthrough would silently skip the gain.
@@ -1097,8 +1143,10 @@ fun exportMp4(out: File, song: Song, st: Style, pcm: Pcm?, width: Int, height: I
         val effFps = probeEffFps(width, height, fps, videoBitrate)
         val totalFrames = (duration * effFps).toInt() + 1
         val framesDone = java.util.concurrent.atomic.AtomicInteger(0)
+        val exportStartNs = System.nanoTime()
+        val drawNsTotal = java.util.concurrent.atomic.AtomicLong(0)
         val coverJpeg = renderIntroCoverJpeg(song, st, width, height)
-        try { warmRenderCaches(width, height, song, st) } catch (_: Exception) { }
+        // Render caches are thread-local; segment threads warm their own.
 
         // Audio re-encode runs parallel with video segments (passthrough: none)
         val audioErr = java.util.concurrent.atomic.AtomicReference<Exception?>(null)
@@ -1116,7 +1164,7 @@ fun exportMp4(out: File, song: Song, st: Style, pcm: Pcm?, width: Int, height: I
                 try {
                     encodeSegment(segFiles[i], song, st, width, height, effFps, videoBitrate,
                         bounds[i], bounds[i + 1], duration, introDur, fadeIn, fadeOut,
-                        effectiveSpectrumAt, cancelled, framesDone)
+                        effectiveSpectrumAt, cancelled, framesDone, drawNsTotal)
                 } catch (e: Exception) { segErr.compareAndSet(null, e) }
             }
         }
@@ -1176,9 +1224,11 @@ fun exportMp4(out: File, song: Song, st: Style, pcm: Pcm?, width: Int, height: I
             val frameDurUs = 1_000_000L / effFps
             var segIdx = 0
             var vCursor: SampleCursor? = null
+            val vReader = CursorReader(1 shl 20)
+            val aReader = CursorReader(1 shl 16)
             fun nextVideo(): SampleCursor? {
                 while (segIdx < segEx.size) {
-                    val c = extractorCursor(segEx[segIdx], 1 shl 20)
+                    val c = vReader.next(segEx[segIdx])
                     if (c != null) return SampleCursor(
                         bounds[segIdx] * frameDurUs + c.ptsUs, c.buf, c.flags, c.size)
                     segIdx++
@@ -1198,7 +1248,7 @@ fun exportMp4(out: File, song: Song, st: Style, pcm: Pcm?, width: Int, height: I
                 }
                 val ex = audioEx ?: return null
                 while (true) {
-                    val c = extractorCursor(ex, 1 shl 16) ?: return null
+                    val c = aReader.next(ex) ?: return null
                     if (passthrough != null) {
                         if (c.ptsUs < srcStartUs - silenceFrameDurUs) continue
                         if (c.ptsUs > srcEndUs) return null
@@ -1238,6 +1288,8 @@ fun exportMp4(out: File, song: Song, st: Style, pcm: Pcm?, width: Int, height: I
             try { injectMp4Cover(out, coverJpeg) } catch (_: Exception) { }
         }
         progress(1f)
+        ExportTiming.record(if (passthrough != null) "分段+直通" else "分段",
+            totalFrames, segments, exportStartNs, drawNsTotal.get())
         return out.absolutePath
     } catch (e: java.util.concurrent.CancellationException) {
         throw e
