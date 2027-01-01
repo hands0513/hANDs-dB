@@ -10,7 +10,7 @@ android {
         applicationId "com.hands.db"
         minSdk 26
         targetSdk 34
-        versionCode 33
+        versionCode 34
         versionName "0.1.5.16"
     }
     buildTypes { release { minifyEnabled false } }

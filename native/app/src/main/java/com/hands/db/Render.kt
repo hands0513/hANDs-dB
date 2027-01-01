@@ -784,7 +784,7 @@ private fun drawIntroCardOverlay(cv: Canvas, w: Int, h: Int, song: Song, time: D
     // 元素不位移、不 morph、不缩放、不旋转, 全部原地透明度渐隐到主画面。
     //  - 1.0s 窗口, 结束时刻按 BPM 整拍对齐 (introEnd snap), 主视频在下层
     //  - 渐隐曲线 smootherstep (五次): 两端速度+加速度都为零, 起收无感
-    //  - 透明度错峰: 背景最先让位 -> 歌手 -> BPM -> 歌名 -> 卡片最后消失,
+    //  - 透明度错峰: 背景最先让位 -> 歌手 -> 歌名 -> 卡片最后消失,
     //    每层窗口重叠, 不是逐个硬切; q=1 全部 alpha=0 与主画面无跳变
     //  - 入场同样只渐显 (0.6s smootherstep), 位置/尺寸全程静止
     val cs = coverStyle(song); val bpm = seaEstBpm(song)
@@ -793,8 +793,7 @@ private fun drawIntroCardOverlay(cv: Canvas, w: Int, h: Int, song: Song, time: D
     val q0 = ((time - (introEnd - 1.0)) / 1.0).coerceIn(0.0, 1.0) // raw fade progress
     fun fade(start: Double, end: Double) = 1.0 - smootherStep(stage(q0, start, end))
     val aBg = fade(0.0, 0.85)
-    val aArtist = fade(0.0, 0.55)
-    val aBpm = fade(0.10, 0.80)
+    val aArtist = fade(0.05, 0.75)
     val aTitle = fade(0.15, 0.90)
     val aCard = fade(0.20, 1.0)
     val enter = smootherStep(time / 0.6)
@@ -817,7 +816,7 @@ private fun drawIntroCardOverlay(cv: Canvas, w: Int, h: Int, song: Song, time: D
             cv.restoreToCount(saved)
         }
     }
-    // Static intro composition: fixed center card, title/BPM/artist below.
+    // Static intro composition: fixed center card, artist/title below.
     // Nothing moves for the whole intro; only alpha changes.
     val cardSize = h * 0.45f
     val cardCx = w / 2f; val cardCy = h * 0.40f
@@ -836,17 +835,14 @@ private fun drawIntroCardOverlay(cv: Canvas, w: Int, h: Int, song: Song, time: D
         cv.drawTextMid(titleUp, w / 2f, cardCy + cardSize / 2 + 78f * u, p)
     }
     p.letterSpacing = 0f
-    val bpmAlpha = (255 * enter * aBpm).roundToInt().coerceIn(0, 255)
-    if (bpmAlpha > 0) {
-        p.setFont(false, 700, 30f * u)
-        p.color = Color.argb(bpmAlpha, Color.red(cs.accent), Color.green(cs.accent), Color.blue(cs.accent))
-        cv.drawTextMid("$bpm BPM", w / 2f, cardCy + cardSize / 2 + 36f * u, p)
-    }
+    // 片头不显示 BPM (用户 18:00): 原 BPM 位换歌手名, 只留一行歌手
     val artistAlpha = (255 * enter * aArtist).roundToInt().coerceIn(0, 255)
     if (song.artist.isNotEmpty() && artistAlpha > 0) {
-        p.setFont(false, 500, 22f * u)
+        p.setFont(false, 500, 26f * u)
+        p.letterSpacing = 0.06f
         p.color = Color.argb(artistAlpha, Color.red(cs.sub), Color.green(cs.sub), Color.blue(cs.sub))
-        cv.drawTextMid(song.artist.uppercase(), w / 2f, cardCy + cardSize / 2 + 112f * u, p)
+        cv.drawTextMid(song.artist.uppercase(), w / 2f, cardCy + cardSize / 2 + 36f * u, p)
+        p.letterSpacing = 0f
     }
 }
 
