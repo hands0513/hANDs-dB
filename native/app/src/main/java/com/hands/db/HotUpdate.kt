@@ -65,7 +65,15 @@ object HotUpdate {
         /** Hot-delivered animation/shader effects (no reinstall needed). */
         val effects: List<HotEffect> = emptyList(),
         /** Announcement board entries, newest first. */
-        val announcements: List<Announce> = emptyList()
+        val announcements: List<Announce> = emptyList(),
+        /** Per-segment versions (templates/effects/announcements/ui...):
+         *  each hot segment versions independently of hotVersion. */
+        val segments: Map<String, Int> = emptyMap(),
+        /** UI config scalars (defaults/copy/switches) hot-delivered;
+         *  applied as defaults only, never overrides user prefs. */
+        val ui: Map<String, String> = emptyMap(),
+        /** Integrity checksum over key fields (see checksumOf). */
+        val checksum: String = ""
     )
 
     /** One hot effect: kind=builtin reuses a built-in renderer id with
@@ -82,6 +90,20 @@ object HotUpdate {
 
     @Volatile var current: Manifest = Manifest()
         private set
+    /** Last fetch outcome, shown in 设置→关于→更新 (拉取状态可见). */
+    @Volatile var lastStatus: String = "尚未检查"
+        private set
+    fun uiString(k: String, def: String): String = current.ui[k]?.takeIf { it.isNotBlank() } ?: def
+    fun uiInt(k: String, def: Int): Int = current.ui[k]?.toIntOrNull() ?: def
+    fun uiBool(k: String, def: Boolean): Boolean = current.ui[k]?.let { it == "true" || it == "1" } ?: def
+    /** Integrity checksum (not a signature: no private key ships in the app;
+     *  detects mirror tampering/corruption of the fields that drive
+     *  downloads and counts). Publisher computes the same formula. */
+    fun checksumOf(m: Manifest): String {
+        val raw = "${m.hotVersion}|${m.apkVersionCode}|${m.apkSha256}|${m.templates.size}|${m.effects.size}|${m.announcements.size}"
+        return java.security.MessageDigest.getInstance("SHA-256")
+            .digest(raw.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+    }
 
     fun flag(name: String, default: Boolean = true): Boolean =
         current.flags[name] ?: default
@@ -142,6 +164,11 @@ object HotUpdate {
         }
         if (announcements.isEmpty() && o.optString("announcement").isNotBlank())
             announcements.add(Announce("legacy", "公告", o.optString("announcement"), "", ""))
+        val segments = mutableMapOf<String, Int>()
+        o.optJSONObject("segments")?.let { g -> g.keys().forEach { k -> segments[k] = g.optInt(k, 0) } }
+        val ui = mutableMapOf<String, String>()
+        o.optJSONObject("ui")?.let { g -> g.keys().forEach { k ->
+            val v = g.opt(k); if (v is String || v is Number || v is Boolean) ui[k] = v.toString() } }
         val apk = o.optJSONObject("apk")
         Manifest(
             hotVersion = o.optInt("hotVersion", 0),
@@ -162,7 +189,10 @@ object HotUpdate {
             desktopSha256 = o.optJSONObject("desktop")?.optString("sha256") ?: "",
             templates = templates,
             effects = effects,
-            announcements = announcements
+            announcements = announcements,
+            segments = segments,
+            ui = ui,
+            checksum = o.optString("checksum")
         )
     } catch (e: Exception) { null }
 
@@ -173,45 +203,110 @@ object HotUpdate {
         parse(json)?.let { current = it }
     }
 
+    private data class Fetch(val url: String, val json: String?, val ms: Long, val etag: String?, val err: String)
+
+    /** One mirror fetch with ETag revalidation (增量缓存: 304 = 本地清单仍新). */
+    private fun fetchMirror(ctx: Context, url: String): Fetch {
+        val sp = ctx.getSharedPreferences("hotupdate", Context.MODE_PRIVATE)
+        val t0 = System.currentTimeMillis()
+        return try {
+            val c = java.net.URL(url + "?t=" + t0 / 1000).openConnection() as java.net.HttpURLConnection
+            c.connectTimeout = 6000; c.readTimeout = 6000; c.useCaches = false
+            c.setRequestProperty("User-Agent", "Mozilla/5.0 hANDs-dB")
+            c.setRequestProperty("Cache-Control", "no-cache")
+            sp.getString("etag:$url", null)?.let { c.setRequestProperty("If-None-Match", it) }
+            when (c.responseCode) {
+                304 -> Fetch(url, null, System.currentTimeMillis() - t0, sp.getString("etag:$url", null), "304")
+                in 200..299 -> Fetch(url, c.inputStream.bufferedReader().readText(),
+                    System.currentTimeMillis() - t0, c.getHeaderField("ETag"), "")
+                else -> Fetch(url, null, System.currentTimeMillis() - t0, null, "HTTP " + c.responseCode)
+            }
+        } catch (e: Exception) {
+            Fetch(url, null, System.currentTimeMillis() - t0, null, e.javaClass.simpleName)
+        }
+    }
+
     /**
-     * Fetch the newest manifest. Returns a human status line; updates
-     * [current] + cache only when hotVersion actually increases (or forced).
+     * Fetch the newest manifest (热更新优化):
+     *  - mirrors fetched in PARALLEL, highest hotVersion wins, fastest breaks ties
+     *  - mirror health (latency EMA) persisted; healthy mirrors listed first,
+     *    community backend ALWAYS last (尽量不走社区, 只作兜底)
+     *  - ETag revalidation + cached manifest (增量/离线可用)
+     *  - all-fail => one retry round after backoff on the two best mirrors
+     *  - checksum verified when present; bad mirror rejected, never applied
+     *  - outcome in [lastStatus] for the settings UI
      * Call off the UI thread.
      */
     fun check(ctx: Context, force: Boolean = false): String {
         val sp = ctx.getSharedPreferences("hotupdate", Context.MODE_PRIVATE)
         val now = System.currentTimeMillis()
-        if (!force && now - sp.getLong("lastCheck", 0L) < 6 * 3600_000L)
-            return "更新 v${current.hotVersion}（6 小时内已查）"
-        var best: Manifest? = null
-        var bestJson: String? = null
-        var lastErr = ""
-        for (url in MANIFEST_URLS) {
-            try {
-                val json = httpTextNoCache(url + "?t=" + now / 1000, 8000)
-                val m = parse(json)
-                // A mirror answering health JSON / stale data must not count
-                // as success: only a real manifest (hotVersion > 0) does.
-                if (m == null || m.hotVersion <= 0) { lastErr = "清单无效"; continue }
-                if (best == null || m.hotVersion > best!!.hotVersion) { best = m; bestJson = json }
-                // Try ALL mirrors: CDN-lagged mirror may serve older hotVersion;
-                // keep the highest seen.
-            } catch (e: Exception) { lastErr = e.javaClass.simpleName }
+        if (!force && now - sp.getLong("lastCheck", 0L) < 6 * 3600_000L) {
+            lastStatus = "更新 v${current.hotVersion}（6 小时内已查）"; return lastStatus
         }
-        val m = best ?: return "更新检查失败（网络 $lastErr），当前更新 v${current.hotVersion}，稍后再试"
+        val community = MANIFEST_URLS.last()
+        val ordered = MANIFEST_URLS.dropLast(1)
+            .sortedBy { sp.getLong("health:$it", 3000L) } + community
+        fun round(urls: List<String>): List<Fetch> {
+            val out = java.util.Collections.synchronizedList(mutableListOf<Fetch>())
+            val threads = urls.map { u -> Thread { out.add(fetchMirror(ctx, u)) }.apply { start() } }
+            threads.forEach { it.join(9000) }
+            return out
+        }
+        var fetches = round(ordered)
+        fun valid(f: Fetch): Manifest? {
+            val json = f.json ?: return null
+            val m = parse(json) ?: return null
+            if (m.hotVersion <= 0) return null
+            if (m.checksum.isNotBlank() && m.checksum != checksumOf(m)) return null
+            return m
+        }
+        if (fetches.none { valid(it) != null || it.err == "304" }) {
+            Thread.sleep(900) // backoff, then retry the two healthiest mirrors
+            fetches = fetches + round(ordered.take(2))
+        }
+        // persist mirror health (EMA) + etags
+        val ed = sp.edit()
+        fetches.forEach { f ->
+            if (f.json != null || f.err == "304") {
+                val old = sp.getLong("health:${f.url}", 3000L)
+                ed.putLong("health:${f.url}", (old * 0.6 + f.ms * 0.4).toLong())
+                f.etag?.let { ed.putString("etag:${f.url}", it) }
+            } else ed.putLong("health:${f.url}", 12000L)
+        }
+        ed.apply()
+        val candidates = fetches.mapNotNull { f -> valid(f)?.let { Triple(it, f.json!!, f) } }
+        val best = candidates.maxWithOrNull(
+            compareBy<Triple<Manifest, String, Fetch>> { it.first.hotVersion }.thenBy { -it.third.ms })
+        if (best == null) {
+            if (fetches.any { it.err == "304" } && current.hotVersion > 0) {
+                sp.edit().putLong("lastCheck", now).apply()
+                lastStatus = "已是最新更新 v${current.hotVersion}（清单未变化）"; return lastStatus
+            }
+            val err = fetches.lastOrNull { it.err.isNotBlank() }?.err ?: "无响应"
+            lastStatus = "更新检查失败（网络 $err），当前更新 v${current.hotVersion}，稍后再试"
+            return lastStatus
+        }
+        val (m, bestJson, fetch) = best
         sp.edit().putLong("lastCheck", now).apply()
         val isNew = m.hotVersion > current.hotVersion
-        // Never downgrade: a stale mirror must not overwrite a newer cache.
         if (isNew || (force && m.hotVersion == current.hotVersion)) {
             current = m
             sp.edit().putString("manifest", bestJson).apply()
         }
+        val mirrorName = when {
+            fetch.url.contains("github.io") -> "Pages"
+            fetch.url.contains("jsdelivr") -> "jsDelivr"
+            fetch.url.contains("raw.githubusercontent") -> "raw"
+            else -> "社区兜底"
+        }
+        val seg = if (m.segments.isEmpty()) "" else
+            " · 分段 " + m.segments.entries.joinToString("/") { "${it.key}v${it.value}" }
         val apkNew = m.apkVersionCode > currentVersionCode(ctx) && m.apkUrl.isNotEmpty()
-        return when {
+        lastStatus = (when {
             apkNew -> "有新版 ${m.apkVersionName} 可下载安装"
             isNew -> "更新已应用 v${m.hotVersion}，不用重装"
-            m.hotVersion >= current.hotVersion -> "已是最新更新 v${m.hotVersion}，安装包已是最新"
-            else -> "已是最新更新 v${current.hotVersion}，安装包已是最新"
-        }
+            else -> "已是最新更新 v${maxOf(m.hotVersion, current.hotVersion)}，安装包已是最新"
+        }) + "（$mirrorName ${fetch.ms}ms$seg）"
+        return lastStatus
     }
 }

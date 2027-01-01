@@ -498,6 +498,16 @@ private fun cueProgress(song: Song, idx: Int, t: Double): Double {
 /* Nonlinear motion helpers: every template transition eases, nothing pops. */
 private fun easeOutCubic(x: Double): Double { val t = x.coerceIn(0.0, 1.0); return 1 - (1 - t) * (1 - t) * (1 - t) }
 private fun easeInOut(x: Double): Double { val t = x.coerceIn(0.0, 1.0); return t * t * (3 - 2 * t) }
+/** easeOutExpo: fast launch, long soft landing (片头衔接主曲线). */
+private fun easeOutExpo(x: Double): Double { val t = x.coerceIn(0.0, 1.0)
+    return if (t >= 1.0) 1.0 else 1 - Math.pow(2.0, -10 * t) }
+/** Mild spring overshoot (easeOutBack s=1.15): element lands, breathes back
+ *  a hair, settles — physical, not robotic. f(0)=0, f(1)=1 exactly. */
+private fun easeOutBackSoft(x: Double): Double { val t = x.coerceIn(0.0, 1.0); val s = 1.15
+    val u = t - 1; return 1 + (s + 1) * u * u * u + s * u * u }
+/** Stagger window: remap global progress into [start,end] for one element. */
+private fun stage(x: Double, start: Double, end: Double): Double =
+    ((x - start) / (end - start)).coerceIn(0.0, 1.0)
 /** Smootherstep (quintic): zero velocity+acceleration at both ends — AI MV
  *  crossfades glide in/out with no visible start/stop. */
 private fun smootherStep(x: Double): Double {
@@ -770,34 +780,40 @@ private fun drawAiBg(cv: Canvas, w: Int, h: Int, song: Song, time: Double, st: S
 }
 
 private fun drawIntroCardOverlay(cv: Canvas, w: Int, h: Int, song: Song, time: Double, st: Style, accent: Int, u: Float) {
-    // 片头衔接: 每模板定制 morph 路径 (0.1.5.12)
-    // 36 紫夜卡片: 卡片原地沉入背景三态, 歌名->左上, BPM->右上
-    // 34 深蓝夜幕: 卡片缩成右侧辉光圆盘位, 歌名->左侧大标题位, BPM 淡出
-    // 35 夜海 dB: 卡片升向右上满月位并淡出, 歌名->左上, BPM->右上
-    // 0 经典大封面: 卡片->左侧大封面位(竖屏->顶部居中), 歌名->右侧标题列
-    // 其他模板: 卡片->左上小卡, 歌名/BPM->顶部骨架
+    // 片头结束衔接 (0.1.5.14 替换版重做): 非线性物理动画, 不是直线插值。
+    //  - 1.0s 窗口, 结束时刻按 BPM 拍点对齐 (introEnd 已 snap 到整拍)
+    //  - 元素错峰 stagger: 卡片先动 (弹簧 overshoot 微回弹落位),
+    //    歌名晚 12% 跟上 (easeOutExpo), BPM 晚 22%, 歌手最先淡出
+    //  - 曲线路径: 二次贝塞尔, 控制点按模板方向偏移 (夜海升弧/夜幕旋入/
+    //    经典横滑微沉/紫夜原地沉降), 不是两点直线
+    //  - 多属性联动: 位移+缩放(呼吸 settle)+旋转+透明度+字距收拢+
+    //    运动残影 (高速段两层 ghost, 模拟动态模糊)
+    //  - 每模板落位目标与弧线方向定制; q=1 时与主视频骨架严丝合缝无跳变
     val cs = coverStyle(song); val bpm = seaEstBpm(song)
     val beatSec = 60.0 / bpm
     val introEnd = (kotlin.math.round(st.introCardSec / beatSec) * beatSec).coerceAtLeast(1.2)
-    val q = easeInOut((time - (introEnd - 0.8)) / 0.8)
+    val q0 = ((time - (introEnd - 1.0)) / 1.0).coerceIn(0.0, 1.0) // raw morph progress
+    val qCard = easeOutBackSoft(stage(q0, 0.0, 0.88))
+    val qTitle = easeOutExpo(stage(q0, 0.12, 1.0))
+    val qBpm = easeOutExpo(stage(q0, 0.22, 1.0))
+    val qBg = easeOutExpo(stage(q0, 0.0, 0.9))
     val p = Paint(Paint.ANTI_ALIAS_FLAG)
     val stacked = h >= w
-    if (q < 1.0) {
-        // intro backdrop follows the template's own world, not always card bg
+    if (q0 < 1.0) {
+        // intro backdrop follows the template's own world, fades nonlinearly
         when (st.template) {
             34 -> drawNightBg(cv, w, h, time)
             35 -> drawSeaBg(cv, w, h, time, 0.5, 0, u, seaScene(song).first)
             36 -> { drawCardBg(cv, w, h, song, time, 0.5, accent, u, -1)
-                if (!cs.light) { p.color = rgba(coverBg(Color.rgb(40,24,90)), 90/255.0); cv.drawRect(0f,0f,w.toFloat(),h.toFloat(),p) } }
-            else -> { // classic/others: melted-cover world is under us; soft wash
-                p.color = rgba(coverBg(Color.rgb(16,14,24)), (1-q)*0.55)
+                if (!cs.light) { p.color = rgba(coverBg(Color.rgb(40,24,90)), (1-qBg)*90/255.0); cv.drawRect(0f,0f,w.toFloat(),h.toFloat(),p) } }
+            else -> {
+                p.color = rgba(coverBg(Color.rgb(16,14,24)), (1-qBg)*0.55)
                 cv.drawRect(0f,0f,w.toFloat(),h.toFloat(),p) }
         }
     }
-    val enter = (time / 0.6).coerceIn(0.0, 1.0)
+    val enter = easeOutExpo(time / 0.6)
     val pad = 52f * u
-    val cardFrom = h * 0.45f * (0.94f + 0.06f * enter.toFloat())
-    // morph targets per template: card cx/cy/size, title cx/cy/size, bpm cx/cy, card end alpha
+    val cardFrom = h * 0.45f * (0.92f + 0.08f * enter.toFloat())
     data class Tgt(val cx: Float, val cy: Float, val size: Float, val tx: Float, val ty: Float,
                    val tSize: Float, val bx: Float, val by: Float, val cardAlpha: Double, val bpmAlpha: Double)
     val tgt = when (st.template) {
@@ -817,39 +833,67 @@ private fun drawIntroCardOverlay(cv: Canvas, w: Int, h: Int, song: Song, time: D
         else -> Tgt(pad + h*0.10f, pad + h*0.10f, h*0.20f, pad + w*0.21f, pad + 18f*u, 40f*u,
                   w - pad - 60f*u, pad + 18f*u, 0.15, 1.0)
     }
-    // arc lift on the way (night/sea rise, classic slides) for a non-linear path
-    val lift = when (st.template) { 34, 35 -> -h*0.05f; 0 -> h*0.02f; else -> 0f }
-    val arc = (sin(q * PI) * lift).toFloat()
-    val cardSize = (cardFrom + (tgt.size - cardFrom) * q).toFloat()
-    val cardCx = (w/2f + (tgt.cx - w/2f) * q).toFloat()
-    val cardCy = (h*0.40f + (tgt.cy - h*0.40f) * q).toFloat() + arc
-    val alpha = (255 * enter * (1 - q * (1 - tgt.cardAlpha))).roundToInt().coerceIn(0,255)
-    if (alpha > 0) drawCoverCardImg(cv, song, cardCx, cardCy, cardSize, alpha,
-        Color.argb(180,255,255,255), u, rot = if (st.template == 34) (q * 24).toFloat() else 0f)
+    // Quadratic-bezier path: control point pushed perpendicular to travel,
+    // direction/magnitude per template so each morph has its own arc.
+    fun bez(fromX: Float, fromY: Float, toX: Float, toY: Float, t: Double, arc: Float): Pair<Float, Float> {
+        val mx = (fromX + toX) / 2; val my = (fromY + toY) / 2
+        val dx = toX - fromX; val dy = toY - fromY
+        val len = sqrt(dx*dx + dy*dy).coerceAtLeast(1f)
+        val cxp = mx - dy / len * arc; val cyp = my + dx / len * arc
+        val a = (1-t)*(1-t); val b = 2*(1-t)*t; val c = t*t
+        return (a*fromX + b*cxp + c*toX).toFloat() to (a*fromY + b*cyp + c*toY).toFloat()
+    }
+    val arcCard = when (st.template) { 35 -> -h*0.10f; 34 -> -h*0.06f; 36 -> h*0.015f; 0 -> h*0.035f; else -> -h*0.04f }
+    val rot = when (st.template) {
+        34 -> (qCard * 24).toFloat()
+        35 -> (-7 * sin(q0 * PI)).toFloat()
+        36 -> (2.5 * sin(q0 * PI)).toFloat()
+        0 -> (-2 * sin(q0 * PI)).toFloat()
+        else -> (4 * sin(q0 * PI)).toFloat()
+    }
+    val settle = 1 + 0.018 * sin(q0 * PI) * (1 - q0) // breathing scale settle
+    val cardSize = ((cardFrom + (tgt.size - cardFrom) * qCard) * settle).toFloat()
+    val (cardCx, cardCy) = bez(w/2f, h*0.40f, tgt.cx, tgt.cy, qCard, arcCard)
+    val alpha = (255 * enter * (1 - qCard.coerceIn(0.0,1.0) * (1 - tgt.cardAlpha))).roundToInt().coerceIn(0,255)
+    if (alpha > 0) {
+        // motion ghosts while the card is moving fast (fake dynamic blur)
+        if (q0 in 0.08..0.75) for ((lag, ga) in listOf(0.10 to 0.10, 0.05 to 0.20)) {
+            val gq = easeOutBackSoft(stage((q0 - lag).coerceAtLeast(0.0), 0.0, 0.88))
+            val (gx, gy) = bez(w/2f, h*0.40f, tgt.cx, tgt.cy, gq, arcCard)
+            val gs = (cardFrom + (tgt.size - cardFrom) * gq).toFloat()
+            drawCoverCardImg(cv, song, gx, gy, gs, (alpha * ga).roundToInt(), Color.argb(60,255,255,255), u, rot = rot)
+        }
+        drawCoverCardImg(cv, song, cardCx, cardCy, cardSize, alpha,
+            Color.argb(180,255,255,255), u, rot = rot)
+    }
     val titleUp = song.title.ifEmpty { "UNTITLED" }.uppercase()
     val (tsI, _) = shrinkWrap(p, false, 900, 52f*u, 28f*u, titleUp, w*0.8f)
-    val titleSize = (tsI + (tgt.tSize - tsI) * q).toFloat()
+    val titleSize = (tsI + (tgt.tSize - tsI) * qTitle).toFloat()
     p.setFont(false, 900, titleSize)
-    val titleX = (w/2f + (tgt.tx - w/2f) * q).toFloat()
-    val titleY = (h*0.40f + cardFrom/2 + 78f*u + (tgt.ty - (h*0.40f + cardFrom/2 + 78f*u)) * q).toFloat()
+    p.letterSpacing = (0.10 * (1 - qTitle)).toFloat() // tracking tightens as it lands
+    val titleFromY = h*0.40f + cardFrom/2 + 78f*u
+    val (titleX, titleY) = bez(w/2f, titleFromY, tgt.tx, tgt.ty, qTitle, arcCard * 0.45f)
     p.textAlign = Paint.Align.CENTER
-    p.color = Color.argb((255 * (1 - q * 0.15)).roundToInt().coerceIn(0,255),
+    p.color = Color.argb((255 * enter * (1 - qTitle * 0.15)).roundToInt().coerceIn(0,255),
         Color.red(cs.text), Color.green(cs.text), Color.blue(cs.text))
     cv.drawTextMid(titleUp, titleX, titleY, p)
-    val bpmA = (255 * enter * (1 - q * (1 - tgt.bpmAlpha))).roundToInt().coerceIn(0,255)
+    p.letterSpacing = 0f
+    val bpmA = (255 * enter * (1 - qBpm * (1 - tgt.bpmAlpha))).roundToInt().coerceIn(0,255)
     if (bpmA > 0) {
         p.setFont(false, 700, 30f*u)
-        val bpmX = (w/2f + (tgt.bx - w/2f) * q).toFloat()
-        val bpmY = (h*0.40f + cardFrom/2 + 36f*u + (tgt.by - (h*0.40f + cardFrom/2 + 36f*u)) * q).toFloat()
-        val bc = if (q > 0.5) cs.text else cs.accent
+        val bpmFromY = h*0.40f + cardFrom/2 + 36f*u
+        val (bpmX, bpmY) = bez(w/2f, bpmFromY, tgt.bx, tgt.by, qBpm, -arcCard * 0.35f)
+        val bc = if (qBpm > 0.5) cs.text else cs.accent
         p.color = Color.argb(bpmA, Color.red(bc), Color.green(bc), Color.blue(bc))
         cv.drawTextMid("$bpm BPM", bpmX, bpmY, p)
     }
-    if (song.artist.isNotEmpty() && q < 0.7) {
+    if (song.artist.isNotEmpty() && q0 < 0.55) {
+        val aOut = 1 - easeOutExpo(stage(q0, 0.0, 0.55))
         p.setFont(false, 500, 22f*u)
-        p.color = Color.argb(((1-q/0.7)*255).roundToInt().coerceIn(0,255),
+        p.color = Color.argb((aOut*255*enter).roundToInt().coerceIn(0,255),
             Color.red(cs.sub), Color.green(cs.sub), Color.blue(cs.sub))
-        cv.drawTextMid(song.artist.uppercase(), w/2f, h*0.40f + cardFrom/2 + 112f*u, p)
+        cv.drawTextMid(song.artist.uppercase(), w/2f,
+            h*0.40f + cardFrom/2 + 112f*u + (easeOutExpo(q0) * 14f*u).toFloat(), p)
     }
 }
 
@@ -3244,7 +3288,7 @@ fun drawFrame(cv: Canvas, w: Int, h: Int, song: Song, time: Double, st: Style,
     val introEnd = run { val bs = 60.0 / seaEstBpm(song)
         (kotlin.math.round(st.introCardSec / bs) * bs).coerceAtLeast(1.2) }
     if (st.showIntroCard && time < introEnd) {
-        if (time > introEnd - 0.8) // morph window: main video underneath
+        if (time > introEnd - 1.0) // morph window: main video underneath
             drawFrame(cv, w, h, song, time, st.copy(showIntroCard = false), spectrum, 1f)
         drawIntroCardOverlay(cv, w, h, song, time, st, accent, u)
         drawTemplateChrome(cv, w, h, song, time, st, accent, accent2, u)
