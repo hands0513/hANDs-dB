@@ -83,7 +83,7 @@ object HotUpdate {
         val id: Int, val name: String, val cat: String, val kind: String,
         val builtinId: Int, val shader: String, val desc: String,
         val fitKinds: List<Int>, val lightPref: Double, val satPref: Double,
-        val complexity: Double, val version: Int
+        val complexity: Double, val version: Int, val params: String = ""
     )
     data class Announce(val id: String, val title: String, val body: String,
                         val time: String, val link: String, val popup: Boolean = false)
@@ -150,7 +150,7 @@ object HotUpdate {
                     e.optInt("builtinId", 19), e.optString("shader"), e.optString("desc"),
                     fit.ifEmpty { listOf(0,1,2,3) }, e.optDouble("lightPref", 0.5),
                     e.optDouble("satPref", 0.5), e.optDouble("complexity", 0.35),
-                    e.optInt("version", 1)))
+                    e.optInt("version", 1), e.optString("params")))
             }
         }
         val announcements = mutableListOf<Announce>()

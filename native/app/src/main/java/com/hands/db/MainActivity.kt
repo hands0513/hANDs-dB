@@ -926,13 +926,29 @@ class MainActivity : Activity() {
                         { (if (ai) style.aiTemplate else style.template) == id }) {
                         if ((if (ai) style.aiTemplate else style.template) == id) return@pickerRow
                         Haptics.selection(this@MainActivity)
-                        style = if (ai) style.copy(aiTemplate = id,
+                        style = if (ai) style.copy(aiTemplate = id, bgShader = false,
                             showIntroCard = id == 36 || style.showIntroCard)
-                            else style.copy(template = id)
+                            else style.copy(template = id, bgShader = false)
                         saveSettings()
                         entryValue.text = if (ai) aiTemplateName() else templateName()
                         paints.forEach { it() }
                         transitionPreview()
+                    }
+                }
+            }
+            // 200+ 效果模板直接进版式模板列表 (热更新下发, 内置兜底, 不走社区)
+            val lib = animLibraryAll()
+            box.addView(fieldLabel("效果模板 · ${lib.size} 条（点选套用为背景）"))
+            for ((cat, items) in lib.groupBy { it.cat }) {
+                box.addView(fieldLabel(cat))
+                for (entry in items) {
+                    paints += pickerRow(box, "✦", entry.name,
+                        { style.bgShader && style.shaderChoice == entry.id }) {
+                        if (style.bgShader && style.shaderChoice == entry.id) return@pickerRow
+                        Haptics.selection(this@MainActivity)
+                        style = style.copy(bgShader = true, shaderChoice = entry.id)
+                        saveSettings(); entryValue.text = entry.name
+                        paints.forEach { it() }; transitionPreview()
                     }
                 }
             }
@@ -1624,7 +1640,7 @@ class MainActivity : Activity() {
                     status(if (it) "背景效果已开启：按封面适合度自动选效，叠加在当前模板上" else "背景效果已关，用模板自带背景")
                 }
                 c.addView(tv(shaderDecisionText(), 12.5f, a = 160))
-                c.addView(fieldLabel("动画素材库（精品 ${animLibraryAll().size} 条 · 按封面适合度排序）"))
+                c.addView(fieldLabel("动画素材库（${animLibraryAll().size} 条 · 按封面适合度排序）"))
                 c.addView(tv("点任意一条套用为背景效果，模板骨架不变；换歌换封面自动重排。", 12f, a = 140))
                 animLibraryRanked(song).forEachIndexed { i, (entry, score) ->
                     c.addView(smallBtn((if (i == 0) "★推荐 " else "") + "${entry.name} · 适合度 $score" +
@@ -2399,7 +2415,7 @@ class MainActivity : Activity() {
         }
 
 
-        section(content, "s3", "3 · 版式", if (layoutSubTab == 1) "背景 · 精品 ${animLibraryAll().size} 条" else "") { c ->
+        section(content, "s3", "3 · 版式", if (layoutSubTab == 1) "背景 · ${animLibraryAll().size} 条" else "") { c ->
             segmented(c, listOf("版式", "背景"), layoutSubTab) {
                 if (layoutSubTab != it) { layoutSubTab = it; buildUi() }
             }

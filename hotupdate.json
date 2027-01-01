@@ -1,11 +1,11 @@
 {
-  "hotVersion": 22,
+  "hotVersion": 23,
   "announcement": "更新已开启：小组件云端下发，不用重装；大版本在 设置→关于→更新 里直接下载安装。",
   "notes": [
-    "0.1.5.14 替换版：背景不单开一级分栏，嵌进「3 · 版式」作二级分栏（版式/背景），背景内再分 效果素材/AI 背景/取色与参数，生成与 AI MV 一致",
-    "片头结束衔接非线性重做：弹簧微回弹+错峰+贝塞尔弧线+残影，卡拍点落位无跳变",
-    "弹窗公告 UI 与 App 设计语言一致，渐显渐隐顺滑",
-    "热更新优化：镜像并行拉取+健康排序（社区只兜底）、ETag 增量、失败退避重试、清单校验、分段版本、模板/背景/UI 配置可热更新"
+    "0.1.5.15 安卓先行：素材库扩到 234 条（51 个独立渲染家族 × 参数变体 + 精品30）",
+    "200+ 效果模板直接进版式模板列表点选套用",
+    "效果走 hotupdate effects 段参数化下发，内置兜底，不走社区",
+    "含 0.1.5.14 全部内容；默认值不变，音频只走本地上传"
   ],
   "schemes": [
     {
@@ -25,12 +25,12 @@
     "inspirationDice": true
   },
   "apk": {
-    "versionCode": 31,
-    "versionName": "0.1.5.14",
-    "url": "https://github.com/hands0513/hANDs-dB/releases/download/v0.1.5.14/hANDs-dB-v0.1.5.14.apk",
-    "size": 47908723,
-    "sha256": "c95d9f93d0bbd0be6d0278607ade3e010efbc6f0dbf39de3ee37c2ab332f0bb4",
-    "notes": "背景二级分栏/片头非线性衔接/弹窗UI同App/热更新优化"
+    "versionCode": 32,
+    "versionName": "0.1.5.15",
+    "url": "https://github.com/hands0513/hANDs-dB/releases/download/v0.1.5.15/hANDs-dB-v0.1.5.15.apk",
+    "size": 47937395,
+    "sha256": "757deaedac3c8ceb2f48d2aac34f4d5446c92950e0475e2102be7cd05519d083",
+    "notes": "素材库扩到234条/效果模板进版式列表/参数化热更新"
   },
   "desktop": {
     "versionName": "0.1.5.8",
@@ -700,11 +700,3887 @@
       "lightPref": 0.5,
       "satPref": 0.5,
       "complexity": 0.35
+    },
+    {
+      "id": 2001,
+      "name": "合成波落日·原版",
+      "cat": "复古",
+      "kind": "param",
+      "builtinId": 0,
+      "params": "0,1000,0,1.0,1.0,1.0,0.0",
+      "version": 1,
+      "desc": "参数化效果 family=0 seed=1000 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.5,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2002,
+      "name": "合成波落日·夜色",
+      "cat": "复古",
+      "kind": "param",
+      "builtinId": 0,
+      "params": "0,1101,40,0.8,0.7,1.3,-0.25",
+      "version": 1,
+      "desc": "参数化效果 family=0 seed=1101 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.25,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2003,
+      "name": "合成波落日·浅色",
+      "cat": "复古",
+      "kind": "param",
+      "builtinId": 0,
+      "params": "0,1202,90,0.7,1.2,0.8,0.45",
+      "version": 1,
+      "desc": "参数化效果 family=0 seed=1202 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.95,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2004,
+      "name": "合成波落日·高饱和",
+      "cat": "复古",
+      "kind": "param",
+      "builtinId": 0,
+      "params": "0,1303,160,1.4,1.1,1.1,0.1",
+      "version": 1,
+      "desc": "参数化效果 family=0 seed=1303 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.6,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2005,
+      "name": "数字雨·原版",
+      "cat": "复古",
+      "kind": "param",
+      "builtinId": 1,
+      "params": "1,1037,0,1.0,1.0,1.0,0.0",
+      "version": 1,
+      "desc": "参数化效果 family=1 seed=1037 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.5,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2006,
+      "name": "数字雨·夜色",
+      "cat": "复古",
+      "kind": "param",
+      "builtinId": 1,
+      "params": "1,1138,40,0.8,0.7,1.3,-0.25",
+      "version": 1,
+      "desc": "参数化效果 family=1 seed=1138 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.25,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2007,
+      "name": "数字雨·浅色",
+      "cat": "复古",
+      "kind": "param",
+      "builtinId": 1,
+      "params": "1,1239,90,0.7,1.2,0.8,0.45",
+      "version": 1,
+      "desc": "参数化效果 family=1 seed=1239 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.95,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2008,
+      "name": "数字雨·高饱和",
+      "cat": "复古",
+      "kind": "param",
+      "builtinId": 1,
+      "params": "1,1340,160,1.4,1.1,1.1,0.1",
+      "version": 1,
+      "desc": "参数化效果 family=1 seed=1340 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.6,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2009,
+      "name": "超空间星流·原版",
+      "cat": "场景",
+      "kind": "param",
+      "builtinId": 2,
+      "params": "2,1074,0,1.0,1.0,1.0,0.0",
+      "version": 1,
+      "desc": "参数化效果 family=2 seed=1074 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.5,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2010,
+      "name": "超空间星流·夜色",
+      "cat": "场景",
+      "kind": "param",
+      "builtinId": 2,
+      "params": "2,1175,40,0.8,0.7,1.3,-0.25",
+      "version": 1,
+      "desc": "参数化效果 family=2 seed=1175 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.25,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2011,
+      "name": "超空间星流·浅色",
+      "cat": "场景",
+      "kind": "param",
+      "builtinId": 2,
+      "params": "2,1276,90,0.7,1.2,0.8,0.45",
+      "version": 1,
+      "desc": "参数化效果 family=2 seed=1276 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.95,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2012,
+      "name": "超空间星流·高饱和",
+      "cat": "场景",
+      "kind": "param",
+      "builtinId": 2,
+      "params": "2,1377,160,1.4,1.1,1.1,0.1",
+      "version": 1,
+      "desc": "参数化效果 family=2 seed=1377 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.6,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2013,
+      "name": "萤火粒子·原版",
+      "cat": "氛围",
+      "kind": "param",
+      "builtinId": 3,
+      "params": "3,1111,0,1.0,1.0,1.0,0.0",
+      "version": 1,
+      "desc": "参数化效果 family=3 seed=1111 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.5,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2014,
+      "name": "萤火粒子·夜色",
+      "cat": "氛围",
+      "kind": "param",
+      "builtinId": 3,
+      "params": "3,1212,40,0.8,0.7,1.3,-0.25",
+      "version": 1,
+      "desc": "参数化效果 family=3 seed=1212 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.25,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2015,
+      "name": "萤火粒子·浅色",
+      "cat": "氛围",
+      "kind": "param",
+      "builtinId": 3,
+      "params": "3,1313,90,0.7,1.2,0.8,0.45",
+      "version": 1,
+      "desc": "参数化效果 family=3 seed=1313 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.95,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2016,
+      "name": "萤火粒子·高饱和",
+      "cat": "氛围",
+      "kind": "param",
+      "builtinId": 3,
+      "params": "3,1414,160,1.4,1.1,1.1,0.1",
+      "version": 1,
+      "desc": "参数化效果 family=3 seed=1414 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.6,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2017,
+      "name": "夜雨斜线·原版",
+      "cat": "场景",
+      "kind": "param",
+      "builtinId": 4,
+      "params": "4,1148,0,1.0,1.0,1.0,0.0",
+      "version": 1,
+      "desc": "参数化效果 family=4 seed=1148 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.5,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2018,
+      "name": "夜雨斜线·夜色",
+      "cat": "场景",
+      "kind": "param",
+      "builtinId": 4,
+      "params": "4,1249,40,0.8,0.7,1.3,-0.25",
+      "version": 1,
+      "desc": "参数化效果 family=4 seed=1249 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.25,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2019,
+      "name": "夜雨斜线·浅色",
+      "cat": "场景",
+      "kind": "param",
+      "builtinId": 4,
+      "params": "4,1350,90,0.7,1.2,0.8,0.45",
+      "version": 1,
+      "desc": "参数化效果 family=4 seed=1350 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.95,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2020,
+      "name": "夜雨斜线·高饱和",
+      "cat": "场景",
+      "kind": "param",
+      "builtinId": 4,
+      "params": "4,1451,160,1.4,1.1,1.1,0.1",
+      "version": 1,
+      "desc": "参数化效果 family=4 seed=1451 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.6,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2021,
+      "name": "飘雪·原版",
+      "cat": "场景",
+      "kind": "param",
+      "builtinId": 5,
+      "params": "5,1185,0,1.0,1.0,1.0,0.0",
+      "version": 1,
+      "desc": "参数化效果 family=5 seed=1185 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.5,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2022,
+      "name": "飘雪·夜色",
+      "cat": "场景",
+      "kind": "param",
+      "builtinId": 5,
+      "params": "5,1286,40,0.8,0.7,1.3,-0.25",
+      "version": 1,
+      "desc": "参数化效果 family=5 seed=1286 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.25,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2023,
+      "name": "飘雪·浅色",
+      "cat": "场景",
+      "kind": "param",
+      "builtinId": 5,
+      "params": "5,1387,90,0.7,1.2,0.8,0.45",
+      "version": 1,
+      "desc": "参数化效果 family=5 seed=1387 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.95,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2024,
+      "name": "飘雪·高饱和",
+      "cat": "场景",
+      "kind": "param",
+      "builtinId": 5,
+      "params": "5,1488,160,1.4,1.1,1.1,0.1",
+      "version": 1,
+      "desc": "参数化效果 family=5 seed=1488 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.6,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2025,
+      "name": "气泡上浮·原版",
+      "cat": "氛围",
+      "kind": "param",
+      "builtinId": 6,
+      "params": "6,1222,0,1.0,1.0,1.0,0.0",
+      "version": 1,
+      "desc": "参数化效果 family=6 seed=1222 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.5,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2026,
+      "name": "气泡上浮·夜色",
+      "cat": "氛围",
+      "kind": "param",
+      "builtinId": 6,
+      "params": "6,1323,40,0.8,0.7,1.3,-0.25",
+      "version": 1,
+      "desc": "参数化效果 family=6 seed=1323 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.25,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2027,
+      "name": "气泡上浮·浅色",
+      "cat": "氛围",
+      "kind": "param",
+      "builtinId": 6,
+      "params": "6,1424,90,0.7,1.2,0.8,0.45",
+      "version": 1,
+      "desc": "参数化效果 family=6 seed=1424 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.95,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2028,
+      "name": "气泡上浮·高饱和",
+      "cat": "氛围",
+      "kind": "param",
+      "builtinId": 6,
+      "params": "6,1525,160,1.4,1.1,1.1,0.1",
+      "version": 1,
+      "desc": "参数化效果 family=6 seed=1525 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.6,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2029,
+      "name": "纸屑雨·原版",
+      "cat": "氛围",
+      "kind": "param",
+      "builtinId": 7,
+      "params": "7,1259,0,1.0,1.0,1.0,0.0",
+      "version": 1,
+      "desc": "参数化效果 family=7 seed=1259 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.5,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2030,
+      "name": "纸屑雨·夜色",
+      "cat": "氛围",
+      "kind": "param",
+      "builtinId": 7,
+      "params": "7,1360,40,0.8,0.7,1.3,-0.25",
+      "version": 1,
+      "desc": "参数化效果 family=7 seed=1360 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.25,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2031,
+      "name": "纸屑雨·浅色",
+      "cat": "氛围",
+      "kind": "param",
+      "builtinId": 7,
+      "params": "7,1461,90,0.7,1.2,0.8,0.45",
+      "version": 1,
+      "desc": "参数化效果 family=7 seed=1461 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.95,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2032,
+      "name": "纸屑雨·高饱和",
+      "cat": "氛围",
+      "kind": "param",
+      "builtinId": 7,
+      "params": "7,1562,160,1.4,1.1,1.1,0.1",
+      "version": 1,
+      "desc": "参数化效果 family=7 seed=1562 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.6,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2033,
+      "name": "频谱柱阵·原版",
+      "cat": "频谱",
+      "kind": "param",
+      "builtinId": 8,
+      "params": "8,1296,0,1.0,1.0,1.0,0.0",
+      "version": 1,
+      "desc": "参数化效果 family=8 seed=1296 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.5,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2034,
+      "name": "频谱柱阵·夜色",
+      "cat": "频谱",
+      "kind": "param",
+      "builtinId": 8,
+      "params": "8,1397,40,0.8,0.7,1.3,-0.25",
+      "version": 1,
+      "desc": "参数化效果 family=8 seed=1397 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.25,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2035,
+      "name": "频谱柱阵·浅色",
+      "cat": "频谱",
+      "kind": "param",
+      "builtinId": 8,
+      "params": "8,1498,90,0.7,1.2,0.8,0.45",
+      "version": 1,
+      "desc": "参数化效果 family=8 seed=1498 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.95,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2036,
+      "name": "频谱柱阵·高饱和",
+      "cat": "频谱",
+      "kind": "param",
+      "builtinId": 8,
+      "params": "8,1599,160,1.4,1.1,1.1,0.1",
+      "version": 1,
+      "desc": "参数化效果 family=8 seed=1599 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.6,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2037,
+      "name": "波形线群·原版",
+      "cat": "频谱",
+      "kind": "param",
+      "builtinId": 9,
+      "params": "9,1333,0,1.0,1.0,1.0,0.0",
+      "version": 1,
+      "desc": "参数化效果 family=9 seed=1333 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.5,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2038,
+      "name": "波形线群·夜色",
+      "cat": "频谱",
+      "kind": "param",
+      "builtinId": 9,
+      "params": "9,1434,40,0.8,0.7,1.3,-0.25",
+      "version": 1,
+      "desc": "参数化效果 family=9 seed=1434 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.25,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2039,
+      "name": "波形线群·浅色",
+      "cat": "频谱",
+      "kind": "param",
+      "builtinId": 9,
+      "params": "9,1535,90,0.7,1.2,0.8,0.45",
+      "version": 1,
+      "desc": "参数化效果 family=9 seed=1535 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.95,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2040,
+      "name": "波形线群·高饱和",
+      "cat": "频谱",
+      "kind": "param",
+      "builtinId": 9,
+      "params": "9,1636,160,1.4,1.1,1.1,0.1",
+      "version": 1,
+      "desc": "参数化效果 family=9 seed=1636 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.6,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2041,
+      "name": "涟漪同心圆·原版",
+      "cat": "氛围",
+      "kind": "param",
+      "builtinId": 10,
+      "params": "10,1370,0,1.0,1.0,1.0,0.0",
+      "version": 1,
+      "desc": "参数化效果 family=10 seed=1370 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.5,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2042,
+      "name": "涟漪同心圆·夜色",
+      "cat": "氛围",
+      "kind": "param",
+      "builtinId": 10,
+      "params": "10,1471,40,0.8,0.7,1.3,-0.25",
+      "version": 1,
+      "desc": "参数化效果 family=10 seed=1471 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.25,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2043,
+      "name": "涟漪同心圆·浅色",
+      "cat": "氛围",
+      "kind": "param",
+      "builtinId": 10,
+      "params": "10,1572,90,0.7,1.2,0.8,0.45",
+      "version": 1,
+      "desc": "参数化效果 family=10 seed=1572 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.95,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2044,
+      "name": "涟漪同心圆·高饱和",
+      "cat": "氛围",
+      "kind": "param",
+      "builtinId": 10,
+      "params": "10,1673,160,1.4,1.1,1.1,0.1",
+      "version": 1,
+      "desc": "参数化效果 family=10 seed=1673 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.6,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2045,
+      "name": "旋涡星系·原版",
+      "cat": "场景",
+      "kind": "param",
+      "builtinId": 11,
+      "params": "11,1407,0,1.0,1.0,1.0,0.0",
+      "version": 1,
+      "desc": "参数化效果 family=11 seed=1407 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.5,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2046,
+      "name": "旋涡星系·夜色",
+      "cat": "场景",
+      "kind": "param",
+      "builtinId": 11,
+      "params": "11,1508,40,0.8,0.7,1.3,-0.25",
+      "version": 1,
+      "desc": "参数化效果 family=11 seed=1508 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.25,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2047,
+      "name": "旋涡星系·浅色",
+      "cat": "场景",
+      "kind": "param",
+      "builtinId": 11,
+      "params": "11,1609,90,0.7,1.2,0.8,0.45",
+      "version": 1,
+      "desc": "参数化效果 family=11 seed=1609 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.95,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2048,
+      "name": "旋涡星系·高饱和",
+      "cat": "场景",
+      "kind": "param",
+      "builtinId": 11,
+      "params": "11,1710,160,1.4,1.1,1.1,0.1",
+      "version": 1,
+      "desc": "参数化效果 family=11 seed=1710 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.6,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2049,
+      "name": "漩涡弧线·原版",
+      "cat": "氛围",
+      "kind": "param",
+      "builtinId": 12,
+      "params": "12,1444,0,1.0,1.0,1.0,0.0",
+      "version": 1,
+      "desc": "参数化效果 family=12 seed=1444 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.5,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2050,
+      "name": "漩涡弧线·夜色",
+      "cat": "氛围",
+      "kind": "param",
+      "builtinId": 12,
+      "params": "12,1545,40,0.8,0.7,1.3,-0.25",
+      "version": 1,
+      "desc": "参数化效果 family=12 seed=1545 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.25,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2051,
+      "name": "漩涡弧线·浅色",
+      "cat": "氛围",
+      "kind": "param",
+      "builtinId": 12,
+      "params": "12,1646,90,0.7,1.2,0.8,0.45",
+      "version": 1,
+      "desc": "参数化效果 family=12 seed=1646 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.95,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2052,
+      "name": "漩涡弧线·高饱和",
+      "cat": "氛围",
+      "kind": "param",
+      "builtinId": 12,
+      "params": "12,1747,160,1.4,1.1,1.1,0.1",
+      "version": 1,
+      "desc": "参数化效果 family=12 seed=1747 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.6,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2053,
+      "name": "等离子团·原版",
+      "cat": "高级感",
+      "kind": "param",
+      "builtinId": 13,
+      "params": "13,1481,0,1.0,1.0,1.0,0.0",
+      "version": 1,
+      "desc": "参数化效果 family=13 seed=1481 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.5,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2054,
+      "name": "等离子团·夜色",
+      "cat": "高级感",
+      "kind": "param",
+      "builtinId": 13,
+      "params": "13,1582,40,0.8,0.7,1.3,-0.25",
+      "version": 1,
+      "desc": "参数化效果 family=13 seed=1582 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.25,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2055,
+      "name": "等离子团·浅色",
+      "cat": "高级感",
+      "kind": "param",
+      "builtinId": 13,
+      "params": "13,1683,90,0.7,1.2,0.8,0.45",
+      "version": 1,
+      "desc": "参数化效果 family=13 seed=1683 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.95,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2056,
+      "name": "等离子团·高饱和",
+      "cat": "高级感",
+      "kind": "param",
+      "builtinId": 13,
+      "params": "13,1784,160,1.4,1.1,1.1,0.1",
+      "version": 1,
+      "desc": "参数化效果 family=13 seed=1784 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.6,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2057,
+      "name": "极光帘·原版",
+      "cat": "高级感",
+      "kind": "param",
+      "builtinId": 14,
+      "params": "14,1518,0,1.0,1.0,1.0,0.0",
+      "version": 1,
+      "desc": "参数化效果 family=14 seed=1518 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.5,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2058,
+      "name": "极光帘·夜色",
+      "cat": "高级感",
+      "kind": "param",
+      "builtinId": 14,
+      "params": "14,1619,40,0.8,0.7,1.3,-0.25",
+      "version": 1,
+      "desc": "参数化效果 family=14 seed=1619 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.25,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2059,
+      "name": "极光帘·浅色",
+      "cat": "高级感",
+      "kind": "param",
+      "builtinId": 14,
+      "params": "14,1720,90,0.7,1.2,0.8,0.45",
+      "version": 1,
+      "desc": "参数化效果 family=14 seed=1720 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.95,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2060,
+      "name": "极光帘·高饱和",
+      "cat": "高级感",
+      "kind": "param",
+      "builtinId": 14,
+      "params": "14,1821,160,1.4,1.1,1.1,0.1",
+      "version": 1,
+      "desc": "参数化效果 family=14 seed=1821 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.6,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2061,
+      "name": "丝绸光带·原版",
+      "cat": "高级感",
+      "kind": "param",
+      "builtinId": 15,
+      "params": "15,1555,0,1.0,1.0,1.0,0.0",
+      "version": 1,
+      "desc": "参数化效果 family=15 seed=1555 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.5,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2062,
+      "name": "丝绸光带·夜色",
+      "cat": "高级感",
+      "kind": "param",
+      "builtinId": 15,
+      "params": "15,1656,40,0.8,0.7,1.3,-0.25",
+      "version": 1,
+      "desc": "参数化效果 family=15 seed=1656 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.25,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2063,
+      "name": "丝绸光带·浅色",
+      "cat": "高级感",
+      "kind": "param",
+      "builtinId": 15,
+      "params": "15,1757,90,0.7,1.2,0.8,0.45",
+      "version": 1,
+      "desc": "参数化效果 family=15 seed=1757 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.95,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2064,
+      "name": "丝绸光带·高饱和",
+      "cat": "高级感",
+      "kind": "param",
+      "builtinId": 15,
+      "params": "15,1858,160,1.4,1.1,1.1,0.1",
+      "version": 1,
+      "desc": "参数化效果 family=15 seed=1858 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.6,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2065,
+      "name": "蜂窝脉冲·原版",
+      "cat": "纹理",
+      "kind": "param",
+      "builtinId": 16,
+      "params": "16,1592,0,1.0,1.0,1.0,0.0",
+      "version": 1,
+      "desc": "参数化效果 family=16 seed=1592 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.5,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2066,
+      "name": "蜂窝脉冲·夜色",
+      "cat": "纹理",
+      "kind": "param",
+      "builtinId": 16,
+      "params": "16,1693,40,0.8,0.7,1.3,-0.25",
+      "version": 1,
+      "desc": "参数化效果 family=16 seed=1693 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.25,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2067,
+      "name": "蜂窝脉冲·浅色",
+      "cat": "纹理",
+      "kind": "param",
+      "builtinId": 16,
+      "params": "16,1794,90,0.7,1.2,0.8,0.45",
+      "version": 1,
+      "desc": "参数化效果 family=16 seed=1794 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.95,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2068,
+      "name": "蜂窝脉冲·高饱和",
+      "cat": "纹理",
+      "kind": "param",
+      "builtinId": 16,
+      "params": "16,1895,160,1.4,1.1,1.1,0.1",
+      "version": 1,
+      "desc": "参数化效果 family=16 seed=1895 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.6,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2069,
+      "name": "三角马赛克·原版",
+      "cat": "纹理",
+      "kind": "param",
+      "builtinId": 17,
+      "params": "17,1629,0,1.0,1.0,1.0,0.0",
+      "version": 1,
+      "desc": "参数化效果 family=17 seed=1629 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.5,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2070,
+      "name": "三角马赛克·夜色",
+      "cat": "纹理",
+      "kind": "param",
+      "builtinId": 17,
+      "params": "17,1730,40,0.8,0.7,1.3,-0.25",
+      "version": 1,
+      "desc": "参数化效果 family=17 seed=1730 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.25,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2071,
+      "name": "三角马赛克·浅色",
+      "cat": "纹理",
+      "kind": "param",
+      "builtinId": 17,
+      "params": "17,1831,90,0.7,1.2,0.8,0.45",
+      "version": 1,
+      "desc": "参数化效果 family=17 seed=1831 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.95,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2072,
+      "name": "三角马赛克·高饱和",
+      "cat": "纹理",
+      "kind": "param",
+      "builtinId": 17,
+      "params": "17,1932,160,1.4,1.1,1.1,0.1",
+      "version": 1,
+      "desc": "参数化效果 family=17 seed=1932 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.6,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2073,
+      "name": "棋盘波浪·原版",
+      "cat": "纹理",
+      "kind": "param",
+      "builtinId": 18,
+      "params": "18,1666,0,1.0,1.0,1.0,0.0",
+      "version": 1,
+      "desc": "参数化效果 family=18 seed=1666 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.5,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2074,
+      "name": "棋盘波浪·夜色",
+      "cat": "纹理",
+      "kind": "param",
+      "builtinId": 18,
+      "params": "18,1767,40,0.8,0.7,1.3,-0.25",
+      "version": 1,
+      "desc": "参数化效果 family=18 seed=1767 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.25,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2075,
+      "name": "棋盘波浪·浅色",
+      "cat": "纹理",
+      "kind": "param",
+      "builtinId": 18,
+      "params": "18,1868,90,0.7,1.2,0.8,0.45",
+      "version": 1,
+      "desc": "参数化效果 family=18 seed=1868 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.95,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2076,
+      "name": "棋盘波浪·高饱和",
+      "cat": "纹理",
+      "kind": "param",
+      "builtinId": 18,
+      "params": "18,1969,160,1.4,1.1,1.1,0.1",
+      "version": 1,
+      "desc": "参数化效果 family=18 seed=1969 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.6,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2077,
+      "name": "斜纹流光·原版",
+      "cat": "纹理",
+      "kind": "param",
+      "builtinId": 19,
+      "params": "19,1703,0,1.0,1.0,1.0,0.0",
+      "version": 1,
+      "desc": "参数化效果 family=19 seed=1703 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.5,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2078,
+      "name": "斜纹流光·夜色",
+      "cat": "纹理",
+      "kind": "param",
+      "builtinId": 19,
+      "params": "19,1804,40,0.8,0.7,1.3,-0.25",
+      "version": 1,
+      "desc": "参数化效果 family=19 seed=1804 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.25,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2079,
+      "name": "斜纹流光·浅色",
+      "cat": "纹理",
+      "kind": "param",
+      "builtinId": 19,
+      "params": "19,1905,90,0.7,1.2,0.8,0.45",
+      "version": 1,
+      "desc": "参数化效果 family=19 seed=1905 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.95,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2080,
+      "name": "斜纹流光·高饱和",
+      "cat": "纹理",
+      "kind": "param",
+      "builtinId": 19,
+      "params": "19,2006,160,1.4,1.1,1.1,0.1",
+      "version": 1,
+      "desc": "参数化效果 family=19 seed=2006 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.6,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2081,
+      "name": "点阵波浪·原版",
+      "cat": "纹理",
+      "kind": "param",
+      "builtinId": 20,
+      "params": "20,1740,0,1.0,1.0,1.0,0.0",
+      "version": 1,
+      "desc": "参数化效果 family=20 seed=1740 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.5,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2082,
+      "name": "点阵波浪·夜色",
+      "cat": "纹理",
+      "kind": "param",
+      "builtinId": 20,
+      "params": "20,1841,40,0.8,0.7,1.3,-0.25",
+      "version": 1,
+      "desc": "参数化效果 family=20 seed=1841 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.25,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2083,
+      "name": "点阵波浪·浅色",
+      "cat": "纹理",
+      "kind": "param",
+      "builtinId": 20,
+      "params": "20,1942,90,0.7,1.2,0.8,0.45",
+      "version": 1,
+      "desc": "参数化效果 family=20 seed=1942 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.95,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2084,
+      "name": "点阵波浪·高饱和",
+      "cat": "纹理",
+      "kind": "param",
+      "builtinId": 20,
+      "params": "20,2043,160,1.4,1.1,1.1,0.1",
+      "version": 1,
+      "desc": "参数化效果 family=20 seed=2043 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.6,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2085,
+      "name": "等高线地形·原版",
+      "cat": "纹理",
+      "kind": "param",
+      "builtinId": 21,
+      "params": "21,1777,0,1.0,1.0,1.0,0.0",
+      "version": 1,
+      "desc": "参数化效果 family=21 seed=1777 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.5,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2086,
+      "name": "等高线地形·夜色",
+      "cat": "纹理",
+      "kind": "param",
+      "builtinId": 21,
+      "params": "21,1878,40,0.8,0.7,1.3,-0.25",
+      "version": 1,
+      "desc": "参数化效果 family=21 seed=1878 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.25,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2087,
+      "name": "等高线地形·浅色",
+      "cat": "纹理",
+      "kind": "param",
+      "builtinId": 21,
+      "params": "21,1979,90,0.7,1.2,0.8,0.45",
+      "version": 1,
+      "desc": "参数化效果 family=21 seed=1979 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.95,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2088,
+      "name": "等高线地形·高饱和",
+      "cat": "纹理",
+      "kind": "param",
+      "builtinId": 21,
+      "params": "21,2080,160,1.4,1.1,1.1,0.1",
+      "version": 1,
+      "desc": "参数化效果 family=21 seed=2080 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.6,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2089,
+      "name": "细胞拼贴·原版",
+      "cat": "纹理",
+      "kind": "param",
+      "builtinId": 22,
+      "params": "22,1814,0,1.0,1.0,1.0,0.0",
+      "version": 1,
+      "desc": "参数化效果 family=22 seed=1814 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.5,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2090,
+      "name": "细胞拼贴·夜色",
+      "cat": "纹理",
+      "kind": "param",
+      "builtinId": 22,
+      "params": "22,1915,40,0.8,0.7,1.3,-0.25",
+      "version": 1,
+      "desc": "参数化效果 family=22 seed=1915 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.25,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2091,
+      "name": "细胞拼贴·浅色",
+      "cat": "纹理",
+      "kind": "param",
+      "builtinId": 22,
+      "params": "22,2016,90,0.7,1.2,0.8,0.45",
+      "version": 1,
+      "desc": "参数化效果 family=22 seed=2016 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.95,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2092,
+      "name": "细胞拼贴·高饱和",
+      "cat": "纹理",
+      "kind": "param",
+      "builtinId": 22,
+      "params": "22,2117,160,1.4,1.1,1.1,0.1",
+      "version": 1,
+      "desc": "参数化效果 family=22 seed=2117 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.6,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2093,
+      "name": "散景光斑·原版",
+      "cat": "氛围",
+      "kind": "param",
+      "builtinId": 23,
+      "params": "23,1851,0,1.0,1.0,1.0,0.0",
+      "version": 1,
+      "desc": "参数化效果 family=23 seed=1851 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.5,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2094,
+      "name": "散景光斑·夜色",
+      "cat": "氛围",
+      "kind": "param",
+      "builtinId": 23,
+      "params": "23,1952,40,0.8,0.7,1.3,-0.25",
+      "version": 1,
+      "desc": "参数化效果 family=23 seed=1952 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.25,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2095,
+      "name": "散景光斑·浅色",
+      "cat": "氛围",
+      "kind": "param",
+      "builtinId": 23,
+      "params": "23,2053,90,0.7,1.2,0.8,0.45",
+      "version": 1,
+      "desc": "参数化效果 family=23 seed=2053 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.95,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2096,
+      "name": "散景光斑·高饱和",
+      "cat": "氛围",
+      "kind": "param",
+      "builtinId": 23,
+      "params": "23,2154,160,1.4,1.1,1.1,0.1",
+      "version": 1,
+      "desc": "参数化效果 family=23 seed=2154 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.6,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2097,
+      "name": "镜头光晕·原版",
+      "cat": "氛围",
+      "kind": "param",
+      "builtinId": 24,
+      "params": "24,1888,0,1.0,1.0,1.0,0.0",
+      "version": 1,
+      "desc": "参数化效果 family=24 seed=1888 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.5,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2098,
+      "name": "镜头光晕·夜色",
+      "cat": "氛围",
+      "kind": "param",
+      "builtinId": 24,
+      "params": "24,1989,40,0.8,0.7,1.3,-0.25",
+      "version": 1,
+      "desc": "参数化效果 family=24 seed=1989 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.25,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2099,
+      "name": "镜头光晕·浅色",
+      "cat": "氛围",
+      "kind": "param",
+      "builtinId": 24,
+      "params": "24,2090,90,0.7,1.2,0.8,0.45",
+      "version": 1,
+      "desc": "参数化效果 family=24 seed=2090 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.95,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2100,
+      "name": "镜头光晕·高饱和",
+      "cat": "氛围",
+      "kind": "param",
+      "builtinId": 24,
+      "params": "24,2191,160,1.4,1.1,1.1,0.1",
+      "version": 1,
+      "desc": "参数化效果 family=24 seed=2191 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.6,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2101,
+      "name": "放射光芒·原版",
+      "cat": "氛围",
+      "kind": "param",
+      "builtinId": 25,
+      "params": "25,1925,0,1.0,1.0,1.0,0.0",
+      "version": 1,
+      "desc": "参数化效果 family=25 seed=1925 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.5,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2102,
+      "name": "放射光芒·夜色",
+      "cat": "氛围",
+      "kind": "param",
+      "builtinId": 25,
+      "params": "25,2026,40,0.8,0.7,1.3,-0.25",
+      "version": 1,
+      "desc": "参数化效果 family=25 seed=2026 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.25,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2103,
+      "name": "放射光芒·浅色",
+      "cat": "氛围",
+      "kind": "param",
+      "builtinId": 25,
+      "params": "25,2127,90,0.7,1.2,0.8,0.45",
+      "version": 1,
+      "desc": "参数化效果 family=25 seed=2127 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.95,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2104,
+      "name": "放射光芒·高饱和",
+      "cat": "氛围",
+      "kind": "param",
+      "builtinId": 25,
+      "params": "25,2228,160,1.4,1.1,1.1,0.1",
+      "version": 1,
+      "desc": "参数化效果 family=25 seed=2228 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.6,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2105,
+      "name": "山峦视差·原版",
+      "cat": "场景",
+      "kind": "param",
+      "builtinId": 26,
+      "params": "26,1962,0,1.0,1.0,1.0,0.0",
+      "version": 1,
+      "desc": "参数化效果 family=26 seed=1962 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.5,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2106,
+      "name": "山峦视差·夜色",
+      "cat": "场景",
+      "kind": "param",
+      "builtinId": 26,
+      "params": "26,2063,40,0.8,0.7,1.3,-0.25",
+      "version": 1,
+      "desc": "参数化效果 family=26 seed=2063 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.25,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2107,
+      "name": "山峦视差·浅色",
+      "cat": "场景",
+      "kind": "param",
+      "builtinId": 26,
+      "params": "26,2164,90,0.7,1.2,0.8,0.45",
+      "version": 1,
+      "desc": "参数化效果 family=26 seed=2164 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.95,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2108,
+      "name": "山峦视差·高饱和",
+      "cat": "场景",
+      "kind": "param",
+      "builtinId": 26,
+      "params": "26,2265,160,1.4,1.1,1.1,0.1",
+      "version": 1,
+      "desc": "参数化效果 family=26 seed=2265 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.6,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2109,
+      "name": "城市夜窗·原版",
+      "cat": "场景",
+      "kind": "param",
+      "builtinId": 27,
+      "params": "27,1999,0,1.0,1.0,1.0,0.0",
+      "version": 1,
+      "desc": "参数化效果 family=27 seed=1999 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.5,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2110,
+      "name": "城市夜窗·夜色",
+      "cat": "场景",
+      "kind": "param",
+      "builtinId": 27,
+      "params": "27,2100,40,0.8,0.7,1.3,-0.25",
+      "version": 1,
+      "desc": "参数化效果 family=27 seed=2100 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.25,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2111,
+      "name": "城市夜窗·浅色",
+      "cat": "场景",
+      "kind": "param",
+      "builtinId": 27,
+      "params": "27,2201,90,0.7,1.2,0.8,0.45",
+      "version": 1,
+      "desc": "参数化效果 family=27 seed=2201 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.95,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2112,
+      "name": "城市夜窗·高饱和",
+      "cat": "场景",
+      "kind": "param",
+      "builtinId": 27,
+      "params": "27,2302,160,1.4,1.1,1.1,0.1",
+      "version": 1,
+      "desc": "参数化效果 family=27 seed=2302 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.6,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2113,
+      "name": "烟花绽放·原版",
+      "cat": "场景",
+      "kind": "param",
+      "builtinId": 28,
+      "params": "28,2036,0,1.0,1.0,1.0,0.0",
+      "version": 1,
+      "desc": "参数化效果 family=28 seed=2036 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.5,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2114,
+      "name": "烟花绽放·夜色",
+      "cat": "场景",
+      "kind": "param",
+      "builtinId": 28,
+      "params": "28,2137,40,0.8,0.7,1.3,-0.25",
+      "version": 1,
+      "desc": "参数化效果 family=28 seed=2137 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.25,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2115,
+      "name": "烟花绽放·浅色",
+      "cat": "场景",
+      "kind": "param",
+      "builtinId": 28,
+      "params": "28,2238,90,0.7,1.2,0.8,0.45",
+      "version": 1,
+      "desc": "参数化效果 family=28 seed=2238 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.95,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2116,
+      "name": "烟花绽放·高饱和",
+      "cat": "场景",
+      "kind": "param",
+      "builtinId": 28,
+      "params": "28,2339,160,1.4,1.1,1.1,0.1",
+      "version": 1,
+      "desc": "参数化效果 family=28 seed=2339 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.6,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2117,
+      "name": "流星雨·原版",
+      "cat": "场景",
+      "kind": "param",
+      "builtinId": 29,
+      "params": "29,2073,0,1.0,1.0,1.0,0.0",
+      "version": 1,
+      "desc": "参数化效果 family=29 seed=2073 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.5,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2118,
+      "name": "流星雨·夜色",
+      "cat": "场景",
+      "kind": "param",
+      "builtinId": 29,
+      "params": "29,2174,40,0.8,0.7,1.3,-0.25",
+      "version": 1,
+      "desc": "参数化效果 family=29 seed=2174 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.25,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2119,
+      "name": "流星雨·浅色",
+      "cat": "场景",
+      "kind": "param",
+      "builtinId": 29,
+      "params": "29,2275,90,0.7,1.2,0.8,0.45",
+      "version": 1,
+      "desc": "参数化效果 family=29 seed=2275 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.95,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2120,
+      "name": "流星雨·高饱和",
+      "cat": "场景",
+      "kind": "param",
+      "builtinId": 29,
+      "params": "29,2376,160,1.4,1.1,1.1,0.1",
+      "version": 1,
+      "desc": "参数化效果 family=29 seed=2376 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.6,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2121,
+      "name": "轨道行星·原版",
+      "cat": "场景",
+      "kind": "param",
+      "builtinId": 30,
+      "params": "30,2110,0,1.0,1.0,1.0,0.0",
+      "version": 1,
+      "desc": "参数化效果 family=30 seed=2110 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.5,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2122,
+      "name": "轨道行星·夜色",
+      "cat": "场景",
+      "kind": "param",
+      "builtinId": 30,
+      "params": "30,2211,40,0.8,0.7,1.3,-0.25",
+      "version": 1,
+      "desc": "参数化效果 family=30 seed=2211 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.25,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2123,
+      "name": "轨道行星·浅色",
+      "cat": "场景",
+      "kind": "param",
+      "builtinId": 30,
+      "params": "30,2312,90,0.7,1.2,0.8,0.45",
+      "version": 1,
+      "desc": "参数化效果 family=30 seed=2312 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.95,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2124,
+      "name": "轨道行星·高饱和",
+      "cat": "场景",
+      "kind": "param",
+      "builtinId": 30,
+      "params": "30,2413,160,1.4,1.1,1.1,0.1",
+      "version": 1,
+      "desc": "参数化效果 family=30 seed=2413 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.6,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2125,
+      "name": "双螺旋·原版",
+      "cat": "纹理",
+      "kind": "param",
+      "builtinId": 31,
+      "params": "31,2147,0,1.0,1.0,1.0,0.0",
+      "version": 1,
+      "desc": "参数化效果 family=31 seed=2147 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.5,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2126,
+      "name": "双螺旋·夜色",
+      "cat": "纹理",
+      "kind": "param",
+      "builtinId": 31,
+      "params": "31,2248,40,0.8,0.7,1.3,-0.25",
+      "version": 1,
+      "desc": "参数化效果 family=31 seed=2248 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.25,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2127,
+      "name": "双螺旋·浅色",
+      "cat": "纹理",
+      "kind": "param",
+      "builtinId": 31,
+      "params": "31,2349,90,0.7,1.2,0.8,0.45",
+      "version": 1,
+      "desc": "参数化效果 family=31 seed=2349 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.95,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2128,
+      "name": "双螺旋·高饱和",
+      "cat": "纹理",
+      "kind": "param",
+      "builtinId": 31,
+      "params": "31,2450,160,1.4,1.1,1.1,0.1",
+      "version": 1,
+      "desc": "参数化效果 family=31 seed=2450 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.6,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2129,
+      "name": "心电波形·原版",
+      "cat": "频谱",
+      "kind": "param",
+      "builtinId": 32,
+      "params": "32,2184,0,1.0,1.0,1.0,0.0",
+      "version": 1,
+      "desc": "参数化效果 family=32 seed=2184 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.5,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2130,
+      "name": "心电波形·夜色",
+      "cat": "频谱",
+      "kind": "param",
+      "builtinId": 32,
+      "params": "32,2285,40,0.8,0.7,1.3,-0.25",
+      "version": 1,
+      "desc": "参数化效果 family=32 seed=2285 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.25,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2131,
+      "name": "心电波形·浅色",
+      "cat": "频谱",
+      "kind": "param",
+      "builtinId": 32,
+      "params": "32,2386,90,0.7,1.2,0.8,0.45",
+      "version": 1,
+      "desc": "参数化效果 family=32 seed=2386 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.95,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2132,
+      "name": "心电波形·高饱和",
+      "cat": "频谱",
+      "kind": "param",
+      "builtinId": 32,
+      "params": "32,2487,160,1.4,1.1,1.1,0.1",
+      "version": 1,
+      "desc": "参数化效果 family=32 seed=2487 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.6,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2133,
+      "name": "等距方块·原版",
+      "cat": "纹理",
+      "kind": "param",
+      "builtinId": 33,
+      "params": "33,2221,0,1.0,1.0,1.0,0.0",
+      "version": 1,
+      "desc": "参数化效果 family=33 seed=2221 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.5,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2134,
+      "name": "等距方块·夜色",
+      "cat": "纹理",
+      "kind": "param",
+      "builtinId": 33,
+      "params": "33,2322,40,0.8,0.7,1.3,-0.25",
+      "version": 1,
+      "desc": "参数化效果 family=33 seed=2322 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.25,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2135,
+      "name": "等距方块·浅色",
+      "cat": "纹理",
+      "kind": "param",
+      "builtinId": 33,
+      "params": "33,2423,90,0.7,1.2,0.8,0.45",
+      "version": 1,
+      "desc": "参数化效果 family=33 seed=2423 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.95,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2136,
+      "name": "等距方块·高饱和",
+      "cat": "纹理",
+      "kind": "param",
+      "builtinId": 33,
+      "params": "33,2524,160,1.4,1.1,1.1,0.1",
+      "version": 1,
+      "desc": "参数化效果 family=33 seed=2524 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.6,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2137,
+      "name": "花瓣万花筒·原版",
+      "cat": "氛围",
+      "kind": "param",
+      "builtinId": 34,
+      "params": "34,2258,0,1.0,1.0,1.0,0.0",
+      "version": 1,
+      "desc": "参数化效果 family=34 seed=2258 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.5,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2138,
+      "name": "花瓣万花筒·夜色",
+      "cat": "氛围",
+      "kind": "param",
+      "builtinId": 34,
+      "params": "34,2359,40,0.8,0.7,1.3,-0.25",
+      "version": 1,
+      "desc": "参数化效果 family=34 seed=2359 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.25,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2139,
+      "name": "花瓣万花筒·浅色",
+      "cat": "氛围",
+      "kind": "param",
+      "builtinId": 34,
+      "params": "34,2460,90,0.7,1.2,0.8,0.45",
+      "version": 1,
+      "desc": "参数化效果 family=34 seed=2460 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.95,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2140,
+      "name": "花瓣万花筒·高饱和",
+      "cat": "氛围",
+      "kind": "param",
+      "builtinId": 34,
+      "params": "34,2561,160,1.4,1.1,1.1,0.1",
+      "version": 1,
+      "desc": "参数化效果 family=34 seed=2561 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.6,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2141,
+      "name": "封面像素画·原版",
+      "cat": "封面处理",
+      "kind": "param",
+      "builtinId": 35,
+      "params": "35,2295,0,1.0,1.0,1.0,0.0",
+      "version": 1,
+      "desc": "参数化效果 family=35 seed=2295 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.5,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2142,
+      "name": "封面像素画·夜色",
+      "cat": "封面处理",
+      "kind": "param",
+      "builtinId": 35,
+      "params": "35,2396,40,0.8,0.7,1.3,-0.25",
+      "version": 1,
+      "desc": "参数化效果 family=35 seed=2396 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.25,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2143,
+      "name": "封面像素画·浅色",
+      "cat": "封面处理",
+      "kind": "param",
+      "builtinId": 35,
+      "params": "35,2497,90,0.7,1.2,0.8,0.45",
+      "version": 1,
+      "desc": "参数化效果 family=35 seed=2497 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.95,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2144,
+      "name": "封面像素画·高饱和",
+      "cat": "封面处理",
+      "kind": "param",
+      "builtinId": 35,
+      "params": "35,2598,160,1.4,1.1,1.1,0.1",
+      "version": 1,
+      "desc": "参数化效果 family=35 seed=2598 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.6,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2145,
+      "name": "封面半调·原版",
+      "cat": "封面处理",
+      "kind": "param",
+      "builtinId": 36,
+      "params": "36,2332,0,1.0,1.0,1.0,0.0",
+      "version": 1,
+      "desc": "参数化效果 family=36 seed=2332 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.5,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2146,
+      "name": "封面半调·夜色",
+      "cat": "封面处理",
+      "kind": "param",
+      "builtinId": 36,
+      "params": "36,2433,40,0.8,0.7,1.3,-0.25",
+      "version": 1,
+      "desc": "参数化效果 family=36 seed=2433 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.25,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2147,
+      "name": "封面半调·浅色",
+      "cat": "封面处理",
+      "kind": "param",
+      "builtinId": 36,
+      "params": "36,2534,90,0.7,1.2,0.8,0.45",
+      "version": 1,
+      "desc": "参数化效果 family=36 seed=2534 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.95,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2148,
+      "name": "封面半调·高饱和",
+      "cat": "封面处理",
+      "kind": "param",
+      "builtinId": 36,
+      "params": "36,2635,160,1.4,1.1,1.1,0.1",
+      "version": 1,
+      "desc": "参数化效果 family=36 seed=2635 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.6,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2149,
+      "name": "封面故障切片·原版",
+      "cat": "封面处理",
+      "kind": "param",
+      "builtinId": 37,
+      "params": "37,2369,0,1.0,1.0,1.0,0.0",
+      "version": 1,
+      "desc": "参数化效果 family=37 seed=2369 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.5,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2150,
+      "name": "封面故障切片·夜色",
+      "cat": "封面处理",
+      "kind": "param",
+      "builtinId": 37,
+      "params": "37,2470,40,0.8,0.7,1.3,-0.25",
+      "version": 1,
+      "desc": "参数化效果 family=37 seed=2470 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.25,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2151,
+      "name": "封面故障切片·浅色",
+      "cat": "封面处理",
+      "kind": "param",
+      "builtinId": 37,
+      "params": "37,2571,90,0.7,1.2,0.8,0.45",
+      "version": 1,
+      "desc": "参数化效果 family=37 seed=2571 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.95,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2152,
+      "name": "封面故障切片·高饱和",
+      "cat": "封面处理",
+      "kind": "param",
+      "builtinId": 37,
+      "params": "37,2672,160,1.4,1.1,1.1,0.1",
+      "version": 1,
+      "desc": "参数化效果 family=37 seed=2672 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.6,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2153,
+      "name": "封面扫描线·原版",
+      "cat": "封面处理",
+      "kind": "param",
+      "builtinId": 38,
+      "params": "38,2406,0,1.0,1.0,1.0,0.0",
+      "version": 1,
+      "desc": "参数化效果 family=38 seed=2406 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.5,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2154,
+      "name": "封面扫描线·夜色",
+      "cat": "封面处理",
+      "kind": "param",
+      "builtinId": 38,
+      "params": "38,2507,40,0.8,0.7,1.3,-0.25",
+      "version": 1,
+      "desc": "参数化效果 family=38 seed=2507 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.25,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2155,
+      "name": "封面扫描线·浅色",
+      "cat": "封面处理",
+      "kind": "param",
+      "builtinId": 38,
+      "params": "38,2608,90,0.7,1.2,0.8,0.45",
+      "version": 1,
+      "desc": "参数化效果 family=38 seed=2608 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.95,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2156,
+      "name": "封面扫描线·高饱和",
+      "cat": "封面处理",
+      "kind": "param",
+      "builtinId": 38,
+      "params": "38,2709,160,1.4,1.1,1.1,0.1",
+      "version": 1,
+      "desc": "参数化效果 family=38 seed=2709 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.6,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2157,
+      "name": "水墨团晕·原版",
+      "cat": "高级感",
+      "kind": "param",
+      "builtinId": 39,
+      "params": "39,2443,0,1.0,1.0,1.0,0.0",
+      "version": 1,
+      "desc": "参数化效果 family=39 seed=2443 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.5,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2158,
+      "name": "水墨团晕·夜色",
+      "cat": "高级感",
+      "kind": "param",
+      "builtinId": 39,
+      "params": "39,2544,40,0.8,0.7,1.3,-0.25",
+      "version": 1,
+      "desc": "参数化效果 family=39 seed=2544 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.25,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2159,
+      "name": "水墨团晕·浅色",
+      "cat": "高级感",
+      "kind": "param",
+      "builtinId": 39,
+      "params": "39,2645,90,0.7,1.2,0.8,0.45",
+      "version": 1,
+      "desc": "参数化效果 family=39 seed=2645 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.95,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2160,
+      "name": "水墨团晕·高饱和",
+      "cat": "高级感",
+      "kind": "param",
+      "builtinId": 39,
+      "params": "39,2746,160,1.4,1.1,1.1,0.1",
+      "version": 1,
+      "desc": "参数化效果 family=39 seed=2746 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.6,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2161,
+      "name": "焦散光网·原版",
+      "cat": "高级感",
+      "kind": "param",
+      "builtinId": 40,
+      "params": "40,2480,0,1.0,1.0,1.0,0.0",
+      "version": 1,
+      "desc": "参数化效果 family=40 seed=2480 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.5,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2162,
+      "name": "焦散光网·夜色",
+      "cat": "高级感",
+      "kind": "param",
+      "builtinId": 40,
+      "params": "40,2581,40,0.8,0.7,1.3,-0.25",
+      "version": 1,
+      "desc": "参数化效果 family=40 seed=2581 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.25,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2163,
+      "name": "焦散光网·浅色",
+      "cat": "高级感",
+      "kind": "param",
+      "builtinId": 40,
+      "params": "40,2682,90,0.7,1.2,0.8,0.45",
+      "version": 1,
+      "desc": "参数化效果 family=40 seed=2682 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.95,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2164,
+      "name": "焦散光网·高饱和",
+      "cat": "高级感",
+      "kind": "param",
+      "builtinId": 40,
+      "params": "40,2783,160,1.4,1.1,1.1,0.1",
+      "version": 1,
+      "desc": "参数化效果 family=40 seed=2783 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.6,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2165,
+      "name": "星云团·原版",
+      "cat": "场景",
+      "kind": "param",
+      "builtinId": 41,
+      "params": "41,2517,0,1.0,1.0,1.0,0.0",
+      "version": 1,
+      "desc": "参数化效果 family=41 seed=2517 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.5,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2166,
+      "name": "星云团·夜色",
+      "cat": "场景",
+      "kind": "param",
+      "builtinId": 41,
+      "params": "41,2618,40,0.8,0.7,1.3,-0.25",
+      "version": 1,
+      "desc": "参数化效果 family=41 seed=2618 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.25,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2167,
+      "name": "星云团·浅色",
+      "cat": "场景",
+      "kind": "param",
+      "builtinId": 41,
+      "params": "41,2719,90,0.7,1.2,0.8,0.45",
+      "version": 1,
+      "desc": "参数化效果 family=41 seed=2719 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.95,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2168,
+      "name": "星云团·高饱和",
+      "cat": "场景",
+      "kind": "param",
+      "builtinId": 41,
+      "params": "41,2820,160,1.4,1.1,1.1,0.1",
+      "version": 1,
+      "desc": "参数化效果 family=41 seed=2820 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.6,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2169,
+      "name": "网格渐变团·原版",
+      "cat": "高级感",
+      "kind": "param",
+      "builtinId": 42,
+      "params": "42,2554,0,1.0,1.0,1.0,0.0",
+      "version": 1,
+      "desc": "参数化效果 family=42 seed=2554 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.5,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2170,
+      "name": "网格渐变团·夜色",
+      "cat": "高级感",
+      "kind": "param",
+      "builtinId": 42,
+      "params": "42,2655,40,0.8,0.7,1.3,-0.25",
+      "version": 1,
+      "desc": "参数化效果 family=42 seed=2655 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.25,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2171,
+      "name": "网格渐变团·浅色",
+      "cat": "高级感",
+      "kind": "param",
+      "builtinId": 42,
+      "params": "42,2756,90,0.7,1.2,0.8,0.45",
+      "version": 1,
+      "desc": "参数化效果 family=42 seed=2756 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.95,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2172,
+      "name": "网格渐变团·高饱和",
+      "cat": "高级感",
+      "kind": "param",
+      "builtinId": 42,
+      "params": "42,2857,160,1.4,1.1,1.1,0.1",
+      "version": 1,
+      "desc": "参数化效果 family=42 seed=2857 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.6,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2173,
+      "name": "玻璃竖条·原版",
+      "cat": "高级感",
+      "kind": "param",
+      "builtinId": 43,
+      "params": "43,2591,0,1.0,1.0,1.0,0.0",
+      "version": 1,
+      "desc": "参数化效果 family=43 seed=2591 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.5,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2174,
+      "name": "玻璃竖条·夜色",
+      "cat": "高级感",
+      "kind": "param",
+      "builtinId": 43,
+      "params": "43,2692,40,0.8,0.7,1.3,-0.25",
+      "version": 1,
+      "desc": "参数化效果 family=43 seed=2692 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.25,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2175,
+      "name": "玻璃竖条·浅色",
+      "cat": "高级感",
+      "kind": "param",
+      "builtinId": 43,
+      "params": "43,2793,90,0.7,1.2,0.8,0.45",
+      "version": 1,
+      "desc": "参数化效果 family=43 seed=2793 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.95,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2176,
+      "name": "玻璃竖条·高饱和",
+      "cat": "高级感",
+      "kind": "param",
+      "builtinId": 43,
+      "params": "43,2894,160,1.4,1.1,1.1,0.1",
+      "version": 1,
+      "desc": "参数化效果 family=43 seed=2894 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.6,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2177,
+      "name": "黑胶纹路·原版",
+      "cat": "场景",
+      "kind": "param",
+      "builtinId": 44,
+      "params": "44,2628,0,1.0,1.0,1.0,0.0",
+      "version": 1,
+      "desc": "参数化效果 family=44 seed=2628 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.5,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2178,
+      "name": "黑胶纹路·夜色",
+      "cat": "场景",
+      "kind": "param",
+      "builtinId": 44,
+      "params": "44,2729,40,0.8,0.7,1.3,-0.25",
+      "version": 1,
+      "desc": "参数化效果 family=44 seed=2729 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.25,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2179,
+      "name": "黑胶纹路·浅色",
+      "cat": "场景",
+      "kind": "param",
+      "builtinId": 44,
+      "params": "44,2830,90,0.7,1.2,0.8,0.45",
+      "version": 1,
+      "desc": "参数化效果 family=44 seed=2830 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.95,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2180,
+      "name": "黑胶纹路·高饱和",
+      "cat": "场景",
+      "kind": "param",
+      "builtinId": 44,
+      "params": "44,2931,160,1.4,1.1,1.1,0.1",
+      "version": 1,
+      "desc": "参数化效果 family=44 seed=2931 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.6,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2181,
+      "name": "磁带双轮·原版",
+      "cat": "复古",
+      "kind": "param",
+      "builtinId": 45,
+      "params": "45,2665,0,1.0,1.0,1.0,0.0",
+      "version": 1,
+      "desc": "参数化效果 family=45 seed=2665 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.5,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2182,
+      "name": "磁带双轮·夜色",
+      "cat": "复古",
+      "kind": "param",
+      "builtinId": 45,
+      "params": "45,2766,40,0.8,0.7,1.3,-0.25",
+      "version": 1,
+      "desc": "参数化效果 family=45 seed=2766 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.25,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2183,
+      "name": "磁带双轮·浅色",
+      "cat": "复古",
+      "kind": "param",
+      "builtinId": 45,
+      "params": "45,2867,90,0.7,1.2,0.8,0.45",
+      "version": 1,
+      "desc": "参数化效果 family=45 seed=2867 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.95,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2184,
+      "name": "磁带双轮·高饱和",
+      "cat": "复古",
+      "kind": "param",
+      "builtinId": 45,
+      "params": "45,2968,160,1.4,1.1,1.1,0.1",
+      "version": 1,
+      "desc": "参数化效果 family=45 seed=2968 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.6,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2185,
+      "name": "电视雪花·原版",
+      "cat": "复古",
+      "kind": "param",
+      "builtinId": 46,
+      "params": "46,2702,0,1.0,1.0,1.0,0.0",
+      "version": 1,
+      "desc": "参数化效果 family=46 seed=2702 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.5,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2186,
+      "name": "电视雪花·夜色",
+      "cat": "复古",
+      "kind": "param",
+      "builtinId": 46,
+      "params": "46,2803,40,0.8,0.7,1.3,-0.25",
+      "version": 1,
+      "desc": "参数化效果 family=46 seed=2803 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.25,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2187,
+      "name": "电视雪花·浅色",
+      "cat": "复古",
+      "kind": "param",
+      "builtinId": 46,
+      "params": "46,2904,90,0.7,1.2,0.8,0.45",
+      "version": 1,
+      "desc": "参数化效果 family=46 seed=2904 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.95,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2188,
+      "name": "电视雪花·高饱和",
+      "cat": "复古",
+      "kind": "param",
+      "builtinId": 46,
+      "params": "46,3005,160,1.4,1.1,1.1,0.1",
+      "version": 1,
+      "desc": "参数化效果 family=46 seed=3005 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.6,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2189,
+      "name": "封面抖动点·原版",
+      "cat": "封面处理",
+      "kind": "param",
+      "builtinId": 47,
+      "params": "47,2739,0,1.0,1.0,1.0,0.0",
+      "version": 1,
+      "desc": "参数化效果 family=47 seed=2739 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.5,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2190,
+      "name": "封面抖动点·夜色",
+      "cat": "封面处理",
+      "kind": "param",
+      "builtinId": 47,
+      "params": "47,2840,40,0.8,0.7,1.3,-0.25",
+      "version": 1,
+      "desc": "参数化效果 family=47 seed=2840 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.25,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2191,
+      "name": "封面抖动点·浅色",
+      "cat": "封面处理",
+      "kind": "param",
+      "builtinId": 47,
+      "params": "47,2941,90,0.7,1.2,0.8,0.45",
+      "version": 1,
+      "desc": "参数化效果 family=47 seed=2941 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.95,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2192,
+      "name": "封面抖动点·高饱和",
+      "cat": "封面处理",
+      "kind": "param",
+      "builtinId": 47,
+      "params": "47,3042,160,1.4,1.1,1.1,0.1",
+      "version": 1,
+      "desc": "参数化效果 family=47 seed=3042 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.6,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2193,
+      "name": "封面色阶带·原版",
+      "cat": "封面处理",
+      "kind": "param",
+      "builtinId": 48,
+      "params": "48,2776,0,1.0,1.0,1.0,0.0",
+      "version": 1,
+      "desc": "参数化效果 family=48 seed=2776 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.5,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2194,
+      "name": "封面色阶带·夜色",
+      "cat": "封面处理",
+      "kind": "param",
+      "builtinId": 48,
+      "params": "48,2877,40,0.8,0.7,1.3,-0.25",
+      "version": 1,
+      "desc": "参数化效果 family=48 seed=2877 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.25,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2195,
+      "name": "封面色阶带·浅色",
+      "cat": "封面处理",
+      "kind": "param",
+      "builtinId": 48,
+      "params": "48,2978,90,0.7,1.2,0.8,0.45",
+      "version": 1,
+      "desc": "参数化效果 family=48 seed=2978 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.95,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2196,
+      "name": "封面色阶带·高饱和",
+      "cat": "封面处理",
+      "kind": "param",
+      "builtinId": 48,
+      "params": "48,3079,160,1.4,1.1,1.1,0.1",
+      "version": 1,
+      "desc": "参数化效果 family=48 seed=3079 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.6,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2197,
+      "name": "封面亮点阵·原版",
+      "cat": "封面处理",
+      "kind": "param",
+      "builtinId": 49,
+      "params": "49,2813,0,1.0,1.0,1.0,0.0",
+      "version": 1,
+      "desc": "参数化效果 family=49 seed=2813 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.5,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2198,
+      "name": "封面亮点阵·夜色",
+      "cat": "封面处理",
+      "kind": "param",
+      "builtinId": 49,
+      "params": "49,2914,40,0.8,0.7,1.3,-0.25",
+      "version": 1,
+      "desc": "参数化效果 family=49 seed=2914 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.25,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2199,
+      "name": "封面亮点阵·浅色",
+      "cat": "封面处理",
+      "kind": "param",
+      "builtinId": 49,
+      "params": "49,3015,90,0.7,1.2,0.8,0.45",
+      "version": 1,
+      "desc": "参数化效果 family=49 seed=3015 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.95,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2200,
+      "name": "封面亮点阵·高饱和",
+      "cat": "封面处理",
+      "kind": "param",
+      "builtinId": 49,
+      "params": "49,3116,160,1.4,1.1,1.1,0.1",
+      "version": 1,
+      "desc": "参数化效果 family=49 seed=3116 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.6,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2201,
+      "name": "流体色团·原版",
+      "cat": "高级感",
+      "kind": "param",
+      "builtinId": 50,
+      "params": "50,2850,0,1.0,1.0,1.0,0.0",
+      "version": 1,
+      "desc": "参数化效果 family=50 seed=2850 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.5,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2202,
+      "name": "流体色团·夜色",
+      "cat": "高级感",
+      "kind": "param",
+      "builtinId": 50,
+      "params": "50,2951,40,0.8,0.7,1.3,-0.25",
+      "version": 1,
+      "desc": "参数化效果 family=50 seed=2951 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.25,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2203,
+      "name": "流体色团·浅色",
+      "cat": "高级感",
+      "kind": "param",
+      "builtinId": 50,
+      "params": "50,3052,90,0.7,1.2,0.8,0.45",
+      "version": 1,
+      "desc": "参数化效果 family=50 seed=3052 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.95,
+      "satPref": 0.6,
+      "complexity": 0.4
+    },
+    {
+      "id": 2204,
+      "name": "流体色团·高饱和",
+      "cat": "高级感",
+      "kind": "param",
+      "builtinId": 50,
+      "params": "50,3153,160,1.4,1.1,1.1,0.1",
+      "version": 1,
+      "desc": "参数化效果 family=50 seed=3153 · 热更新下发",
+      "fitKinds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lightPref": 0.6,
+      "satPref": 0.6,
+      "complexity": 0.4
     }
   ],
   "segments": {
     "templates": 1,
-    "effects": 1,
+    "effects": 2,
     "announcements": 3,
     "ui": 1
   },
@@ -715,5 +4591,5 @@
     "introCardSec": 3,
     "watermark": "@hANDs_dB"
   },
-  "checksum": "32dbd46cf1a157850493a73b83cd6fe49aae6483c1d1e42b562dda4a09a02972"
+  "checksum": "8cc947e46a677f0d65989721745277820c33f0530c1069e027733571b7879828"
 }
