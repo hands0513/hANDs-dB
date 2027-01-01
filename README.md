@@ -40,7 +40,6 @@
 - **Remotion**：程序化逐帧渲染视频的思路（本项目为 Kotlin 原生 + MediaCodec 离线逐帧导出）。
 - **220 个动画 / shader 仓库调研**：背景效果的原理参考，234 条效果全部自研实现（AGSL RuntimeShader + Canvas 降级），GPL / AGPL / 非商用项目只借原理。
 - **歌词视频类产品**：Kirakara、MiliKara、LyricCinema、L1MV、Folia、Versecraft、coverbeat——版式与交互灵感，区别是本项目链接驱动。
-- **抖音 Zy0701” 的版式风格**：深蓝夜幕 / 夜海 dB / 紫夜卡片等模板的骨架参考，只学风格规格，不抄素材与文案。
 - **美感规则**：提炼自 Hallmark、UI UX Pro Max、Minimalist UI、UI System Discipline 等 skill，喂给 AI 统筹与质检。
 
 ## 构建
