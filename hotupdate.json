@@ -1,5 +1,5 @@
 {
-  "hotVersion": 21,
+  "hotVersion": 22,
   "announcement": "更新已开启：小组件云端下发，不用重装；大版本在 设置→关于→更新 里直接下载安装。",
   "notes": [
     "0.1.5.14 替换版：背景不单开一级分栏，嵌进「3 · 版式」作二级分栏（版式/背景），背景内再分 效果素材/AI 背景/取色与参数，生成与 AI MV 一致",
@@ -132,6 +132,13 @@
     }
   ],
   "announcements": [
+    {
+      "id": "2027-01-01-popup-test-1736",
+      "title": "弹窗测试",
+      "body": "看到这个弹窗，说明弹窗公告通了。背景二级分栏、片头非线性衔接已上线。",
+      "time": "2027-01-01",
+      "popup": true
+    },
     {
       "id": "2027-01-01-popup-01514",
       "title": "hANDs#dB 更新啦",
@@ -698,7 +705,7 @@
   "segments": {
     "templates": 1,
     "effects": 1,
-    "announcements": 2,
+    "announcements": 3,
     "ui": 1
   },
   "ui": {
@@ -708,5 +715,5 @@
     "introCardSec": 3,
     "watermark": "@hANDs_dB"
   },
-  "checksum": "0c4d1e1388a527af6a729e9fdab5376a2053e0b8c68b59a60839ced6f21ef634"
+  "checksum": "32dbd46cf1a157850493a73b83cd6fe49aae6483c1d1e42b562dda4a09a02972"
 }
