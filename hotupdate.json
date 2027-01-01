@@ -1,10 +1,9 @@
 {
-  "hotVersion": 27,
+  "hotVersion": 28,
   "announcement": "更新已开启：小组件云端下发，不用重装；大版本在 设置→关于→更新 里直接下载安装。",
   "notes": [
-    "0.1.5.18 安卓先行：片头修乱——整层不透明统一原地交叉渐隐，主画面不透出来多层重叠；卡片/歌名/歌手层级清楚",
-    "布局修压盖：预览固定在滚动区上方不压标题，底部留白避开底栏",
-    "含 0.1.5.17 全部内容；默认值不变，音频只走本地上传"
+    "0.1.5.26：搜索下载上线，8 家音源并发搜索",
+    "歌单导入，封面自动抓取"
   ],
   "schemes": [
     {
@@ -24,12 +23,12 @@
     "inspirationDice": true
   },
   "apk": {
-    "versionCode": 36,
-    "versionName": "0.1.5.18",
-    "url": "https://github.com/hands0513/hANDs-dB/releases/download/v0.1.5.18/hANDs-dB-v0.1.5.18.apk",
-    "size": 47937395,
-    "sha256": "934ab5c477d5b0265b6a986988140b2f08355bbaa5d8daa52884931f4d5206ec",
-    "notes": "片头修乱整层渐隐/布局修压盖"
+    "versionCode": 44,
+    "versionName": "0.1.5.26",
+    "url": "https://github.com/hands0513/hANDs-dB/releases/download/v0.1.5.26/hANDs-dB-v0.1.5.26-mdl.apk",
+    "size": 45339725,
+    "sha256": "bab5df0279b4a16ba10360cf4c46cb0bc7da9c6aa16c2648d8f19467826a97ca",
+    "notes": "搜索下载上线"
   },
   "desktop": {
     "versionName": "0.1.5.8",
@@ -131,6 +130,13 @@
     }
   ],
   "announcements": [
+    {
+      "id": "2027-01-01-popup-01526",
+      "title": "更新啦",
+      "body": "搜索下载上线：8 家音源并发搜索，歌单导入，封面自动抓取。点检查更新升级。",
+      "time": "2027-01-01",
+      "popup": true
+    },
     {
       "id": "2027-01-01-popup-test-1736",
       "title": "弹窗测试",
@@ -4580,7 +4586,7 @@
   "segments": {
     "templates": 1,
     "effects": 2,
-    "announcements": 3,
+    "announcements": 4,
     "ui": 2
   },
   "ui": {
@@ -4591,5 +4597,5 @@
     "watermark": "@hANDs_dB",
     "defaultBgCat": "推荐"
   },
-  "checksum": "08b89f61717f380c993f93cd2562010f0eac0c997e25322c2d1576ce9f648895"
+  "checksum": "1fa9780420f598de246cbb9b185e4dd77a032271c0cca520c6ca79937b5595ca"
 }
