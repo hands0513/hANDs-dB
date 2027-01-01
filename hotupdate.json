@@ -1,10 +1,10 @@
 {
-  "hotVersion": 25,
+  "hotVersion": 26,
   "announcement": "更新已开启：小组件云端下发，不用重装；大版本在 设置→关于→更新 里直接下载安装。",
   "notes": [
-    "0.1.5.16 安卓先行：片头衔接定版原地渐隐（元素不位移不 morph，透明度顺滑渐隐到主画面）",
-    "片头去掉 BPM 显示，换成歌手名",
-    "含 0.1.5.15 全部内容（素材库 234 条）；默认值不变，音频只走本地上传"
+    "0.1.5.17 安卓先行：背景 234 条按分类二级栏切换（推荐/精品/复古/场景/氛围/频谱/高级感/纹理/封面处理），不再平铺",
+    "版式只管骨架模板：背景项从版式模板列表移除，只在「3 · 版式 → 背景 → 效果素材」分类二级栏选",
+    "含 0.1.5.16 全部内容（片头原地渐隐/片头歌手名）；默认值不变，音频只走本地上传"
   ],
   "schemes": [
     {
@@ -24,12 +24,12 @@
     "inspirationDice": true
   },
   "apk": {
-    "versionCode": 34,
-    "versionName": "0.1.5.16",
-    "url": "https://github.com/hands0513/hANDs-dB/releases/download/v0.1.5.16/hANDs-dB-v0.1.5.16.apk",
-    "size": 47933299,
-    "sha256": "f7773a88c6602052f156599a01e241d698926b55bac4b78d2ad8e295c55a8aea",
-    "notes": "片头原地渐隐/片头BPM换歌手"
+    "versionCode": 35,
+    "versionName": "0.1.5.17",
+    "url": "https://github.com/hands0513/hANDs-dB/releases/download/v0.1.5.17/hANDs-dB-v0.1.5.17.apk",
+    "size": 47937395,
+    "sha256": "a949b4a765fed31a57313b545cfca0d3e70a78f3b6b265b41f940942c0a6f68e",
+    "notes": "背景分类二级栏别平铺/版式去掉背景项"
   },
   "desktop": {
     "versionName": "0.1.5.8",
@@ -4581,14 +4581,15 @@
     "templates": 1,
     "effects": 2,
     "announcements": 3,
-    "ui": 1
+    "ui": 2
   },
   "ui": {
     "defaultLayoutSubTab": 0,
     "defaultBgSubTab": 0,
     "bgEffectDefaultOn": false,
     "introCardSec": 3,
-    "watermark": "@hANDs_dB"
+    "watermark": "@hANDs_dB",
+    "defaultBgCat": "推荐"
   },
-  "checksum": "1b04c717712d051cfe949a446f0e08aff7337d512195762d419284dec23b83b1"
+  "checksum": "af4467dd564f8095b5ce3dbc6eed531968bdf68f4755586b2ab90b559c04f18a"
 }

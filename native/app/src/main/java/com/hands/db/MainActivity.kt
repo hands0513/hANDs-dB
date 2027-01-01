@@ -348,6 +348,7 @@ class MainActivity : Activity() {
     private var aiBgMode = 0; private var aiBgTier = 0; private var aiBgCancelled = false; private var coverStyleIdx = 0; private var aiVision = true; private var aiQc = true; private var aiWriteShader = false; private var aiSummary = ""
     private var layoutSubTab = 0 // 3·版式 二级分栏: 0版式 1背景
     private var bgSubTab = 0 // 背景二级内切换: 0效果素材 1AI背景 2取色与参数
+    private var bgCatTab = "推荐" // 效果素材分类二级栏: 推荐/精品/复古/场景/氛围/频谱/高级感/纹理/封面处理
     private var commDice: IntArray? = null // template, spectrum, font, aspect
     private val commSyncRunnable = object : Runnable {
         override fun run() {
@@ -936,22 +937,9 @@ class MainActivity : Activity() {
                     }
                 }
             }
-            // 200+ 效果模板直接进版式模板列表 (热更新下发, 内置兜底, 不走社区)
-            val lib = animLibraryAll()
-            box.addView(fieldLabel("效果模板 · ${lib.size} 条（点选套用为背景）"))
-            for ((cat, items) in lib.groupBy { it.cat }) {
-                box.addView(fieldLabel(cat))
-                for (entry in items) {
-                    paints += pickerRow(box, "✦", entry.name,
-                        { style.bgShader && style.shaderChoice == entry.id }) {
-                        if (style.bgShader && style.shaderChoice == entry.id) return@pickerRow
-                        Haptics.selection(this@MainActivity)
-                        style = style.copy(bgShader = true, shaderChoice = entry.id)
-                        saveSettings(); entryValue.text = entry.name
-                        paints.forEach { it() }; transitionPreview()
-                    }
-                }
-            }
+            // 0.1.5.17: 版式只管骨架模板, 背景项不在版式二级栏里出现;
+            // 234 条背景效果只在「3 · 版式 → 背景 → 效果素材」分类二级栏选。
+            box.addView(tv("背景效果不在这里选：去「3 · 版式 → 背景 → 效果素材」，按分类二级栏挑（共 ${animLibraryAll().size} 条）。这里只选骨架模板。", 12.5f, a = 140))
         }
     }
     private var footageLoadingKey = ""
@@ -1553,6 +1541,72 @@ class MainActivity : Activity() {
             shaderGrain = d.grain.toFloat(), shaderIntensity = d.intensity.toFloat(), bgShader = true)
         saveSettings(); transitionPreview()
     }
+    /** 效果素材分类二级栏 (0.1.5.17): 234 条按分类切换, 不平铺。
+     *  横向可滑 chips (分类+条数), 选中态颜色非线性过渡 + 轻微 overshoot,
+     *  切换只换下方列表容器 (原地动画), 不重建整页。 */
+    private val bgCatOrder = listOf("推荐", "精品", "复古", "场景", "氛围", "频谱", "高级感", "纹理", "封面处理", "封面卡")
+    private fun bgCatChips(parent: LinearLayout, cats: List<Pair<String, Int>>,
+                           selected: () -> String, onPick: (String) -> Unit) {
+        val chipRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val chips = mutableListOf<Pair<String, TextView>>()
+        fun paintChips(animate: Boolean) {
+            for ((cat, chip) in chips) {
+                val sel = cat == selected()
+                val bgTo = if (sel) (if (dark) Color.WHITE else Color.rgb(28, 28, 30))
+                    else (if (dark) Color.rgb(38, 38, 38) else Color.rgb(240, 240, 242))
+                val fgTo = if (sel) (if (dark) Color.BLACK else Color.WHITE) else alpha(textC, 170)
+                if (animate) {
+                    val bgFrom = if (!sel) (if (dark) Color.WHITE else Color.rgb(28, 28, 30))
+                        else (if (dark) Color.rgb(38, 38, 38) else Color.rgb(240, 240, 242))
+                    val fgFrom = if (!sel) (if (dark) Color.BLACK else Color.WHITE) else alpha(textC, 170)
+                    ValueAnimator.ofFloat(0f, 1f).apply {
+                        duration = 300; interpolator = DecelerateInterpolator(1.6f)
+                        addUpdateListener {
+                            val t = it.animatedValue as Float
+                            chip.background = glass(mixColor(bgFrom, bgTo, t), 20)
+                            chip.setTextColor(mixColor(fgFrom, fgTo, t))
+                        }; start()
+                    }
+                } else { chip.background = glass(bgTo, 20); chip.setTextColor(fgTo) }
+            }
+        }
+        val scroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6); bottomMargin = dp(4) }
+            addView(chipRow)
+        }
+        for ((cat, count) in cats) {
+            val chip = tv("$cat $count", 14f, true).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(16), dp(9), dp(16), dp(9))
+                contentDescription = "背景分类 $cat"
+                layoutParams = LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(8) }
+            }
+            pressAnim(chip)
+            chip.setOnClickListener {
+                if (cat == selected()) return@setOnClickListener
+                haptic()
+                chip.animate().scaleX(1.07f).scaleY(1.07f).setDuration(150)
+                    .setInterpolator(OvershootInterpolator(1.6f))
+                    .withEndAction {
+                        chip.animate().scaleX(1f).scaleY(1f).setDuration(220)
+                            .setInterpolator(OvershootInterpolator(1.2f)).start()
+                    }.start()
+                onPick(cat); paintChips(animate = true)
+                scroll.post { scroll.smoothScrollTo(max(0, chip.left - dp(24)), 0) }
+            }
+            chips.add(cat to chip); chipRow.addView(chip)
+        }
+        paintChips(animate = false)
+        parent.addView(scroll)
+        // 恢复上次分类时把选中 chip 滚进可视区
+        scroll.post {
+            chips.firstOrNull { it.first == selected() }?.second?.let {
+                scroll.scrollTo(max(0, it.left - dp(24)), 0)
+            }
+        }
+    }
     /** 背景二级分栏 (0.1.5.14 替换版): 不单开一级分栏, 背景嵌在「3 · 版式」
      *  里作二级切换 (版式 / 背景), 背景内再分 效果素材 / AI 背景 / 取色与参数。
      *  生成页与 AI MV 页共用 tabGenerate, 结构一致; 底栏六栏不动。 */
@@ -1639,17 +1693,53 @@ class MainActivity : Activity() {
                     style = style.copy(bgShader = it); saveSettings(); transitionPreview()
                     status(if (it) "背景效果已开启：按封面适合度自动选效，叠加在当前模板上" else "背景效果已关，用模板自带背景")
                 }
-                c.addView(tv(shaderDecisionText(), 12.5f, a = 160))
-                c.addView(fieldLabel("动画素材库（${animLibraryAll().size} 条 · 按封面适合度排序）"))
-                c.addView(tv("点任意一条套用为背景效果，模板骨架不变；换歌换封面自动重排。", 12f, a = 140))
-                animLibraryRanked(song).forEachIndexed { i, (entry, score) ->
-                    c.addView(smallBtn((if (i == 0) "★推荐 " else "") + "${entry.name} · 适合度 $score" +
-                            if (style.bgShader && style.shaderChoice == entry.id) " · 使用中" else "") {
-                        style = style.copy(shaderChoice = entry.id, bgShader = true)
-                        saveSettings(); buildUi(); transitionPreview()
-                        status("已套用背景「${entry.name}」（适合度 $score）：${entry.desc}")
-                    })
+                val infoTv = tv(shaderDecisionText(), 12.5f, a = 160); c.addView(infoTv)
+                // 0.1.5.17: 234 条按分类二级栏切换, 不平铺一长列。
+                // 推荐 = 适合度前 30; 其余分类类内按适合度排序。换歌换封面自动重排。
+                val ranked = animLibraryRanked(song)
+                val byCat = ranked.groupBy { it.first.cat }
+                val cats = bgCatOrder.filter { it == "推荐" || byCat.containsKey(it) } +
+                    byCat.keys.filter { it !in bgCatOrder }
+                if (bgCatTab !in cats) bgCatTab = "推荐"
+                c.addView(fieldLabel("动画素材库（${ranked.size} 条 · 分类二级栏）"))
+                c.addView(tv("点分类切换，只看这一类；点任意一条套用为背景效果，模板骨架不变。", 12f, a = 140))
+                val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                fun fillBgList(animate: Boolean) {
+                    listBox.removeAllViews()
+                    val items = if (bgCatTab == "推荐") ranked.take(30) else byCat[bgCatTab].orEmpty()
+                    listBox.addView(tv(if (bgCatTab == "推荐") "推荐 · 适合度前 ${items.size} 条"
+                        else "$bgCatTab · ${items.size} 条（类内按适合度排序）", 12.5f, a = 150))
+                    val btns = mutableListOf<Triple<Button, AnimEntry, Int>>()
+                    fun paintBtns() {
+                        for ((b, entry, score) in btns) b.text =
+                            (if (ranked.firstOrNull()?.first?.id == entry.id) "★推荐 " else "") +
+                            "${entry.name} · 适合度 $score" +
+                            if (style.bgShader && style.shaderChoice == entry.id) " · 使用中" else ""
+                    }
+                    for ((entry, score) in items) {
+                        val b = smallBtn("") {
+                            if (style.bgShader && style.shaderChoice == entry.id) return@smallBtn
+                            style = style.copy(shaderChoice = entry.id, bgShader = true)
+                            saveSettings(); paintBtns(); infoTv.text = shaderDecisionText()
+                            transitionPreview()
+                            status("已套用背景「${entry.name}」（适合度 $score）：${entry.desc}")
+                        }
+                        b.layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
+                        btns.add(Triple(b, entry, score)); listBox.addView(b)
+                    }
+                    paintBtns()
+                    if (animate) {
+                        listBox.alpha = 0f; listBox.translationY = dp(14).toFloat()
+                        listBox.animate().alpha(1f).translationY(0f).setDuration(320)
+                            .setInterpolator(DecelerateInterpolator(1.8f)).start()
+                    }
                 }
+                bgCatChips(c, cats.map { cat ->
+                    cat to if (cat == "推荐") min(30, ranked.size) else byCat[cat]?.size ?: 0
+                }, { bgCatTab }) { cat ->
+                    bgCatTab = cat; saveSettings(); fillBgList(animate = true)
+                }
+                c.addView(listBox); fillBgList(animate = false)
             }
         }
     }
@@ -1712,7 +1802,7 @@ class MainActivity : Activity() {
             .putFloat("shaderSpeed", style.shaderSpeed).putFloat("shaderGrain", style.shaderGrain)
             .putFloat("shaderIntensity", style.shaderIntensity)
             .putBoolean("autoCoverColor", style.autoCoverColor).putFloat("coverColorStrength", style.coverColorStrength)
-            .putInt("layoutSubTab", layoutSubTab).putInt("bgSubTab", bgSubTab).putInt("aiBgMode", aiBgMode).putInt("aiBgTier", aiBgTier).putInt("fontFamily", style.fontFamily).putString("footageStyle", style.footageStyle)
+            .putInt("layoutSubTab", layoutSubTab).putInt("bgSubTab", bgSubTab).putString("bgCatTab", bgCatTab).putInt("aiBgMode", aiBgMode).putInt("aiBgTier", aiBgTier).putInt("fontFamily", style.fontFamily).putString("footageStyle", style.footageStyle)
             .putInt("spectrumStyle", style.spectrumStyle).putInt("footageTransition", style.footageTransition).putBoolean("footageSingle", style.footageSingle)
             .putBoolean("previewAutoplay", previewAutoplay).putBoolean("previewSticky", previewSticky)
             .putBoolean("showTrans", style.showTrans).putBoolean("showSpectrum", style.showSpectrum)
@@ -1745,6 +1835,7 @@ class MainActivity : Activity() {
             hapticsOn = sp.getBoolean("hapticsOn", true); hapticIntensity = sp.getFloat("hapticIntensity", 1f)
             previewAutoplay = sp.getBoolean("previewAutoplay", true); previewSticky = sp.getBoolean("previewSticky", true)
             layoutSubTab = sp.getInt("layoutSubTab", HotUpdate.uiInt("defaultLayoutSubTab", 0)).coerceIn(0,1); bgSubTab = sp.getInt("bgSubTab", HotUpdate.uiInt("defaultBgSubTab", 0)).coerceIn(0,2)
+            bgCatTab = sp.getString("bgCatTab", null) ?: HotUpdate.uiString("defaultBgCat", "推荐")
             aiBgMode = sp.getInt("aiBgMode", 0).coerceIn(0,2); aiBgTier = sp.getInt("aiBgTier", 0).coerceIn(0,2)
             style = style.copy(showTrans = sp.getBoolean("showTrans", true),
                 showSpectrum = sp.getBoolean("showSpectrum", true), showTonearm = false, showIntroCard = sp.getBoolean("showIntroCard", false), introCardSec = sp.getFloat("introCardSec", HotUpdate.uiInt("introCardSec", 3).toFloat()),
