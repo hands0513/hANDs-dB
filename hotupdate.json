@@ -1,9 +1,10 @@
 {
-  "hotVersion": 28,
+  "hotVersion": 29,
   "announcement": "更新已开启：小组件云端下发，不用重装；大版本在 设置→关于→更新 里直接下载安装。",
   "notes": [
     "0.1.5.26：搜索下载上线，8 家音源并发搜索",
-    "歌单导入，封面自动抓取"
+    "歌单导入，封面自动抓取",
+    "搜索结果固定高度上下滚动，全部结果可滚到"
   ],
   "schemes": [
     {
@@ -26,9 +27,9 @@
     "versionCode": 44,
     "versionName": "0.1.5.26",
     "url": "https://github.com/hands0513/hANDs-dB/releases/download/v0.1.5.26/hANDs-dB-v0.1.5.26-mdl.apk",
-    "size": 45339725,
-    "sha256": "bab5df0279b4a16ba10360cf4c46cb0bc7da9c6aa16c2648d8f19467826a97ca",
-    "notes": "搜索下载上线"
+    "size": 48002149,
+    "sha256": "f570dafe743defd1d7360cab825465fc00be9f763c8641419ef29e1b5cd58451",
+    "notes": "搜索下载上线，搜索结果滚动修复"
   },
   "desktop": {
     "versionName": "0.1.5.8",
@@ -4597,5 +4598,5 @@
     "watermark": "@hANDs_dB",
     "defaultBgCat": "推荐"
   },
-  "checksum": "1fa9780420f598de246cbb9b185e4dd77a032271c0cca520c6ca79937b5595ca"
+  "checksum": "4b70721ec208a2e3382ba24346a254dedda5abf0b1fe729e58adadbdb787144b"
 }
