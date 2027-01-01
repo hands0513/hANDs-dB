@@ -1126,6 +1126,8 @@ fun draftToJson(song: Song, st: Style, res: Int, fps: Int, offset: Float, palNam
         put("showTrans", st.showTrans); put("showSpectrum", st.showSpectrum); put("showTonearm", st.showTonearm)
         put("showIntroDots", st.showIntroDots)
         put("liquefy", st.liquefy); put("grain", st.grain); put("watermark", st.watermark); put("hook", st.hook)
+        put("showIntroCard", st.showIntroCard); put("introCardSec", st.introCardSec.toDouble()); put("introAudio", st.introAudio)
+        put("introLabel", st.introLabel); put("introTitle", st.introTitle); put("introArtist", st.introArtist); put("introAlbum", st.introAlbum); put("introGenre", st.introGenre)
         put("blur", st.blur.toDouble()); put("darken", st.darken.toDouble()); put("fontScale", st.fontScale.toDouble())
         put("vertical", st.vertical); put("layout", st.layout); put("serif", st.serif); put("align", st.align)
         put("transFirst", st.transFirst); put("aspect", st.aspect); put("karaoke", st.karaoke)
@@ -1166,7 +1168,12 @@ fun draftFromJson(text: String): Draft {
         spectrumStyle = s.optInt("spectrumStyle", 0).coerceIn(0, 7),
         footageTransition = s.optInt("footageTransition", 0).coerceIn(0, 5),
         footageStyle = s.optString("footageStyle", ""),
-        fontFamily = s.optInt("fontFamily", 0))
+        fontFamily = s.optInt("fontFamily", 0),
+        showIntroCard = s.optBoolean("showIntroCard", false), introAudio = s.optBoolean("introAudio", false),
+        introCardSec = s.optDouble("introCardSec", 3.0).toFloat(),
+        introLabel = s.optString("introLabel", ""), introTitle = s.optString("introTitle", ""),
+        introArtist = s.optString("introArtist", ""), introAlbum = s.optString("introAlbum", ""),
+        introGenre = s.optString("introGenre", ""))
     return Draft(song, st, o.optInt("res", 1440), o.optInt("fps", 60),
         o.optDouble("offset", 0.0).toFloat(), o.optString("palette", "黑玫红"))
 }

@@ -42,7 +42,7 @@ import kotlin.math.*
 
 data class Palette(val name: String, val bg: Int, val card: Int, val accent: Int, val text: Int, val dark: Boolean)
 val palettes = listOf(
-    Palette("黑玫红", Color.BLACK, Color.rgb(28,28,30), Color.rgb(244,114,144), Color.WHITE, true),
+    Palette("黑白灰", Color.BLACK, Color.rgb(28,28,30), Color.rgb(245,245,247), Color.WHITE, true),
     Palette("纯白", Color.rgb(246,246,248), Color.WHITE, Color.rgb(10,132,255), Color.BLACK, false),
     Palette("深蓝", Color.rgb(17,25,39), Color.rgb(29,41,59), Color.rgb(125,184,255), Color.WHITE, true),
     Palette("薄荷", Color.rgb(19,33,29), Color.rgb(31,49,43), Color.rgb(94,234,190), Color.WHITE, true),
@@ -145,8 +145,8 @@ class MainActivity : Activity() {
         (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
             android.content.res.Configuration.UI_MODE_NIGHT_YES
     private val effectiveDark get() = when (appearanceMode) { 2 -> false; 0 -> systemDark; else -> true }
-    private val bg get() = if (effectiveDark) Color.BLACK else Color.rgb(242, 242, 247)
-    private val cardC get() = if (effectiveDark) Color.rgb(30, 30, 30) else Color.WHITE
+    private val bg get() = if (effectiveDark) Color.BLACK else Color.rgb(242, 242, 247) // flat: pure black / iOS gray
+    private val cardC get() = if (effectiveDark) Color.rgb(28, 28, 30) else Color.WHITE // flat solid card
     // Color schemes: flat pure-black/white base never changes, only the
     // single accent follows the scheme (buttons, sliders, nav, handles).
     private val schemes get() = ColorLib.schemes + HotUpdate.current.schemes
@@ -154,29 +154,30 @@ class MainActivity : Activity() {
     private val accent get() = schemes[schemeIdx.coerceIn(0, schemes.lastIndex)]
         .let { if (effectiveDark) it.darkAccent else it.lightAccent }
     private val buttonC get() = accent
-    private val textC get() = if (effectiveDark) Color.rgb(245, 245, 247) else Color.rgb(28, 28, 30)
+    private val textC get() = if (effectiveDark) Color.WHITE else Color.BLACK
     private fun luminance(c: Int) = (0.299 * Color.red(c) + 0.587 * Color.green(c) + 0.114 * Color.blue(c)) / 255
     private fun alpha(c: Int, a: Int) = Color.argb(a, Color.red(c), Color.green(c), Color.blue(c))
     private val dark get() = effectiveDark
     // Flat surfaces: solid fill, large radius, no border, no highlight, no shadow.
     private fun glass(fill: Int, radius: Int, fillAlpha: Int = 255) = GlassDrawable(
-        alpha(fill, fillAlpha), dp(radius).toFloat(), Color.TRANSPARENT, Color.TRANSPARENT)
-    private fun inset(radius: Int = 16) = GlassDrawable(
-        alpha(if (dark) Color.rgb(38, 38, 38) else Color.rgb(240, 240, 242), if (dark) 200 else 235),
+        alpha(fill, fillAlpha), dp(radius).toFloat(),
+        Color.TRANSPARENT, Color.TRANSPARENT) // flat: no border
+    private fun inset(radius: Int = 20) = GlassDrawable(
+        if (dark) Color.rgb(44, 44, 48) else Color.rgb(233, 233, 238),
         dp(radius).toFloat(), Color.TRANSPARENT, Color.TRANSPARENT)
     private fun input(hintText: String, initial: String = "") = EditText(this).apply {
-        hint = hintText; setText(initial); setTextColor(textC); textSize = 15f
-        setHintTextColor(alpha(textC, 105)); background = inset(14)
-        setPadding(dp(16), dp(12), dp(16), dp(12)); minHeight = dp(48)
+        hint = hintText; setText(initial); setTextColor(textC); textSize = 16f
+        setHintTextColor(alpha(textC, 150)); background = inset(20)
+        setPadding(dp(20), dp(16), dp(20), dp(16)); minHeight = dp(56)
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
         setOnFocusChangeListener { _, has ->
             background = if (has) GlassDrawable(
-                if (dark) Color.rgb(52, 52, 52) else Color.rgb(228, 228, 232),
-                dp(14).toFloat(), Color.TRANSPARENT, Color.TRANSPARENT) else inset(14)
+                if (dark) Color.rgb(44, 44, 48) else Color.WHITE,
+                dp(20).toFloat(), accent, Color.TRANSPARENT) else inset(20)
             if (has) Haptics.tick(this@MainActivity, 0.3f)
         }
     }
-    private fun fieldLabel(t: String) = tv(t.uppercase(), 11f, true, 125).apply {
+    private fun fieldLabel(t: String) = tv(t.uppercase(), 13f, true, 185).apply {
         letterSpacing = 0.12f
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14); bottomMargin = dp(2) }
     }
@@ -187,6 +188,12 @@ class MainActivity : Activity() {
         val (w,h) = when (style.aspect) { 1, 3 -> res to (res*16/9); 2 -> (res*2/3) to (res*2/3); else -> (res*16/9) to res }
         val mainstream = (w.toDouble()*h*fps*0.12).coerceIn(2_800_000.0, 60_000_000.0)
         return mainstream * listOf(0.6,1.0,1.6,2.5)[videoBitrateTier.coerceIn(0,3)] / 1_000_000.0
+    }
+    /** Effective export audio kbps for size estimates (mirrors Export.kt). */
+    private fun estAudioKbps(): Int {
+        if (audioBitrateKbps in 1..319) return audioBitrateKbps
+        val cap = if ((pcm?.channels ?: 2) < 2) 320 else 512
+        return maxOf(320, minOf((pcm?.sourceBitrate ?: 0) / 1000, cap)).coerceAtMost(cap)
     }
     /** Link input with an in-field clear (✕) button, shown only when non-empty. */
     private fun clearableInput(hintText: String, initial: String, onClear: () -> Unit): Pair<FrameLayout, EditText> {
@@ -233,12 +240,24 @@ class MainActivity : Activity() {
     private var songAlbumEt: EditText? = null
     private var pcm: Pcm? = null
     private var audioName: String = ""
+    private var loadedAudioPath: String = "" // 当前播放器挂的音频文件，重启/换歌时据此去重与自愈
+    private var loadedAudioUri: Uri? = null // 上传音频的 Uri（导出 AAC 直通要用源文件）
     private var style = Style()
     private var res = 1440; private var fps = 60
     private var videoBitrateTier = 1 // 0 流畅 1 主流(默认) 2 高码率 3 极致
-    private var audioBitrateKbps = 320 // mainstream AAC tiers 192/256/320, default 320
+    private var audioBitrateKbps = 320 // AAC tiers 192/256/320/0=源音质（320起、源更高跟到512), default 320
     private var accordionExclusive = false // default off: features are never hidden behind folds
     private var normalize = true; private var fade = true
+    // 批次A整合: 真实频段特征表 (预览/导出同表) + 母带响度档。
+    @Volatile private var audioFeatures: AudioFeatures? = null
+    private var loudnessTier = LoudnessTier.STREAMING
+    private fun onPcmLoaded(p: Pcm) {
+        audioFeatures = null
+        p.featuresAsync { f -> if (pcm === p) audioFeatures = f }
+    }
+    private fun setLoudnessTier(t: LoudnessTier) {
+        loudnessTier = t; normalize = t != LoudnessTier.OFF; saveSettings()
+    }
     private var fadeInSec = 1f; private var fadeOutSec = 1.5f
     // Trim （剪切）: keep [trimStartSec, trimEndSec) of the source; trimEndSec<=0 = to end.
     // Preview/export/subtitles all follow the kept range; cut lyrics disappear.
@@ -278,7 +297,7 @@ class MainActivity : Activity() {
             tl.duration = previewDuration(); tl.startSec = r.start; tl.endSec = r.end
             tl.playT = playTime; tl.env = envelope
             tl.cueTimes = song.cues.map { it.t + offset }
-            tl.accent = if (schemeIdx == 0) Color.rgb(255, 45, 120) else accent
+            tl.accent = accent
             tl.fg = textC; tl.dark = dark; tl.invalidate()
         }
     }
@@ -296,11 +315,16 @@ class MainActivity : Activity() {
         cachedTrimSong = null
         refreshTrimSummary(); refreshPlayUi(); updatePreview(); saveSettings()
     }
-    private fun resetTrim() { trimStartSec = 0f; trimEndSec = 0f; cachedTrimSong = null }
+    private fun resetTrim() { trimStartSec = 0f; trimEndSec = 0f; cachedTrimSong = null; saveSettings() }
     private var offset = 0f
     private var whisperTier = 1 // 0 快速 tiny(内置) 1 准确 base(默认) 2 最准 small
     private var player: MediaPlayer? = null
     private var playTime = 0.0
+    // Intro = independent segment before the song: while introActive the
+    // intro clock runs, player stays paused at trim start, song time frozen.
+    private var introActive = false
+    private var introElapsed = 0.0
+    private fun introDurPreview(): Double = introDurationSec(trimmedSongNow(), effectiveStyle())
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var content: LinearLayout
     private lateinit var statusTv: TextView
@@ -338,10 +362,18 @@ class MainActivity : Activity() {
     private var wave: WaveView? = null
     private var tab = 0
     private var prevTab = 0
+    // Five tabs: 生成/歌单/封面/社区/我的设置 (slim2 layout, flat style).
+    // Export lives in a bottom sheet opened from the thumb-zone button on
+    // the 生成 tab; it is no longer a section in the page.
+    private var exportSheet: Dialog? = null
+    private fun goPage(i: Int) {
+        prevTab = tab; tab = i; if (i != 4) settingsPage = null
+        buildUi(animate = true, preserveScroll = false)
+    }
     // Community （社区）: local-first frontend, see Community.kt. Section/sort
     // state lives here so switching sub-tabs never rebuilds the whole page.
     private val comm by lazy { CommunityStore(this) }
-    private var commSection = -1 // 0广场 1聊天室 2作品 3讨论 4周榜； -1 = restore from store
+    private var commSection = -1 // 0广场 1聊天室 2作品 3讨论 4周榜 5编辑器；只显示聊天室/讨论，其余隐藏（代码保留）；-1 = restore
     private var commChatDraft = ""
     // In-place community refresh state: chat box is a fixed-height inner
     // scroll area; sync only appends new bubbles / swaps body children
@@ -358,11 +390,11 @@ class MainActivity : Activity() {
     private var commDice: IntArray? = null // template, spectrum, font, aspect
     private val commSyncRunnable = object : Runnable {
         override fun run() {
-            if (tab != 4) return
+            if (tab != 3) return
             thread {
                 // No change on the server -> touch nothing at all.
                 if (comm.syncFromServer() && comm.lastSyncChanged) runOnUiThread {
-                    if (tab == 4) refreshCommInPlace()
+                    if (tab == 3) refreshCommInPlace()
                 }
             }
             handler.postDelayed(this, 12_000)
@@ -372,8 +404,12 @@ class MainActivity : Activity() {
     private var commBody: LinearLayout? = null
     private val commExpanded = mutableSetOf<String>()
     private var envelope: FloatArray? = null
-    private var collapsed = mutableSetOf("s1", "s2", "s3", "s4", "mdl") // first page: all four sections closed by default (mdl = 搜索下载)
+    private var collapsed = mutableSetOf("s2", "s3") // 歌曲/搜索下载默认展开，版式/对齐折叠
     private var tapMode = false; private var tapIdx = 0
+    // 批次B: 逐字打点会话 / 最响10秒预览令牌 / 批量导出取消开关
+    private var tapSession: TapSyncSession? = null
+    private var loudPreviewToken = 0
+    private var batchCancelled: java.util.concurrent.atomic.AtomicBoolean? = null
     private var coverTitles = ""; private var coverBatch = 0
     private var playlistName = ""; private var playlistTracks: List<PlaylistTrack> = emptyList(); private var playlistLink = ""
     private val playlistThumbs = HashMap<String, Bitmap>()
@@ -397,6 +433,31 @@ class MainActivity : Activity() {
     private var previewSticky = true
     // Bottom nav: never auto-hides and never moves with the IME.
     private var navWrapRef: FrameLayout? = null
+    private var exportFabRef: Button? = null
+    private var navHidden = false
+    private val navShowRunnable = Runnable { setNavHidden(false) }
+    private fun setNavHidden(hidden: Boolean) {
+        if (navHidden == hidden) return
+        navHidden = hidden
+        val dy = if (hidden) dp(110).toFloat() else 0f
+        navWrapRef?.animate()?.cancel()
+        navWrapRef?.animate()?.translationY(dy)?.alpha(if (hidden) 0f else 1f)
+            ?.setDuration(if (hidden) 260 else 380)
+            ?.setInterpolator(if (hidden) DecelerateInterpolator(1.8f) else OvershootInterpolator(0.7f))
+            ?.start()
+        exportFabRef?.animate()?.cancel()
+        exportFabRef?.animate()?.translationY(dy)?.alpha(if (hidden) 0f else 1f)
+            ?.setDuration(if (hidden) 260 else 380)
+            ?.setInterpolator(if (hidden) DecelerateInterpolator(1.8f) else OvershootInterpolator(0.7f))
+            ?.start()
+    }
+    private fun attachNavAutoHide(sv: ScrollView) {
+        sv.setOnScrollChangeListener { _, _, _, _, _ ->
+            setNavHidden(true)
+            handler.removeCallbacks(navShowRunnable)
+            handler.postDelayed(navShowRunnable, 650)
+        }
+    }
     private var currentStickyTopPad = 0
     private fun previewDuration(): Double = when {
         pcm != null -> pcm!!.duration
@@ -411,7 +472,8 @@ class MainActivity : Activity() {
         val playing = previewPlaying || (player?.let { try { it.isPlaying } catch (e: Exception) { false } } ?: false)
         playBtn?.text = if (playing) "⏸ 暂停" else "▶ 预览"
         val r = trimRangeNow()
-        timeTv?.text = "${fmtTime(maxOf(0.0, playTime - r.start))} / ${fmtTime(r.duration)}"
+        timeTv?.text = if (introActive) "片头 ${fmtTime(introElapsed)} / ${fmtTime(introDurPreview())}"
+            else "${fmtTime(maxOf(0.0, playTime - r.start))} / ${fmtTime(r.duration)}"
         previewWave?.let { it.playT = playTime; it.duration = previewDuration(); it.invalidate() }
         trimTimeline?.let { it.playT = playTime; it.invalidate() }
         if (!progressScrubbing) {
@@ -467,7 +529,24 @@ class MainActivity : Activity() {
             lastFrameNs = frameTimeNanos
             val p = player
             val playerPlaying = p != null && try { p.isPlaying } catch (e: Exception) { false }
-            if (playerPlaying) {
+            if (introActive && previewPlaying) {
+                introElapsed += dt
+                if (introElapsed >= introDurPreview()) {
+                    // intro exited: only now does the song start
+                    introActive = false; introElapsed = 0.0
+                    val r = trimRangeNow(); playTime = r.start
+                    if (p != null) {
+                        val started = try {
+                            p.seekTo((r.start * 1000).toInt()); p.start(); true
+                        } catch (e: Exception) { false }
+                        // Player drives the clock only if it actually
+                        // started; otherwise keep the visual preview clock
+                        // running instead of freezing on the first frame.
+                        previewPlaying = !started
+                    }
+                }
+                updatePreview(); refreshPlayUi()
+            } else if (playerPlaying) {
                 playTime = p!!.currentPosition / 1000.0
                 val r = trimRangeNow()
                 if (isTrimmed() && playTime >= r.end - 0.03) {
@@ -486,7 +565,13 @@ class MainActivity : Activity() {
                 if (++frameCount % 6 == 0) wave?.let { it.playT = playTime; it.invalidate() }
             }
             previewLastMs = SystemClock.elapsedRealtime()
-            if (playerPlaying || previewPlaying) Choreographer.getInstance().postFrameCallback(this)
+            // Re-query at frame end: intro exit starts the player and
+            // clears previewPlaying within this same frame, so the
+            // playerPlaying snapshot from frame start is stale — using
+            // it stopped the loop and froze the preview at song start
+            // while audio kept playing.
+            val nowPlaying = player?.let { try { it.isPlaying } catch (e: Exception) { false } } ?: false
+            if (nowPlaying || previewPlaying) Choreographer.getInstance().postFrameCallback(this)
             else { frameLoopRunning = false; lastFrameNs = 0L }
         }
     }
@@ -507,16 +592,19 @@ class MainActivity : Activity() {
         RippleDrawable(ColorStateList.valueOf(alpha(accent, 60)), rounded(color, radius), rounded(Color.WHITE, radius))
 
     private fun card(): LinearLayout = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(20), dp(20), dp(20))
+        orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(24), dp(24), dp(24)) // 8pt grid
         background = glass(cardC, uiRadius, if (dark) 238 else 248)
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(16) }
     }
-    private fun tv(s: String, size: Float = 15f, bold: Boolean = false, a: Int = 255) = TextView(this).apply {
-        text = s; textSize = size * uiFontScale; setTextColor(alpha(textC, a))
+    private fun tv(s: String, size: Float = 16f, bold: Boolean = false, a: Int = 255) = TextView(this).apply {
+        // Type scale: only 13 / 16 / 20 / 32. Secondary text floored for 4.5:1.
+        val snapped = when { size <= 13.5f -> 13f; size <= 17f -> 16f; size <= 23f -> 20f; else -> 32f }
+        text = s; textSize = snapped * uiFontScale
+        setTextColor(alpha(textC, if (a >= 255) 255 else maxOf(a, 178)))
         typeface = Typeface.create(if (bold) "sans-serif-medium" else "sans-serif",
             if (bold) Typeface.BOLD else Typeface.NORMAL)
         letterSpacing = if (size >= 24) -0.02f else -0.005f
-        setLineSpacing(0f, 1.22f)
+        setLineSpacing(0f, 1.32f) // generous leading, Airbnb-style
     }
     private fun hairline() = View(this).apply { // no divider lines: spacing only
         layoutParams = LinearLayout.LayoutParams(-1, dp(2)).apply { topMargin = dp(6); bottomMargin = dp(6) }
@@ -563,13 +651,13 @@ class MainActivity : Activity() {
         val bgRight = tv(rightLabel, 13f, true).apply {
             gravity = Gravity.CENTER_VERTICAL or Gravity.START
             setTextColor(Color.WHITE); setPadding(dp(18), 0, 0, 0)
-            setBackgroundColor(Color.rgb(30, 160, 90))
+            setBackgroundColor(Color.rgb(30, 160, 90)); alpha = 0f
             layoutParams = FrameLayout.LayoutParams(-1, -1)
         }
         val bgLeft = tv(leftLabel, 13f, true).apply {
             gravity = Gravity.CENTER_VERTICAL or Gravity.END
             setTextColor(Color.WHITE); setPadding(0, 0, dp(18), 0)
-            setBackgroundColor(Color.rgb(90, 90, 200))
+            setBackgroundColor(Color.rgb(90, 90, 200)); alpha = 0f
             layoutParams = FrameLayout.LayoutParams(-1, -1)
         }
         wrap.addView(bgRight); wrap.addView(bgLeft); wrap.addView(row)
@@ -624,20 +712,21 @@ class MainActivity : Activity() {
         return wrap
     }
     private fun btn(s: String, primary: Boolean = false, onClick: () -> Unit) = Button(this).apply {
-        text = s; isAllCaps = false; textSize = 15.5f; minHeight = dp(52)
-        background = if (primary) GlassDrawable(buttonC, dp(25).toFloat(),
-            Color.TRANSPARENT, Color.TRANSPARENT) else inset(25)
+        text = s; isAllCaps = false; textSize = 16f; minHeight = dp(56)
+        background = if (primary) GlassDrawable(buttonC, dp(16).toFloat(),
+            Color.TRANSPARENT, Color.TRANSPARENT) else inset(16)
         setTextColor(if (primary) (if (luminance(buttonC) > 0.45) Color.BLACK else Color.WHITE) else textC)
         typeface = Typeface.create("sans-serif-medium", Typeface.BOLD); letterSpacing = 0.01f
         stateListAnimator = null
-        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) }
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) }
         pressAnim(this)
         setOnClickListener { haptic(); onClick() }
     }
     private fun smallBtn(s: String, onClick: () -> Unit) = Button(this).apply {
-        text = s; isAllCaps = false; textSize = 13.5f; minHeight = dp(44); minWidth = dp(44)
-        setPadding(dp(14), 0, dp(14), 0)
-        background = inset(20)
+        text = s; isAllCaps = false; textSize = 14f; minHeight = dp(48); minWidth = dp(48) // 48dp touch target
+        maxLines = 1; isSingleLine = true
+        setPadding(dp(20), 0, dp(20), 0)
+        background = inset(14)
         setTextColor(textC)
         typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         stateListAnimator = null
@@ -686,9 +775,9 @@ class MainActivity : Activity() {
             }
             tile.addView(iconTv); tile.addView(labelTv)
             fun paint() {
-                tile.background = if (on) glass(if (dark) Color.WHITE else Color.rgb(28, 28, 30), 18)
+                tile.background = if (on) glass(accent, 20)
                     else glass(if (dark) Color.rgb(38, 38, 38) else Color.rgb(240, 240, 242), 18, if (dark) 200 else 235)
-                val fg = if (on) (if (dark) Color.BLACK else Color.WHITE) else alpha(textC, 165)
+                val fg = if (on) ColorLib.onColor(accent) else alpha(textC, 165)
                 iconTv.setTextColor(fg); labelTv.setTextColor(fg)
             }
             paint(); pressAnim(tile)
@@ -728,8 +817,12 @@ class MainActivity : Activity() {
         "原创" to listOf(
             Triple("波", "波形舞台", 27), Triple("星", "圆点星云", 28),
             Triple("镜", "镜像剧场", 29), Triple("极", "极光幕", 30),
-            Triple("拍", "拍立得", 31), Triple("频", "电台调频", 32), Triple("夜", "深蓝夜幕", 34), Triple("海", "夜海 dB", 35), Triple("紫", "紫夜卡片", 36))
-        // AI MV (26) is NOT a template: own bottom tab. 自动 shader (37) is NOT a template either (0.1.5.12): 背景效果层, 见 bgEffectSection.
+            Triple("拍", "拍立得", 31), Triple("频", "电台调频", 32), Triple("夜", "深蓝夜幕", 34), Triple("海", "夜海 dB", 35), Triple("紫", "紫夜卡片", 36)),
+        "Shader" to listOf(
+            Triple("环", "环形脉冲舞台", 38), Triple("故", "故障切片", 39),
+            Triple("雨", "暴雨夜", 40), Triple("闪", "节拍闪光", 41),
+            Triple("旋", "螺旋星云", 42), Triple("座", "词语星座", 43))
+        // AI MV (26) is NOT a template: bottom tab hidden, code retained. 自动 shader (37) is NOT a template either (0.1.5.12): 背景效果层, 见 bgEffectSection.
     )
     // Font picker categories by language; ids encode language+style
     // (0-5 中文, 10-15 English, 20-23 日本語, 30-33 한국어), system families only.
@@ -845,10 +938,10 @@ class MainActivity : Activity() {
                 row.addView(texts); row.addView(checkTv)
                 fun paint() {
                     val on = normNameKey(cand.artist) == song.sameNameKey
-                    row.background = if (on) glass(if (dark) Color.WHITE else Color.rgb(28, 28, 30), 18)
+                    row.background = if (on) glass(accent, 20)
                         else glass(if (dark) Color.rgb(38, 38, 38) else Color.rgb(240, 240, 242),
                             18, if (dark) 200 else 235)
-                    val fg = if (on) (if (dark) Color.BLACK else Color.WHITE) else alpha(textC, 220)
+                    val fg = if (on) ColorLib.onColor(accent) else alpha(textC, 220)
                     artistTv.setTextColor(fg)
                     subTv.setTextColor(alpha(fg, 165))
                     checkTv.setTextColor(fg)
@@ -910,10 +1003,10 @@ class MainActivity : Activity() {
 
     /** Second-level picker sheet (bottom, floating rounded card). The pinned
      *  preview stays visible above it, so picks preview live. */
-    private fun showPickerSheet(title: String, build: (LinearLayout) -> Unit): Dialog {
+    private fun showPickerSheet(title: String, heightFrac: Float = 0.48f, build: (LinearLayout) -> Unit): Dialog {
         lateinit var dialog: Dialog
         val sheet = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(dp(22), dp(12), dp(22), dp(20))
+            orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(16), dp(24), dp(24))
             background = glass(cardC, uiRadius, if (dark) 238 else 245)
         }
         sheet.addView(View(this).apply {
@@ -938,7 +1031,7 @@ class MainActivity : Activity() {
             isVerticalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
             layoutParams = LinearLayout.LayoutParams(-1,
-                min(dp(430), (resources.displayMetrics.heightPixels * 0.48f).toInt()))
+                min(dp(720), (resources.displayMetrics.heightPixels * heightFrac).toInt()))
         }
         scroll.addView(inner); sheet.addView(scroll)
         dialog = Dialog(this).apply {
@@ -992,9 +1085,9 @@ class MainActivity : Activity() {
         row.addView(checkTv)
         fun paint() {
             val on = selected()
-            row.background = if (on) glass(if (dark) Color.WHITE else Color.rgb(28, 28, 30), 18)
+            row.background = if (on) glass(accent, 20)
                 else glass(if (dark) Color.rgb(38, 38, 38) else Color.rgb(240, 240, 242), 18, if (dark) 200 else 235)
-            val fg = if (on) (if (dark) Color.BLACK else Color.WHITE) else alpha(textC, 190)
+            val fg = if (on) ColorLib.onColor(accent) else alpha(textC, 190)
             iconTv.setTextColor(fg); labelTv.setTextColor(fg); sampleTv?.setTextColor(fg)
             checkTv.setTextColor(fg); checkTv.visibility = if (on) View.VISIBLE else View.INVISIBLE
         }
@@ -1026,7 +1119,7 @@ class MainActivity : Activity() {
             }
             // 0.1.5.17: 版式只管骨架模板, 背景项不在版式二级栏里出现;
             // 234 条背景效果只在「3 · 版式 → 背景 → 效果素材」分类二级栏选。
-            box.addView(tv("背景效果不在这里选：去「3 · 版式 → 背景 → 效果素材」，按分类二级栏挑（共 ${animLibraryAll().size} 条）。这里只选骨架模板。", 12.5f, a = 140))
+            box.addView(tv("Shader 类是完整模板（效果+版式）；其余背景效果在「3 · 版式 → 背景」里选。", 12.5f, a = 140))
         }
     }
     private var footageLoadingKey = ""
@@ -1041,13 +1134,13 @@ class MainActivity : Activity() {
         val key = song.title + "|" + song.artist + "|" + style.footageStyle
         if (footageLoadingKey == key) return
         footageLoadingKey = key
-        if (tab == 2) status(if (style.footageSingle) "AI MV 单图模式：找一张实景图铺满全曲…" else "AI MV：逐句按歌词情绪找实景图…")
+        if (tab == 0) status(if (style.footageSingle) "AI MV 单图模式：找一张实景图铺满全曲…" else "AI MV：逐句按歌词情绪找实景图…")
         val songSnap = song; val styleHint = style.footageStyle
         var lastPartialAt = 0L
         thread {
             val footage = try {
                 realFootageImages(songSnap, cacheDir, aiConfig(), styleHint,
-                    onProgress = { msg -> runOnUiThread { if (tab == 2) status(msg) } },
+                    onProgress = { msg -> runOnUiThread { if (tab == 0) status(msg) } },
                     onPartial = { partial ->
                         val now = System.currentTimeMillis()
                         if (now - lastPartialAt > 900) {
@@ -1069,9 +1162,9 @@ class MainActivity : Activity() {
                     style = style.copy(footageImages = footage,
                         footageCredits = footage.map { it?.credit ?: "" })
                     val lines = footage.count { it != null }
-                    if (tab == 2) status("逐句实景就绪（$lines/${songSnap.cues.size} 句，已缓存；来源见「素材来源」）")
+                    if (tab == 0) status("逐句实景就绪（$lines/${songSnap.cues.size} 句，已缓存；来源见「素材来源」）")
                     transitionPreview()
-                } else if (tab == 2) status("实景素材没找到，先用专辑融化背景")
+                } else if (tab == 0) status("实景素材没找到，先用专辑融化背景")
             }
         }
     }
@@ -1176,12 +1269,6 @@ class MainActivity : Activity() {
             }
             cmd.contains("逐字") -> {
                 style = style.copy(karaoke = !cmd.contains("关")); done("逐字${if (style.karaoke) "开" else "关"}")
-            }
-            cmd.contains("竖屏") -> {
-                style = style.copy(aspect = 1, vertical = true); res = 1080; fps = 60; done("竖屏 1080×1920")
-            }
-            cmd.contains("横屏") -> {
-                style = style.copy(aspect = 0, vertical = false); res = 1440; fps = 60; done("横屏 2K60")
             }
             cmd.contains("水印") -> {
                 val wm = cmd.substringAfter("水印").trim().removePrefix("改成").removePrefix("换成").trim()
@@ -1323,7 +1410,7 @@ class MainActivity : Activity() {
     }
     // iOS segmented control (sliding thumb)
     private fun segmented(parent: LinearLayout, labels: List<String>, selected: Int, onPick: (Int) -> Unit) {
-        parent.addView(SegmentedView(this, labels, selected, dark, textC) { i ->
+        parent.addView(SegmentedView(this, labels, selected, dark, textC, accent) { i ->
             onPick(i); saveSettings(); resizePreview(); updatePreview()
         }.apply {
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6); bottomMargin = dp(2) }
@@ -1461,21 +1548,21 @@ class MainActivity : Activity() {
     private fun section(parent: LinearLayout, key: String, title: String, summary: String, body: (LinearLayout) -> Unit) {
         val c = card()
         val head = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; minimumHeight = dp(44)
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; minimumHeight = dp(56)
         }
         val num = title.substringBefore(" ·").trim()
         val name = title.substringAfter("·", title).trim()
-        val icon = when (key) { "s1" -> "♪"; "s2" -> "◎"; "s3" -> "▦"; "s4" -> "⤓"; "cover" -> "▧"; "mdl" -> "⤓"; else -> "•" }
-        head.addView(tv(icon, 19f, true).apply {
-            gravity = Gravity.CENTER; setTextColor(textC)
-            layoutParams = LinearLayout.LayoutParams(dp(30), dp(34)).apply { rightMargin = dp(8) }
+        // Drawn vector icon, no white/glass block behind it.
+        val iconKind = when (key) { "s1" -> 0; "s2" -> 1; "s3" -> 2; "cover" -> 3; else -> 4 }
+        head.addView(SectionIconView(this, iconKind, accent).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(30), dp(30)).apply { rightMargin = dp(14) }
         })
         if (num.length == 1 && num[0].isDigit()) {
             head.addView(tv(num, 13f, true, 150).apply {
                 layoutParams = LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(8) }
             })
         }
-        head.addView(tv(name, 17f, true).apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f) })
+        head.addView(tv(name, 20f, true).apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f) })
         if (summary.isNotEmpty()) {
             val summaryTv = tv(summary, 12.5f, a = 150).apply {
                 maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
@@ -1555,6 +1642,7 @@ class MainActivity : Activity() {
     } }
     private val spectrumBuf = FloatArray(64)
     private fun spectrumAt(t: Double): FloatArray? {
+        audioFeatures?.let { return it.bandsAt(t, spectrumBuf) }
         val env = envelope ?: return null
         val c = (t * 100).toInt()
         for (i in 0 until 64) spectrumBuf[i] = (env.getOrElse(c - 32 + i) { 0f }) * 2.2f
@@ -1594,16 +1682,45 @@ class MainActivity : Activity() {
     private fun togglePlay() {
         if (song.title.isEmpty()) { status("先生成歌曲"); return }
         val p = player
+        val r = trimRangeNow()
+        if (introActive) {
+            // pause/resume the intro itself; song still hasn't started
+            previewPlaying = !previewPlaying
+            refreshPlayUi(); ensureFrameLoop(); return
+        }
+        val atStart = playTime <= r.start + 0.05 || playTime >= r.end - 0.1 || playTime < r.start
+        val playerPlaying = p != null && try { p.isPlaying } catch (e: Exception) { false }
+        if (!playerPlaying && !previewPlaying && atStart && introDurPreview() > 0 && !effectiveStyle().introAudio) {
+            // play from the top: intro first, song after it exits
+            playTime = r.start
+            // pause() throws in Prepared state; keep seek independent.
+            p?.let {
+                try { it.pause() } catch (e: Exception) { }
+                try { it.seekTo((r.start * 1000).toInt()) } catch (e: Exception) { }
+            }
+            introActive = true; introElapsed = 0.0; previewPlaying = true
+            previewLastMs = SystemClock.elapsedRealtime()
+            refreshPlayUi(); ensureFrameLoop(); return
+        }
         if (p != null) {
             previewPlaying = false
-            val r = trimRangeNow()
             if (p.isPlaying) p.pause() else {
                 if (playTime >= r.end - 0.1 || playTime < r.start) {
-                    playTime = r.start; p.seekTo((r.start * 1000).toInt())
-                }; p.start()
+                    playTime = r.start; try { p.seekTo((r.start * 1000).toInt()) } catch (e: Exception) { }
+                }
+                try { p.start() } catch (e: Exception) {
+                    // 播放器处在 Error/Completed 等状态 start 会抛：用已载入文件重建
+                    val f = File(loadedAudioPath)
+                    if (loadedAudioPath.isNotEmpty() && f.exists()) loadMusicFile(f, null, keepCues = true)
+                    else previewPlaying = true
+                }
             }
         } else {
-            val r = trimRangeNow()
+            // 重启后 player 为空：先按歌名歌手把已下载音频挂回并播放，
+            // 而不是只跑无声的视觉预览时钟（退出重开后任何歌都不响的根源）。
+            if (!previewPlaying && MusicStore.findByTitleArtist(this, song.title, song.artist) != null) {
+                reattachDownloadedAudio(song); return
+            }
             if (!previewPlaying && (playTime >= r.end - 0.1 || playTime < r.start)) playTime = r.start
             previewPlaying = !previewPlaying
             previewLastMs = SystemClock.elapsedRealtime()
@@ -1614,9 +1731,7 @@ class MainActivity : Activity() {
     private val previewCanvas = Canvas().apply {
         drawFilter = PaintFlagsDrawFilter(0, Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     }
-    /** AI MV is its own bottom tab, not a template: on that tab rendering and
-     *  export always use the real-footage montage (26); the 生成 tab keeps
-     *  whatever template was picked there. */
+    /** AI MV bottom tab hidden (code retained); 生成 tab keeps its template. */
     private fun shaderDecisionText(): String {
         val e = animLibraryAll().firstOrNull { it.id == style.shaderChoice }
             ?: animLibraryRanked(song).firstOrNull()?.first
@@ -1639,13 +1754,13 @@ class MainActivity : Activity() {
         fun paintChips(animate: Boolean) {
             for ((cat, chip) in chips) {
                 val sel = cat == selected()
-                val bgTo = if (sel) (if (dark) Color.WHITE else Color.rgb(28, 28, 30))
+                val bgTo = if (sel) accent
                     else (if (dark) Color.rgb(38, 38, 38) else Color.rgb(240, 240, 242))
-                val fgTo = if (sel) (if (dark) Color.BLACK else Color.WHITE) else alpha(textC, 170)
+                val fgTo = if (sel) ColorLib.onColor(accent) else alpha(textC, 170)
                 if (animate) {
-                    val bgFrom = if (!sel) (if (dark) Color.WHITE else Color.rgb(28, 28, 30))
+                    val bgFrom = if (!sel) accent
                         else (if (dark) Color.rgb(38, 38, 38) else Color.rgb(240, 240, 242))
-                    val fgFrom = if (!sel) (if (dark) Color.BLACK else Color.WHITE) else alpha(textC, 170)
+                    val fgFrom = if (!sel) ColorLib.onColor(accent) else alpha(textC, 170)
                     ValueAnimator.ofFloat(0f, 1f).apply {
                         duration = 300; interpolator = DecelerateInterpolator(1.6f)
                         addUpdateListener {
@@ -1696,10 +1811,15 @@ class MainActivity : Activity() {
     }
     /** 背景二级分栏 (0.1.5.14 替换版): 不单开一级分栏, 背景嵌在「3 · 版式」
      *  里作二级切换 (版式 / 背景), 背景内再分 效果素材 / AI 背景 / 取色与参数。
-     *  生成页与 AI MV 页共用 tabGenerate, 结构一致; 底栏六栏不动。 */
-    private fun bgSecondarySection(c: LinearLayout, aiMv: Boolean) {
-        segmented(c, listOf("效果素材", "AI 背景", "取色与参数"), bgSubTab) {
-            if (bgSubTab != it) { bgSubTab = it; buildUi() }
+     *  生成页用 tabGenerate(aiMv=false); AI MV 入口已隐藏, 代码保留。 */
+    private fun bgSecondarySection(c: LinearLayout, aiMv: Boolean,
+                                   rebuild: (() -> Unit)? = null,
+                                   onChanged: ((String) -> Unit)? = null) {
+        // AI 背景已隐藏（代码保留，bgSubTab==1 分支不再可达）
+        if (bgSubTab == 1) bgSubTab = 0
+        segmented(c, listOf("效果素材", "取色与参数"), if (bgSubTab == 2) 1 else 0) {
+            val target = if (it == 1) 2 else 0
+            if (bgSubTab != target) { bgSubTab = target; rebuild?.invoke() ?: buildUi() }
         }
         when (bgSubTab) {
             1 -> {
@@ -1745,9 +1865,12 @@ class MainActivity : Activity() {
                         val s = deepSummary(song, key, desc)
                         var extra = ""
                         if (aiWriteShader && key.isNotBlank()) {
-                            val code = aiShaderCode(song, key, s)
-                            extra = if (code != null) "\nAI shader 已生成并预编译通过（${code.length} 字符）"
-                                else "\nAI shader 生成/校验失败，已回退素材库选效"
+                            // 批次B: 实编译 + 错误回喂修复闭环（最多3轮）
+                            val gen = aiShaderCodeChecked(song, key, s, maxRounds = 3) { status(it) }
+                            extra = "\n" + gen.summary() +
+                                (gen.code?.let { "（${it.length} 字符）" } ?: "") +
+                                (gen.lastCheck?.warnings?.takeIf { it.isNotEmpty() }
+                                    ?.joinToString("；", prefix = "\n提醒：") ?: "")
                         }
                         runOnUiThread { aiSummary = s + extra; summaryTv.text = aiSummary; status("深度总结完成，可改选效后生成") }
                     }
@@ -1755,7 +1878,7 @@ class MainActivity : Activity() {
                 c.addView(tv("管线：视觉看封面 → 文本统筹 → CogView 生图 → CogVideoX 图生视频 → 视觉质检；无 Key 全降级本地规则。", 12f, a = 140))
                 c.addView(smallBtn("取消 AI 背景生成") { aiBgCancelled = true; status("正在取消…已生成段落保留，其余程序化补") })
                 } else {
-                    c.addView(tv("AI 背景生成在 AI MV 页：切到 AI MV → 3 · 版式 → 背景 → AI 背景。生成页这里只做 AI 选效，套用在当前模板上。", 12f, a = 140))
+                    c.addView(tv("这里做 AI 选效，套用在当前模板上。", 12f, a = 140))
                 }
             }
             2 -> {
@@ -1778,17 +1901,28 @@ class MainActivity : Activity() {
                 c.addView(fieldLabel("背景效果（shader / 动画背景）"))
                 switchRow(c, "自动 shader 背景", style.bgShader) {
                     style = style.copy(bgShader = it); saveSettings(); transitionPreview()
+                    onChanged?.invoke(if (it) (animLibraryAll().firstOrNull { e -> e.id == style.shaderChoice }
+                        ?.name?.substringBefore("·") ?: "效果素材") else "模板自带")
                     status(if (it) "背景效果已开启：按封面适合度自动选效，叠加在当前模板上" else "背景效果已关，用模板自带背景")
                 }
                 val infoTv = tv(shaderDecisionText(), 12.5f, a = 160); c.addView(infoTv)
                 // 0.1.5.17: 234 条按分类二级栏切换, 不平铺一长列。
                 // 推荐 = 适合度前 30; 其余分类类内按适合度排序。换歌换封面自动重排。
-                val ranked = animLibraryRanked(song)
+                // 同模板不同配色去重：参数化效果每 family 4 配色只留一条，
+                // 配色在模板内可选（下方配色行）。代表条目优先当前选择。
+                fun bgBase(e: AnimEntry) = if (e.id >= 31) e.name.substringBefore("·") else e.name
+                val rankedAll = animLibraryRanked(song)
+                val ranked = rankedAll.groupBy { if (it.first.id >= 31) bgBase(it.first) else "#${it.first.id}" }
+                    .values.map { group ->
+                        val repE = group.firstOrNull { it.first.id == style.shaderChoice }
+                            ?: group.maxByOrNull { it.second }!!
+                        repE.first to group.maxOf { it.second }
+                    }.sortedByDescending { it.second }
                 val byCat = ranked.groupBy { it.first.cat }
                 val cats = bgCatOrder.filter { it == "推荐" || byCat.containsKey(it) } +
                     byCat.keys.filter { it !in bgCatOrder }
                 if (bgCatTab !in cats) bgCatTab = "推荐"
-                c.addView(fieldLabel("动画素材库（${ranked.size} 条 · 分类二级栏）"))
+                c.addView(fieldLabel("动画素材库（${ranked.size} 个模板 · 分类二级栏）"))
                 c.addView(tv("点分类切换，只看这一类；点任意一条套用为背景效果，模板骨架不变。", 12f, a = 140))
                 val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
                 fun fillBgList(animate: Boolean) {
@@ -1797,19 +1931,24 @@ class MainActivity : Activity() {
                     listBox.addView(tv(if (bgCatTab == "推荐") "推荐 · 适合度前 ${items.size} 条"
                         else "$bgCatTab · ${items.size} 条（类内按适合度排序）", 12.5f, a = 150))
                     val btns = mutableListOf<Triple<Button, AnimEntry, Int>>()
+                    fun inUse(entry: AnimEntry) = style.bgShader &&
+                        (style.shaderChoice == entry.id ||
+                            (entry.id >= 31 && style.shaderChoice >= 31 &&
+                                (style.shaderChoice - 31) / 4 == (entry.id - 31) / 4))
                     fun paintBtns() {
                         for ((b, entry, score) in btns) b.text =
                             (if (ranked.firstOrNull()?.first?.id == entry.id) "★推荐 " else "") +
-                            "${entry.name} · 适合度 $score" +
-                            if (style.bgShader && style.shaderChoice == entry.id) " · 使用中" else ""
+                            "${bgBase(entry)} · 适合度 $score" +
+                            if (inUse(entry)) " · 使用中" else ""
                     }
                     for ((entry, score) in items) {
                         val b = smallBtn("") {
-                            if (style.bgShader && style.shaderChoice == entry.id) return@smallBtn
+                            if (inUse(entry)) return@smallBtn
                             style = style.copy(shaderChoice = entry.id, bgShader = true)
                             saveSettings(); paintBtns(); infoTv.text = shaderDecisionText()
                             transitionPreview()
-                            status("已套用背景「${entry.name}」（适合度 $score）：${entry.desc}")
+                            if (rebuild == null) buildUi() else onChanged?.invoke(bgBase(entry))
+                            status("已套用背景「${bgBase(entry)}」（适合度 $score）：${entry.desc}")
                         }
                         b.layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
                         btns.add(Triple(b, entry, score)); listBox.addView(b)
@@ -1819,6 +1958,25 @@ class MainActivity : Activity() {
                         listBox.alpha = 0f; listBox.translationY = dp(14).toFloat()
                         listBox.animate().alpha(1f).translationY(0f).setDuration(320)
                             .setInterpolator(DecelerateInterpolator(1.8f)).start()
+                    }
+                }
+                // 配色模板内可选：当前参数化模板的 4 种配色
+                val curFx = animLibraryAll().firstOrNull { it.id == style.shaderChoice }
+                if (curFx != null && curFx.id >= 31) {
+                    val famBase = 31 + (curFx.id - 31) / 4 * 4
+                    val variants = (0..3).mapNotNull { v ->
+                        animLibraryAll().firstOrNull { it.id == famBase + v } }
+                    if (variants.size > 1) {
+                        c.addView(fieldLabel("配色 · ${bgBase(curFx)}"))
+                        segmented(c, variants.map {
+                            it.name.substringAfter("·", "原版") },
+                            variants.indexOfFirst { it.id == curFx.id }.coerceAtLeast(0)) { v ->
+                            style = style.copy(shaderChoice = variants[v].id, bgShader = true)
+                            saveSettings(); infoTv.text = shaderDecisionText()
+                            onChanged?.invoke(bgBase(variants[v]))
+                            transitionPreview(); fillBgList(animate = false)
+                            status("配色：${variants[v].name}")
+                        }
                     }
                 }
                 bgCatChips(c, cats.map { cat ->
@@ -1844,7 +2002,7 @@ class MainActivity : Activity() {
         thread {
             try {
                 val segs = AiBgPipeline.generate(songSnap, key, mode, tier, cacheDir,
-                    { aiBgCancelled }, { msg -> runOnUiThread { if (tab == 2) status(msg) } }, aiVision, aiQc)
+                    { aiBgCancelled }, { msg -> runOnUiThread { if (tab == 0) status(msg) } }, aiVision, aiQc)
                 runOnUiThread {
                     style = style.copy(footageImages = segs.map { it })
                     saveSettings(); transitionPreview()
@@ -1856,10 +2014,8 @@ class MainActivity : Activity() {
         }
     }
     private fun effectiveStyle(): Style {
-        if (tab != 2) return style
-        // AI MV template is user-switchable (default 紫夜卡片 36); rendering
-        // and export both follow it. (Previously hard-coded 35: 换不了模板.)
-        return style.copy(template = style.aiTemplate)
+        // AI MV 分栏已隐藏：不再按 aiTemplate 覆盖模板，代码保留待恢复。
+        return style
     }
     private fun updatePreview() {
         val pv = preview ?: return
@@ -1870,7 +2026,10 @@ class MainActivity : Activity() {
             bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888); previewBmp = bmp
         }
         val cv = previewCanvas.apply { setBitmap(bmp) }
-        drawFrame(cv, w, h, trimmedSongNow(), maxOf(0.0, playTime - trimRangeNow().start), effectiveStyle(), spectrumAt(playTime))
+        val songT = maxOf(0.0, playTime - trimRangeNow().start)
+        val prepend = if (effectiveStyle().introAudio) 0.0 else introDurPreview()
+        if (introActive) drawFrame(cv, w, h, trimmedSongNow(), introElapsed, effectiveStyle(), null)
+        else drawFrame(cv, w, h, trimmedSongNow(), prepend + songT, effectiveStyle(), spectrumAt(playTime))
         if (pv.drawable == null) pv.setImageBitmap(bmp) else pv.invalidate()
         previewFullImg?.let { img ->
             if (img.tag !== bmp) { img.setImageBitmap(bmp); img.tag = bmp } else img.invalidate()
@@ -1883,8 +2042,8 @@ class MainActivity : Activity() {
             .putInt("customBg", customBg ?: Int.MIN_VALUE).putInt("customCard", customCard ?: Int.MIN_VALUE)
             .putInt("customAccent", customAccent ?: Int.MIN_VALUE).putInt("customButton", customButton ?: Int.MIN_VALUE)
             .putInt("whisperTier", whisperTier).putFloat("trimStartSec", trimStartSec).putFloat("trimEndSec", trimEndSec)
-            .putInt("res", res).putInt("fps", fps).putInt("videoBitrateTier", videoBitrateTier).putInt("audioBitrateKbps", audioBitrateKbps).putBoolean("accordionExclusive", accordionExclusive).putBoolean("normalize", normalize).putBoolean("fade", fade)
-            .putInt("uiRadius", uiRadius).putBoolean("uiV6", true).putFloat("uiFontScale", uiFontScale)
+            .putInt("res", res).putInt("fps", fps).putInt("videoBitrateTier", videoBitrateTier).putInt("audioBitrateKbps", audioBitrateKbps).putBoolean("accordionExclusive", accordionExclusive).putBoolean("normalize", normalize).putBoolean("fade", fade).putString("loudnessTier", loudnessTier.name)
+            .putInt("uiRadius", uiRadius).putBoolean("uiV6", true).putBoolean("uiV7", true).putBoolean("uiV8", true).putFloat("uiFontScale", uiFontScale)
             .putBoolean("hapticsOn", hapticsOn).putFloat("hapticIntensity", hapticIntensity)
             .putString("spotifyClientId", spotifyClientId).putString("aiProvider", aiProviderId).putString("aiBaseUrl", aiBaseUrl).putString("aiModel", aiModel).putInt("appearanceMode", appearanceMode).putInt("schemeIdx", schemeIdx).putBoolean("karaoke", style.karaoke)
             .putInt("template", style.template).putInt("aiTemplate", style.aiTemplate)
@@ -1897,7 +2056,7 @@ class MainActivity : Activity() {
             .putBoolean("previewAutoplay", previewAutoplay).putBoolean("previewSticky", previewSticky)
             .putBoolean("showTrans", style.showTrans).putBoolean("showSpectrum", style.showSpectrum)
             .putBoolean("showIntroDots", style.showIntroDots)
-            .putBoolean("showTonearm", false).putBoolean("showIntroCard", style.showIntroCard).putFloat("introCardSec", style.introCardSec).putBoolean("liquefy", style.liquefy)
+            .putBoolean("showTonearm", false).putBoolean("showIntroCard", style.showIntroCard).putFloat("introCardSec", style.introCardSec).putBoolean("introAudio", style.introAudio).putString("introLabel", style.introLabel).putString("introTitle", style.introTitle).putString("introArtist", style.introArtist).putString("introAlbum", style.introAlbum).putString("introGenre", style.introGenre).putBoolean("liquefy", style.liquefy)
             .putBoolean("grain", style.grain).putString("watermark", style.watermark).putString("hook", style.hook)
             .putFloat("blur", style.blur).putFloat("darken", style.darken).putFloat("fontScale", style.fontScale)
             .putInt("layout", style.layout).putBoolean("serif", style.serif).putInt("align", style.align)
@@ -1917,7 +2076,10 @@ class MainActivity : Activity() {
             videoBitrateTier = sp.getInt("videoBitrateTier", 1).coerceIn(0,3); audioBitrateKbps = sp.getInt("audioBitrateKbps", 320)
             accordionExclusive = sp.getBoolean("accordionExclusive", false)
             normalize = sp.getBoolean("normalize", normalize); fade = sp.getBoolean("fade", fade)
-            uiRadius = sp.getInt("uiRadius", uiRadius); if (!sp.getBoolean("uiV6", false)) { if (uiRadius >= 30) uiRadius = 20 }; uiFontScale = sp.getFloat("uiFontScale", uiFontScale)
+            loudnessTier = try { LoudnessTier.valueOf(sp.getString("loudnessTier", "") ?: "") }
+                catch (_: Exception) { LoudnessTier.fromNormalize(normalize) }
+            normalize = loudnessTier != LoudnessTier.OFF
+            uiRadius = sp.getInt("uiRadius", uiRadius); if (!sp.getBoolean("uiV8", false)) { uiRadius = 20 } // flat style restored; uiFontScale = sp.getFloat("uiFontScale", uiFontScale)
             appearanceMode = sp.getInt("appearanceMode", 1); schemeIdx = sp.getInt("schemeIdx", 0).coerceAtLeast(0); spotifyClientId = sp.getString("spotifyClientId", "") ?: ""
             aiBaseUrl = sp.getString("aiBaseUrl", "") ?: ""; aiModel = sp.getString("aiModel", "") ?: ""
             aiProviderId = sp.getString("aiProvider", null)
@@ -1928,7 +2090,7 @@ class MainActivity : Activity() {
             bgCatTab = sp.getString("bgCatTab", null) ?: HotUpdate.uiString("defaultBgCat", "推荐")
             aiBgMode = sp.getInt("aiBgMode", 0).coerceIn(0,2); aiBgTier = sp.getInt("aiBgTier", 0).coerceIn(0,2)
             style = style.copy(showTrans = sp.getBoolean("showTrans", true),
-                showSpectrum = sp.getBoolean("showSpectrum", true), showTonearm = false, showIntroCard = sp.getBoolean("showIntroCard", false), introCardSec = sp.getFloat("introCardSec", HotUpdate.uiInt("introCardSec", 3).toFloat()),
+                showSpectrum = sp.getBoolean("showSpectrum", true), showTonearm = false, showIntroCard = sp.getBoolean("showIntroCard", false), introAudio = sp.getBoolean("introAudio", false), introCardSec = sp.getFloat("introCardSec", HotUpdate.uiInt("introCardSec", 3).toFloat()), introLabel = sp.getString("introLabel", "") ?: "", introTitle = sp.getString("introTitle", "") ?: "", introArtist = sp.getString("introArtist", "") ?: "", introAlbum = sp.getString("introAlbum", "") ?: "", introGenre = sp.getString("introGenre", "") ?: "",
                 showIntroDots = sp.getBoolean("showIntroDots", true),
                 liquefy = sp.getBoolean("liquefy", false), grain = sp.getBoolean("grain", false),
                 watermark = sp.getString("watermark", HotUpdate.uiString("watermark", "@hANDs_dB")) ?: "@hANDs_dB",
@@ -1936,11 +2098,11 @@ class MainActivity : Activity() {
                 darken = sp.getFloat("darken", 0.45f), fontScale = sp.getFloat("fontScale", 1f),
                 layout = sp.getInt("layout", 0), serif = sp.getBoolean("serif", false),
                 align = sp.getInt("align", 0), transFirst = sp.getBoolean("transFirst", false),
-                aspect = sp.getInt("aspect", 0), vertical = sp.getInt("aspect", 0) == 1 || sp.getInt("aspect", 0) == 3,
-                // 26 (AI MV) is a bottom tab, not a template: migrate old saves.
+                aspect = 0, vertical = false, // 画幅/安全框已去掉，固定 16:9
+                // 26 (AI MV) tab hidden, not a template: migrate old saves.
                 // 37 旧「自动 shader 模板」迁移为背景效果层 + 紫夜卡片骨架
                 template = sp.getInt("template", 0).let { if (it == 37) 36 else it }
-                    .takeIf { it in 0..25 || it in 27..36 } ?: 0,
+                    .takeIf { it in 0..25 || it in 27..36 || it in 38..43 } ?: 0,
                 aiTemplate = sp.getInt("aiTemplate", 36).let { if (it == 37) 36 else it }
                     .takeIf { it in 0..25 || it in 27..36 } ?: 36,
                 bgShader = sp.getBoolean("bgShader", HotUpdate.uiBool("bgEffectDefaultOn", false) || sp.getInt("template", 0) == 37 || sp.getInt("aiTemplate", 36) == 37),
@@ -2337,24 +2499,34 @@ class MainActivity : Activity() {
         val bgView = BgView(this, bg, accent, dark)
         root.addView(bgView, FrameLayout.LayoutParams(-1, -1))
         val main = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        // Status/navigation bar adaptation: content clears system bars.
+        root.setOnApplyWindowInsetsListener { _, insets ->
+            main.setPadding(0, insets.systemWindowInsetTop, 0, insets.systemWindowInsetBottom)
+            insets
+        }
+        root.requestApplyInsets()
+        handler.removeCallbacks(navShowRunnable); navHidden = false; exportFabRef = null
         val scroll = SmoothScrollView(this).apply {
             scrollView = this
             layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
             isVerticalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
         }
-        content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(20), dp(20), dp(132)) }
+        content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(24), dp(16), if (tab == 0) dp(188) else dp(124)) }
         scroll.addView(content); main.addView(scroll); root.addView(main)
+        attachNavAutoHide(scroll)
 
-        // iOS large title per tab
-        val titles = listOf("生成", "歌单", "AI MV", "封面", "社区", "我的设置")
-        content.addView(tv("hANDs#dB", 15f, true).apply {
-            setTextColor(Color.rgb(255, 45, 85)) // logo: all red, bold
-            letterSpacing = 0.08f
-            layoutParams = LinearLayout.LayoutParams(-2, -2)
+        val pageTitles = listOf("生成", "歌单", "封面", "社区", "我的设置")
+        val topRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+        }
+        topRow.addView(tv("hANDs#dB", 13f, true).apply {
+            setTextColor(accent); letterSpacing = 0.14f
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         })
-        content.addView(tv(titles[tab], 34f, true).apply {
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) }
+        content.addView(topRow)
+        content.addView(tv(pageTitles[tab], 32f, true).apply {
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
         })
         statusTv = tv(statusText(), 13f, a = 130).apply {
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) }
@@ -2363,17 +2535,17 @@ class MainActivity : Activity() {
         content.addView(Space(this).apply { layoutParams = LinearLayout.LayoutParams(-1, dp(24)) })
 
         var stickyTopPad = dp(18)
-        if (tab == 0 || tab == 2) { // pinned preview on 生成 and AI MV tabs
+        if (tab == 0) { // pinned preview on 生成 tab
             // Pinned preview: video at original size fixed to the top while
             // controls scroll underneath. Progress bar is an embedded overlay
             // inside the video: tap video shows it, idle auto-hides, drag seeks.
             val (fw, fh) = frameSize()
             preview = ImageView(this).apply {
                 scaleType = ImageView.ScaleType.FIT_CENTER
-                background = glass(cardC, 28, 255)
+                background = null // transparent around video, no black block
                 outlineProvider = object : ViewOutlineProvider() {
                     override fun getOutline(v: View, o: Outline) =
-                        o.setRoundRect(0, 0, v.width, v.height, dp(28).toFloat())
+                        o.setRoundRect(0, 0, v.width, v.height, dp(20).toFloat())
                 }
                 clipToOutline = true; elevation = 0f
                 setLayerType(View.LAYER_TYPE_HARDWARE, null)
@@ -2387,7 +2559,18 @@ class MainActivity : Activity() {
                     val r = trimRangeNow()
                     if (r.duration > 0) {
                         playTime = r.start + frac * r.duration
-                        player?.seekTo((playTime * 1000).toInt())
+                        if (frac * r.duration < 0.3 && introDurPreview() > 0 &&
+                            !effectiveStyle().introAudio) {
+                            // scrubbed back to the top: re-arm intro
+                            playTime = r.start; introActive = true; introElapsed = 0.0
+                            try { player?.pause() } catch (_: Exception) { }
+                            player?.seekTo((r.start * 1000).toInt())
+                            if (previewPlaying || (player?.let { try { it.isPlaying } catch (_: Exception) { false } } == true))
+                                previewPlaying = true
+                        } else {
+                            introActive = false
+                            player?.seekTo((playTime * 1000).toInt())
+                        }
                         previewLastMs = SystemClock.elapsedRealtime()
                         updatePreview()
                     }
@@ -2399,9 +2582,10 @@ class MainActivity : Activity() {
                 }
             }
             val wrap = FrameLayout(this).apply {
+                setBackgroundColor(Color.TRANSPARENT)
                 outlineProvider = object : ViewOutlineProvider() {
                     override fun getOutline(v: View, o: Outline) =
-                        o.setRoundRect(0, 0, v.width, v.height, dp(28).toFloat())
+                        o.setRoundRect(0, 0, v.width, v.height, dp(20).toFloat())
                 }
                 clipToOutline = true; elevation = 0f
             }
@@ -2427,7 +2611,7 @@ class MainActivity : Activity() {
                 content.addView(wrap)
                 stickyTopPad = dp(18)
             }
-            content.setPadding(dp(20), stickyTopPad, dp(20), dp(132))
+            content.setPadding(dp(16), stickyTopPad, dp(16), dp(188)) // clear nav + thumb export button
             playBtn = null; timeTv = null; previewWave = null
             if (song.title.isNotEmpty()) wrap.post { showPreviewProgress() }
         } else {
@@ -2436,42 +2620,54 @@ class MainActivity : Activity() {
         }
 
         currentStickyTopPad = stickyTopPad
-        when (tab) { 0 -> tabGenerate(false); 1 -> tabPlaylist(); 2 -> tabGenerate(true); 3 -> tabCover(); 4 -> tabCommunity(); else -> tabSettings() }
+        when (tab) { 0 -> tabGenerate(false); 1 -> tabPlaylist(); 2 -> tabCover(); 3 -> tabCommunity(); else -> tabSettings() }
 
-        // No sticky action: export lives in-flow at the end of the generate flow (section 4).
-        // floating solid bottom nav, fully rounded capsule
+        // Five-tab bottom nav (flat solid + hairline, never auto-hides).
         val navWrap = FrameLayout(this).apply {
-            layoutParams = FrameLayout.LayoutParams(-1, dp(66)).apply {
-                gravity = Gravity.BOTTOM; leftMargin = dp(16); rightMargin = dp(16); bottomMargin = dp(18)
-            }
-            outlineProvider = object : ViewOutlineProvider() {
-                override fun getOutline(v: View, o: Outline) =
-                    o.setRoundRect(0, 0, v.width, v.height, dp(33).toFloat())
-            }
-            clipToOutline = true; elevation = 0f
-            background = glass(if (dark) Color.rgb(24, 24, 24) else Color.WHITE, 33, if (dark) 222 else 238)
+            setBackgroundColor(bg)
+            layoutParams = FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM)
         }
-        // Nav material: subtle Gaussian blur (API 31+) over a flat solid backdrop.
-        if (Build.VERSION.SDK_INT >= 31) {
-            val blurLayer = ImageView(this).apply {
-                scaleType = ImageView.ScaleType.CENTER_CROP
-                setImageBitmap(bgView.snapshot(240, 80))
-                setRenderEffect(android.graphics.RenderEffect.createBlurEffect(28f, 28f, android.graphics.Shader.TileMode.CLAMP))
-                alpha = 0.45f
-            }
-            navWrap.addView(blurLayer, FrameLayout.LayoutParams(-1, -1))
-        }
-        val nav = NavView(this, listOf("生成", "歌单", "AI MV", "封面", "社区", "我的设置"), tab, accent, textC,
-            badgeIndex = if (hasUnreadAnnounce()) 4 else -1) { i ->
-            if (tab != i) {
-                prevTab = tab
-                tab = i; if (i != 5) settingsPage = null
-                buildUi(animate = true, preserveScroll = false)
-            }
-        }
-        navWrap.addView(nav, FrameLayout.LayoutParams(-1, -1))
+        val navCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        navCol.addView(hairline().apply {
+            layoutParams = LinearLayout.LayoutParams(-1, dp(1))
+        })
+        val navTabs = listOf(0, 1, 3, 4) // 封面栏隐藏，入口在生成页
+        navCol.addView(NavView(this, listOf("生成", "歌单", "社区", "我的"),
+            navTabs.indexOf(tab).coerceAtLeast(0),
+            accent, textC, badgeIndex = if (hasUnreadAnnounce()) 2 else -1,
+            icons = listOf(0, 1, 3, 4)) { i ->
+            val target = navTabs[i]
+            if (target != tab) goPage(target)
+        })
+        navWrap.addView(navCol)
         navWrapRef = navWrap
         root.addView(navWrap)
+        // Thumb-zone export button （生成 tab only): floating flat pill in the
+        // bottom-right thumb arc, above the nav. Tap pops the original
+        // export panel as a bottom sheet.
+        if (tab == 0) {
+            val exportFab = Button(this).apply {
+                text = "⤓ 导出"; isAllCaps = false; textSize = 17f
+                minHeight = dp(56); minWidth = dp(132)
+                background = GlassDrawable(accent, dp(28).toFloat(),
+                    Color.TRANSPARENT, Color.TRANSPARENT)
+                setTextColor(ColorLib.onColor(accent))
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                stateListAnimator = null; elevation = 0f
+                contentDescription = "导出，打开导出面板"
+                layoutParams = FrameLayout.LayoutParams(-2, dp(56),
+                    Gravity.BOTTOM or Gravity.END).apply {
+                    rightMargin = dp(16); bottomMargin = dp(97)
+                }
+                pressAnim(this)
+                setOnClickListener { haptic(); showExportSheet() }
+            }
+            exportFabRef = exportFab
+            root.addView(exportFab)
+            exportFab.alpha = 0f; exportFab.translationY = dp(16).toFloat()
+            exportFab.animate().alpha(1f).translationY(0f).setDuration(340)
+                .setInterpolator(OvershootInterpolator(0.7f)).start()
+        }
         // adjustNothing: IME overlays without resizing/moving the bottom nav.
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
         setContentView(root)
@@ -2513,16 +2709,16 @@ class MainActivity : Activity() {
         }
     }
     private fun statusText(): String = when {
+        tab == 0 && song.title.isEmpty() -> "粘贴链接、搜索或上传，先选一首歌"
         song.title.isNotEmpty() -> "${song.title} - ${song.artist} · 歌词 ${song.cues.size} 行 · $transSource"
         tab == 1 -> "粘贴公开歌单链接，点一首直接生成"
-        tab == 2 -> "AI 全自动：选模板 + 背景生成，一键出片"
-        tab == 3 -> "封面图 + 标题文案，横竖三种尺寸保存"
-        tab == 4 -> "社区 · 广场 / 聊天室 / 作品"
+        tab == 2 -> "封面生成，横竖三种尺寸保存"
+        tab == 3 -> "社区 · 聊天室 / 讨论"
         else -> ""
     }
 
     private fun tabGenerate(aiMv: Boolean) {
-        section(content, "s1", "1 · 歌曲", if (song.title.isEmpty()) "未生成" else song.title) { c ->
+        section(content, "s1", "歌曲", if (song.title.isEmpty()) "未生成" else song.title) { c ->
             c.addView(tv("支持网易云 QQ Spotify Apple YouTube", 12.5f, a = 160))
             val (linkWrap, linkEt) = clearableInput("", linkText) { linkText = "" }
             linkEt.addTextChangedListener(object : android.text.TextWatcher {
@@ -2542,6 +2738,7 @@ class MainActivity : Activity() {
                 status("已生成：${s.title} - ${s.artist}，歌词 ${s.cues.size} 行 · $transSource" +
                     if (s.sameNameCandidates.size > 1) " · 同名歌手 ${s.sameNameCandidates.size} 位，点入口可换" else "")
                 buildUi()
+                reattachDownloadedAudio(s)
             }
             c.addView(btn("♪  生成", true) {
                 linkText = linkEt.text.toString().trim()
@@ -2650,7 +2847,7 @@ class MainActivity : Activity() {
                 audioRow.addView(replaceBtn)
                 val removeBtn = btn("✕") {
                     player?.release(); player = null
-                    pcm = null; envelope = null; audioName = ""
+                    pcm = null; envelope = null; audioFeatures = null; audioName = ""; loadedAudioPath = ""
                     previewPlaying = false
                     status("音频已移除")
                     buildUi()
@@ -2662,7 +2859,7 @@ class MainActivity : Activity() {
             c.addView(btn("▧  换封面图") {
                 startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*" }, 5)
             })
-            c.addView(tv("音频可本地上传，也可在上面搜到后直接下载载入。${transCoverage(song)}", 12f, a = 150))
+            c.addView(tv("音频可本地上传，也可在下面搜到后直接下载载入。${transCoverage(song)}", 12f, a = 150))
             if (song.title.isNotEmpty()) {
                 c.addView(fieldLabel("歌名 / 歌手 / 专辑"))
                 val titleEt = input("歌名", song.title)
@@ -2676,17 +2873,152 @@ class MainActivity : Activity() {
                     buildUi()
                 })
             }
+            // 搜索下载并入歌曲分栏，不再单独一栏
+            c.addView(fieldLabel("搜索下载"))
+            musicBody(c)
         }
 
-        section(content, "mdl", "搜索下载", mdlSummary()) { c -> musicBody(c) }
+        section(content, "s3", "版式", "") { c ->
+            if (aiMv) {
+                c.addView(fieldLabel("AI 全自动生成"))
+                aiTemplateEntry(c)
+                c.addView(tv("一套固定模板，全自动生成：背景动画按每句歌词意境切场景色调与元素、按曲风能量控制推镜/涟漪/辉光，转场卡底鼓；左上歌名、右上 BPM、右侧计数随拍跳变、中文大字幕逐句卡点高亮、底部三组分频 dB HUD + 波形段落线。离线程序化动画，不用等找图。选歌、传音频，点下面一键生成，预览满意直接导出（默认 2K60）。", 13.5f, a = 190))
+                c.addView(btn("✦ 一键全自动生成", true) {
+                    if (song.title.isEmpty() && song.cues.isEmpty())
+                        status("先在第 1 步粘链接生成歌曲，再传本地音频")
+                    else {
+                        val topAnim = animLibraryRanked(song).firstOrNull()
+                        style = style.copy(animEffect = (topAnim?.first?.state ?: 0) + 1,
+                            aspect = 0, vertical = false,
+                            showTrans = true, showSpectrum = true, footageStyle = "AI 全自动")
+                        res = 1440; fps = 60; saveSettings(); buildUi(); transitionPreview()
+                        status("版式已套用（${aiTemplateName()}）：≈${seaEstBpm(song)} BPM · 预览中" +
+                            if (aiBgMode == 0) "，程序化背景，满意点导出" else "，AI 背景生成中…")
+                        if (aiBgMode > 0) startAiBgPipeline()
+                    }
+                })
+                c.addView(tv("每首歌变的只有背景动画与数值/字幕内容，版式固定。实景配图已下线。", 12f, a = 140))
+            } else {
+                c.addView(fieldLabel("版式"))
+                segmented(c, listOf("大封面", "黑胶", "居中字幕"), style.layout) { style = style.copy(layout = it) }
+                templateEntry(c)
+            }
+            // 背景与视频模板同级，排在模板下面，点开弹 sheet（同模板款）
+            pickerEntry(c, "◍", "背景",
+                if (style.bgShader) (animLibraryAll().firstOrNull { it.id == style.shaderChoice }
+                    ?.name?.substringBefore("·") ?: "效果素材") else "模板自带") { valueTv ->
+                lateinit var refill: () -> Unit
+                showPickerSheet("背景", 0.72f) { box ->
+                    refill = {
+                        box.removeAllViews()
+                        bgSecondarySection(box, aiMv, rebuild = { refill() },
+                            onChanged = { name -> valueTv.text = name })
+                        box.alpha = 0f; box.translationY = dp(10).toFloat()
+                        box.animate().alpha(1f).translationY(0f).setDuration(300)
+                            .setInterpolator(DecelerateInterpolator(1.8f)).start()
+                    }
+                    refill()
+                }
+            }
+            fontEntry(c)
+            spectrumEntry(c)
+            c.addView(fieldLabel("对齐 / 翻译"))
+            segmented(c, listOf("左对齐", "居中", "右对齐"), style.align) { style = style.copy(align = it) }
+            segmented(c, listOf("原文为主", "译文为主"), if (style.transFirst) 1 else 0) { style = style.copy(transFirst = it == 1) }
+            slider(c, "歌词字号", style.fontScale, 0.7f, 1.5f, { "%.0f%%".format(it * 100) }) { style = style.copy(fontScale = it) }
+            c.addView(fieldLabel("画面元素"))
+            val introEntryBox = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                visibility = if (style.showIntroCard) View.VISIBLE else View.GONE
+            }
+            elementTiles(c, listOf(
+                Triple("译", "翻译", style.showTrans to { v: Boolean -> style = style.copy(showTrans = v) }),
+                Triple("字", "逐字", style.karaoke to { v: Boolean -> style = style.copy(karaoke = v) }),
+                Triple("≋", "频谱", style.showSpectrum to { v: Boolean -> style = style.copy(showSpectrum = v) }),
+                Triple("…", "前奏点", style.showIntroDots to { v: Boolean -> style = style.copy(showIntroDots = v) }),
+                Triple("▣", "片头", style.showIntroCard to { v: Boolean ->
+                    style = style.copy(showIntroCard = v); saveSettings()
+                    introEntryBox.visibility = if (v) View.VISIBLE else View.GONE
+                    introEntryBox.alpha = 0f; introEntryBox.translationY = dp(10).toFloat()
+                    introEntryBox.animate().alpha(1f).translationY(0f).setDuration(300)
+                        .setInterpolator(DecelerateInterpolator(1.8f)).start()
+                }),
+                Triple("◍", "液化", style.liquefy to { v: Boolean -> style = style.copy(liquefy = v) }),
+                Triple("✦", "胶片", style.grain to { v: Boolean -> style = style.copy(grain = v) }),
+                Triple("♫", "音量", normalize to { v: Boolean -> setLoudnessTier(if (v) LoudnessTier.STREAMING else LoudnessTier.OFF) }),
+                Triple("◐", "淡入淡出", fade to { v: Boolean -> fade = v })
+            ))
+            // 片头设置收进入口，点开弹 sheet，不再平铺；片头开启后才显示
+            c.addView(introEntryBox)
+            pickerEntry(introEntryBox, "▣", "片头设置",
+                if (style.showIntroCard) "开 · ${"%.1f".format(style.introCardSec)} 秒" else "关") { valueTv ->
+                var dlg: Dialog? = null
+                dlg = showPickerSheet("片头设置", 0.72f) { box ->
+                    switchRow(box, "片头", style.showIntroCard) { v ->
+                        style = style.copy(showIntroCard = v); saveSettings(); updatePreview()
+                        valueTv.text = if (v) "开 · ${"%.1f".format(style.introCardSec)} 秒" else "关"
+                        introEntryBox.visibility = if (v) View.VISIBLE else View.GONE
+                    }
+        slider(box, "片头时长", style.introCardSec, 1f, 6f, { "%.1f 秒".format(it) }) { style = style.copy(introCardSec = it) }
+        switchRow(box, "片头带音频（关=静音片头后起歌）", style.introAudio) { v ->
+            style = style.copy(introAudio = v); saveSettings()
+            if (v) { introActive = false; introElapsed = 0.0 }
+        }
+        // 片头文字可编辑: 留空跟随歌曲 (标识留空=每日推歌), 封面在片头卡片
+        val introLabelEt = input("片头标识（留空=每日推歌）", style.introLabel)
+        val introTitleEt = input("片头歌名（留空跟随歌曲）", style.introTitle)
+        val introArtistEt = input("片头歌手（留空跟随歌曲）", style.introArtist)
+        val introAlbumEt = input("片头专辑名（留空跟随歌曲）", style.introAlbum)
+        val introGenreEt = input("片头曲风风格（留空不显示，如 日式摇滚）", style.introGenre)
+        box.addView(fieldLabel("片头文字（标识 / 歌名 / 歌手 / 专辑 / 曲风）"))
+        box.addView(introLabelEt); box.addView(introTitleEt); box.addView(introArtistEt); box.addView(introAlbumEt); box.addView(introGenreEt)
+        box.addView(smallBtn("应用片头文字") {
+            style = style.copy(introLabel = introLabelEt.text.toString().trim(),
+                introTitle = introTitleEt.text.toString().trim(),
+                introArtist = introArtistEt.text.toString().trim(),
+                introAlbum = introAlbumEt.text.toString().trim(),
+                introGenre = introGenreEt.text.toString().trim())
+            saveSettings(); updatePreview(); status("片头文字已应用"); dlg?.dismiss()
+        })
+        slider(box, "片头淡入", fadeInSec, 0f, 3f, { "%.1f 秒".format(it) }) { fadeInSec = it }
+        slider(box, "片尾淡出", fadeOutSec, 0f, 4f, { "%.1f 秒".format(it) }) { fadeOutSec = it }
+                }
+                dlg.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+                dlg.setOnDismissListener {
+                    valueTv.text = if (style.showIntroCard)
+                        "开 · ${"%.1f".format(style.introCardSec)} 秒" else "关"
+                    introEntryBox.visibility =
+                        if (style.showIntroCard) View.VISIBLE else View.GONE
+                }
+            }
+            val wmEt = input("水印", style.watermark)
+            val hookEt = input("钩子文案", style.hook)
+            c.addView(fieldLabel("水印 / 钩子文案")); c.addView(wmEt); c.addView(hookEt)
+            c.addView(smallBtn("应用水印与钩子") {
+                style = style.copy(watermark = wmEt.text.toString(), hook = hookEt.text.toString()); buildUi()
+            })
+            val prog = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+                max = 100; visibility = View.GONE; tag = "exportProg"
+                progressTintList = ColorStateList.valueOf(accent)
+                progressBackgroundTintList = ColorStateList.valueOf(alpha(textC, 40))
+            }
+            c.addView(prog)
+        }
 
-        section(content, "s2", "2 · 对齐", if (pcm == null) "未上传音频" else "偏移 ${"%.2f".format(offset)}s") { c ->
+        section(content, "s2", "对齐", if (pcm == null) "未上传音频" else "偏移 ${"%.2f".format(offset)}s") { c ->
             wave = WaveView(this).apply {
                 env = envelope; duration = pcm?.duration ?: song.duration
                 cueTimes = song.cues.map { it.t + offset }; accent = this@MainActivity.accent; fg = textC
                 layoutParams = LinearLayout.LayoutParams(-1, dp(72))
                 background = inset(14)
-                onSeek = { t -> player?.seekTo((t * 1000).toInt()); playTime = t; updatePreview(); invalidate() }
+                onSeek = { t ->
+                    val r = trimRangeNow()
+                    if (t <= r.start + 0.3 && introDurPreview() > 0 && !effectiveStyle().introAudio) {
+                        playTime = r.start; introActive = true; introElapsed = 0.0
+                        try { player?.pause() } catch (_: Exception) { }
+                        player?.seekTo((r.start * 1000).toInt())
+                    } else { introActive = false; player?.seekTo((t * 1000).toInt()); playTime = t }
+                    updatePreview(); invalidate() }
             }
             c.addView(wave)
             c.addView(fieldLabel("AI 对齐模型"))
@@ -2761,17 +3093,59 @@ class MainActivity : Activity() {
                 r2.addView(smallBtn("重来") { tapIdx = 0; buildUi() })
                 c.addView(r2)
             }
+            // 批次B·逐字打点 + Enhanced LRC 导出（原地更新进度，不整页刷新）
+            val wordTapRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            wordTapRow.addView(smallBtn(if (tapSession != null) "退出逐字打点" else "逐字打点") {
+                tapSession = if (tapSession != null) null
+                    else if (song.cues.isEmpty()) { status("没有歌词"); null }
+                    else TapSyncSession(song.cues, TapSyncMode.WORD)
+                if (tapSession != null) status("播放后跟着唱，逐字点下面大按钮")
+                buildUi()
+            })
+            wordTapRow.addView(smallBtn("导出逐字 LRC") {
+                saveText(exportEnhancedLrc(trimmedSongNow().cues, 0.0, song.title, song.artist),
+                    "${song.title.ifEmpty { "lyrics" }}-enhanced.lrc")
+            })
+            c.addView(wordTapRow)
+            tapSession?.let { sess ->
+                val progTv = tv(sess.progressText(), 14f, true); c.addView(progTv)
+                val tapBtn = btn("这个字开始了", true) {
+                    haptic(HapticFeedbackConstants.VIRTUAL_KEY)
+                    if (sess.tap(playTime)) {
+                        tapSession = null; cachedTrimSong = null
+                        status("逐字打点完成，可导出逐字 LRC"); buildUi()
+                    } else { progTv.text = sess.progressText(); updatePreview() }
+                }
+                tapBtn.layoutParams = LinearLayout.LayoutParams(-1, dp(72)).apply { topMargin = dp(8) }
+                c.addView(tapBtn)
+                val r3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                r3.addView(smallBtn("跳过字") {
+                    if (sess.skip()) { tapSession = null; cachedTrimSong = null; status("逐字打点完成"); buildUi() }
+                    else progTv.text = sess.progressText()
+                })
+                r3.addView(smallBtn("撤销") { sess.undo(); progTv.text = sess.progressText(); updatePreview() })
+                r3.addView(smallBtn("重来") { sess.reset(); progTv.text = sess.progressText(); updatePreview() })
+                c.addView(r3)
+            }
             slider(c, "歌词偏移", offset, -3f, 3f, { "%.2fs".format(it) }) { offset = it }
             val fine = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            for ((label, d) in listOf("-0.5" to -0.5f, "-0.1" to -0.1f, "+0.1" to 0.1f, "+0.5" to 0.5f)) {
-                fine.addView(smallBtn(label) { offset += d; status("偏移 ${"%.2f".format(offset)}s"); updatePreview() })
+            for ((i, pair) in listOf("-0.5" to -0.5f, "-0.1" to -0.1f, "+0.1" to 0.1f, "+0.5" to 0.5f).withIndex()) {
+                val (label, d) = pair
+                fine.addView(smallBtn(label) {
+                    offset += d; status("偏移 ${"%.2f".format(offset)}s"); updatePreview()
+                }.apply {
+                    setPadding(dp(4), 0, dp(4), 0)
+                    layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
+                        topMargin = dp(8); if (i < 3) rightMargin = dp(8)
+                    }
+                })
             }
-            fine.addView(smallBtn("重新自动矫正") {
+            c.addView(fine)
+            c.addView(smallBtn("重新自动矫正") {
                 val p = pcm
                 if (p == null) status("先上传音频")
                 else thread { offset = 0f; val msg = alignCues(song.cues, p); runOnUiThread { status(msg); buildUi() } }
             })
-            c.addView(fine)
             val transRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             transRow.addView(smallBtn("自动找翻译") {
                 status("找翻译中…")
@@ -2801,96 +3175,81 @@ class MainActivity : Activity() {
         }
 
 
-        section(content, "s3", "3 · 版式", if (layoutSubTab == 1) "背景 · ${animLibraryAll().size} 条" else "") { c ->
-            segmented(c, listOf("版式", "背景"), layoutSubTab) {
-                if (layoutSubTab != it) { layoutSubTab = it; buildUi() }
+    }
+
+    /** Original export panel, now a bottom sheet popped from the thumb-zone
+     *  export button. Same controls as before: trim, quality/fps, bitrates,
+     *  loudness, loudest-10s, preflight, generate, other exports. */
+    private fun showExportSheet() {
+        if (exportSheet?.isShowing == true) return
+        lateinit var dialog: Dialog
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(16), dp(24), dp(24))
+            background = glass(cardC, uiRadius, if (dark) 238 else 245)
+        }
+        sheet.addView(View(this).apply {
+            background = rounded(alpha(textC, if (dark) 70 else 55), 3)
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(5)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(12)
             }
-            if (layoutSubTab == 1) {
-                bgSecondarySection(c, aiMv)
-            } else {
-            c.addView(fieldLabel("一键预设"))
-            segmented(c, listOf("横屏 · 2K60", "竖屏 · 9:16", "安全 · 不挡字"),
-                when (style.aspect) { 3 -> 2; 1 -> 1; else -> 0 }) {
-                if (it == 2) { style = style.copy(aspect = 3, vertical = true, layout = 0); res = 1080; fps = 60 }
-                else if (it == 1) { style = style.copy(aspect = 1, vertical = true, layout = 0); res = 1080; fps = 60 }
-                else { style = style.copy(aspect = 0, vertical = false, layout = 0); res = 1440; fps = 60 }
-                content.post { buildUi() }
-            }
-            if (aiMv) {
-                c.addView(fieldLabel("AI 全自动生成"))
-                aiTemplateEntry(c)
-                c.addView(tv("一套固定模板，全自动生成：背景动画按每句歌词意境切场景色调与元素、按曲风能量控制推镜/涟漪/辉光，转场卡底鼓；左上歌名、右上 BPM、右侧计数随拍跳变、中文大字幕逐句卡点高亮、底部三组分频 dB HUD + 波形段落线。离线程序化动画，不用等找图。选歌、传音频，点下面一键生成，预览满意直接导出（默认 2K60）。", 13.5f, a = 190))
-                c.addView(btn("✦ 一键全自动生成", true) {
-                    if (song.title.isEmpty() && song.cues.isEmpty())
-                        status("先在第 1 步粘链接生成歌曲，再传本地音频")
-                    else {
-                        val topAnim = animLibraryRanked(song).firstOrNull()
-                        style = style.copy(animEffect = (topAnim?.first?.state ?: 0) + 1,
-                            aspect = 0, vertical = false,
-                            showTrans = true, showSpectrum = true, footageStyle = "AI 全自动")
-                        res = 1440; fps = 60; saveSettings(); buildUi(); transitionPreview()
-                        status("版式已套用（${aiTemplateName()}）：≈${seaEstBpm(song)} BPM · 预览中" +
-                            if (aiBgMode == 0) "，程序化背景，满意点导出" else "，AI 背景生成中…")
-                        if (aiBgMode > 0) startAiBgPipeline()
-                    }
-                })
-                c.addView(tv("每首歌变的只有背景动画与数值/字幕内容，版式固定。实景配图已下线。", 12f, a = 140))
-            } else {
-                c.addView(fieldLabel("版式"))
-                segmented(c, listOf("大封面", "黑胶", "居中字幕"), style.layout) { style = style.copy(layout = it) }
-                templateEntry(c)
-            }
-            c.addView(fieldLabel("画幅"))
-            segmented(c, listOf("16:9", "9:16", "1:1", "安全 9:16"), style.aspect) {
-                style = style.copy(aspect = it, vertical = it == 1 || it == 3)
-            }
-            fontEntry(c)
-            spectrumEntry(c)
-            c.addView(fieldLabel("对齐 / 翻译"))
-            segmented(c, listOf("左对齐", "居中", "右对齐"), style.align) { style = style.copy(align = it) }
-            segmented(c, listOf("原文为主", "译文为主"), if (style.transFirst) 1 else 0) { style = style.copy(transFirst = it == 1) }
-            slider(c, "歌词字号", style.fontScale, 0.7f, 1.5f, { "%.0f%%".format(it * 100) }) { style = style.copy(fontScale = it) }
-            c.addView(fieldLabel("画面元素"))
-            elementTiles(c, listOf(
-                Triple("译", "翻译", style.showTrans to { v: Boolean -> style = style.copy(showTrans = v) }),
-                Triple("字", "逐字", style.karaoke to { v: Boolean -> style = style.copy(karaoke = v) }),
-                Triple("≋", "频谱", style.showSpectrum to { v: Boolean -> style = style.copy(showSpectrum = v) }),
-                Triple("…", "前奏点", style.showIntroDots to { v: Boolean -> style = style.copy(showIntroDots = v) }),
-                Triple("▣", "片头", style.showIntroCard to { v: Boolean -> style = style.copy(showIntroCard = v) }),
-                Triple("◍", "液化", style.liquefy to { v: Boolean -> style = style.copy(liquefy = v) }),
-                Triple("✦", "胶片", style.grain to { v: Boolean -> style = style.copy(grain = v) }),
-                Triple("♫", "音量", normalize to { v: Boolean -> normalize = v }),
-                Triple("◐", "淡入淡出", fade to { v: Boolean -> fade = v })
-            ))
-            slider(c, "片头时长", style.introCardSec, 1f, 6f, { "%.1f 秒".format(it) }) { style = style.copy(introCardSec = it) }
-            slider(c, "片头淡入", fadeInSec, 0f, 3f, { "%.1f 秒".format(it) }) { fadeInSec = it }
-            slider(c, "片尾淡出", fadeOutSec, 0f, 4f, { "%.1f 秒".format(it) }) { fadeOutSec = it }
-            val wmEt = input("水印", style.watermark)
-            val hookEt = input("钩子文案", style.hook)
-            c.addView(fieldLabel("水印 / 钩子文案")); c.addView(wmEt); c.addView(hookEt)
-            c.addView(smallBtn("应用水印与钩子") {
-                style = style.copy(watermark = wmEt.text.toString(), hook = hookEt.text.toString()); buildUi()
-            })
-            val prog = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-                max = 100; visibility = View.GONE; tag = "exportProg"
-                progressTintList = ColorStateList.valueOf(accent)
-                progressBackgroundTintList = ColorStateList.valueOf(alpha(textC, 40))
-            }
-            c.addView(prog)
+        })
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+        }
+        head.addView(tv("导出", 19f, true).apply {
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        })
+        head.addView(tv("${resLabel()} ${fps}fps · ${videoBitrateLabel()}码率", 13f, a = 150).apply {
+            layoutParams = LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(10) }
+        })
+        head.addView(tv("完成", 14.5f, true).apply {
+            gravity = Gravity.CENTER; background = inset(18)
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+            setOnClickListener { haptic(); dialog.dismiss() }
+        })
+        sheet.addView(head)
+        val inner = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        exportBody(inner)
+        val scroll = SmoothScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            layoutParams = LinearLayout.LayoutParams(-1,
+                (resources.displayMetrics.heightPixels * 0.72f).toInt())
+        }
+        scroll.addView(inner); sheet.addView(scroll)
+        dialog = Dialog(this).apply {
+            setContentView(sheet)
+            setCanceledOnTouchOutside(true)
+            setOnDismissListener { if (exportSheet === this) exportSheet = null }
+            window?.apply {
+                setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                setGravity(Gravity.BOTTOM)
+                setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT)
+                setDimAmount(0.32f)
+                attributes = attributes.apply { y = dp(16) }
             }
         }
+        sheet.layoutParams = FrameLayout.LayoutParams(-1, -2).apply {
+            leftMargin = dp(16); rightMargin = dp(16)
+        }
+        exportSheet = dialog
+        dialog.show()
+        sheet.alpha = 0f; sheet.translationY = dp(64).toFloat()
+        sheet.animate().alpha(1f).translationY(0f).setDuration(340)
+            .setInterpolator(OvershootInterpolator(0.55f)).start()
+    }
 
-        section(content, "s4", "4 · 导出", "${resLabel()} ${fps}fps · ${videoBitrateLabel()}码率") { c ->
+    private fun exportBody(c: LinearLayout) {
             c.addView(tv(
-                if (song.title.isEmpty()) "先在第 1 步生成歌曲，再回来导出。"
-                else if (pcm == null) "还没有音频：可以先导出无声视频，或回第 1 步上传音频再导出带声音的。"
+                if (song.title.isEmpty()) "先选一首歌，再回来导出。"
+                else if (pcm == null) "还没有音频：可以先导出无声视频，或上传音频再导出带声音的。"
                 else "音频已就绪，导出带声音的完整视频。", 13.5f, a = 170))
             // Export spec switching is in-place only: the segmented thumb slides
             // (nonlinear), the header summary pulses, and the estimate numbers
             // roll to the new values. Never rebuild the page for a spec change —
             // that killed the thumb animation and flashed the whole screen.
             var shownMbps = estVideoMbps()
-            var shownMbMin = shownMbps * 60 / 8 + audioBitrateKbps * 60 / 8000.0
+            var shownMbMin = shownMbps * 60 / 8 + estAudioKbps() * 60 / 8000.0
             var estAnim: ValueAnimator? = null
             fun estText(mbps: Double, mbMin: Double) =
                 "当前约 ${"%.1f".format(mbps)} Mbps · 约 ${"%.0f".format(mbMin)} MB/分钟。主流为平台推荐档，默认。"
@@ -2907,7 +3266,7 @@ class MainActivity : Activity() {
                         }.start()
                 }
                 val targetMbps = estVideoMbps()
-                val targetMbMin = targetMbps * 60 / 8 + audioBitrateKbps * 60 / 8000.0
+                val targetMbMin = targetMbps * 60 / 8 + estAudioKbps() * 60 / 8000.0
                 estAnim?.cancel()
                 val fromMbps = shownMbps; val fromMbMin = shownMbMin
                 estAnim = ValueAnimator.ofFloat(0f, 1f).apply {
@@ -2963,19 +3322,35 @@ class MainActivity : Activity() {
             segmented(c, listOf("720p", "1080p", "2K", "4K"), listOf(720,1080,1440,2160).indexOf(res).coerceAtLeast(0)) {
                 res = listOf(720,1080,1440,2160)[it]; refreshExportSpec()
             }
-            segmented(c, listOf("30fps", "60fps"), if (fps == 60) 1 else 0) {
-                fps = if (it == 1) 60 else 30; refreshExportSpec()
+            segmented(c, listOf("30fps", "60fps", "120fps高帧率"), listOf(30, 60, 120).indexOf(fps).let { if (it < 0) 1 else it }) {
+                fps = listOf(30, 60, 120)[it]; refreshExportSpec()
             }
+            c.addView(tv("高帧率走硬件编码加速；设备不支持 120fps 时自动降到 60/30，不会导出失败。", 12f, a = 145))
             c.addView(fieldLabel("视频码率"))
             segmented(c, listOf("流畅", "主流", "高码率", "极致"), videoBitrateTier) {
                 videoBitrateTier = it; refreshExportSpec()
             }
             c.addView(estTv)
             c.addView(fieldLabel("音频码率"))
-            segmented(c, listOf("192k", "256k", "320k"), listOf(192,256,320).indexOf(audioBitrateKbps).coerceAtLeast(0)) {
-                audioBitrateKbps = listOf(192,256,320)[it]; refreshExportSpec()
+            segmented(c, listOf("192k", "256k", "320k", "源音质"), listOf(192,256,320,0).indexOf(audioBitrateKbps).let { if (it < 0) 2 else it }) {
+                audioBitrateKbps = listOf(192,256,320,0)[it]; refreshExportSpec()
             }
-            c.addView(btn("⤓  生成视频并保存", true) { exportVideo() })
+            c.addView(tv("320k 拉满；源音质更高（如无损）时不降，最高跟到 512k。", 12f, a = 145))
+            c.addView(fieldLabel("母带响度 LUFS"))
+            segmented(c, listOf("原音量", "-23", "-16", "-14", "-11"), loudnessTier.ordinal) {
+                setLoudnessTier(LoudnessTier.values()[it])
+            }
+            // 批次B·最响10秒快速预览 + 导出预检（结果原地显示）
+            val preflightTv = tv("", 12.5f, a = 170)
+            val batchBRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            batchBRow.addView(smallBtn("▶ 最响 10 秒") { previewLoudest10s() })
+            batchBRow.addView(smallBtn("导出预检") {
+                preflightTv.text = currentPreflight().summary()
+                preflightTv.alpha = 0f; preflightTv.animate().alpha(1f).setDuration(280)
+                    .setInterpolator(DecelerateInterpolator(1.6f)).start()
+            })
+            c.addView(batchBRow); c.addView(preflightTv)
+            c.addView(btn("⤓  生成视频并保存", true) { exportSheet?.dismiss(); exportWithPreflight() })
             c.addView(tv("保存到系统「下载」。", 12f, a = 145))
             c.addView(fieldLabel("其他导出"))
             val other = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -2990,6 +3365,96 @@ class MainActivity : Activity() {
             })
             other.addView(smallBtn("素材来源") { showFootageCredits() })
             c.addView(other)
+    }
+
+    // ---- 批次B helpers: 预检 / 最响10秒 / 批量导出 ----
+    private fun currentPreflight(): PreflightReport {
+        val (w, h) = when (style.aspect) {
+            1, 3 -> res to (res * 16 / 9); 2 -> (res * 2 / 3) to (res * 2 / 3)
+            else -> (res * 16 / 9) to res
+        }
+        val dur = trimRangeNow().duration +
+            introPrependSec(trimmedSongNow(), effectiveStyle())
+        return runExportPreflight(this, trimmedSongNow(), effectiveStyle(),
+            w / 2 * 2, h / 2 * 2, fps, videoBitrateTier, estAudioKbps(),
+            dur, hasAudio = pcm != null)
+    }
+    private fun exportWithPreflight() {
+        if (song.title.isEmpty()) { exportVideo(); return }
+        val report = currentPreflight()
+        if (report.okToExport) {
+            if (report.warnings.isNotEmpty())
+                status("预检提醒 ${report.warnings.size} 条：${report.warnings.first().message}")
+            exportVideo(); return
+        }
+        AlertDialog.Builder(this).setTitle("导出预检未通过")
+            .setMessage(report.summary())
+            .setPositiveButton("仍要导出") { _, _ -> exportVideo() }
+            .setNegativeButton("取消", null).show()
+    }
+    private fun previewLoudest10s() {
+        val env = envelope ?: pcm?.envelope()?.also { envelope = it }
+        if (env == null) { status("先上传音频，才能找最响段"); return }
+        val win = loudestWindow(env, 10.0)?.let {
+            snapWindowToCues(it, song.cues.map { c -> Cue(c.t + offset, c.en) })
+        } ?: run { status("音频太短"); return }
+        val r = trimRangeNow()
+        if (isTrimmed() && (win.start < r.start - 0.05 || win.start >= r.end)) {
+            status("${win.label()}，在剪切范围外，先重置全曲再预览"); return
+        }
+        introActive = false; playTime = win.start
+        player?.seekTo((win.start * 1000).toInt())
+        try { player?.start() } catch (e: Exception) { }
+        previewPlaying = true; previewLastMs = SystemClock.elapsedRealtime()
+        ensureFrameLoop(); refreshPlayUi(); updatePreview()
+        status("▶ ${win.label()}，10 秒后自动停")
+        val token = ++loudPreviewToken
+        handler.postDelayed({
+            if (token == loudPreviewToken) {
+                player?.let { if (it.isPlaying) it.pause() }
+                previewPlaying = false; refreshPlayUi()
+            }
+        }, (win.duration * 1000).toLong())
+    }
+    private fun startBatchExport(progressTv: TextView) {
+        if (batchCancelled != null) { status("批量导出进行中"); return }
+        if (playlistTracks.isEmpty()) { status("先导入歌单"); return }
+        val config = BatchExportConfig(style = effectiveStyle(), res = res, fps = fps,
+            videoBitrateTier = videoBitrateTier, audioKbps = estAudioKbps(),
+            normalize = normalize,
+            fadeInSec = if (fade) fadeInSec.toDouble() else 0.0,
+            fadeOutSec = if (fade) fadeOutSec.toDouble() else 0.0)
+        val plan = planBatch(this, playlistTracks, config)
+        if (plan.withAudio == 0) {
+            progressTv.text = plan.summary() + "\n没有一首有本地音频：先去搜索下载下好再批量导出"
+            status("批量导出：本地无音频"); return
+        }
+        val cancelled = java.util.concurrent.atomic.AtomicBoolean(false)
+        batchCancelled = cancelled
+        progressTv.text = plan.summary() + "\n开始批量导出（套当前模板 ${templateName()}）…"
+        var lastShown = ""
+        thread {
+            val result = runBatchExport(this, playlistTracks, config, cancelled,
+                save = { f, name -> saveToDownloads(f, name, "video/mp4") }
+            ) { i, total, item, frac ->
+                val line = "批量导出 ${i + 1}/$total · ${item.track.title} · " +
+                    when (item.state) {
+                        BatchState.RUNNING -> "${item.message} ${(frac * 100).toInt()}%"
+                        BatchState.DONE -> "✓ ${item.message}"
+                        BatchState.FAILED -> "✕ ${item.message}"
+                        BatchState.SKIPPED -> "跳过：${item.message}"
+                        BatchState.QUEUED -> "排队"
+                    }
+                if (line != lastShown) { lastShown = line
+                    runOnUiThread { progressTv.text = line } }
+            }
+            runOnUiThread {
+                batchCancelled = null
+                progressTv.text = result.summary() + "\n" + result.items
+                    .filter { it.state == BatchState.FAILED }
+                    .joinToString("\n") { "✕ ${it.track.title}：${it.message}" }
+                status(result.summary())
+            }
         }
     }
 
@@ -3092,11 +3557,28 @@ class MainActivity : Activity() {
                 // Cut lyrics disappear; kept lines/words shift to 0; duration = kept range.
                 val shifted = trimmedSong(song, range, previewDuration(), offset.toDouble())
                     .copy(duration = segPcm?.duration ?: range.duration)
+                // AAC 直通源：下载文件走路径，上传文件走 fd；裁剪范围一并传
+                val srcFd = if (loadedAudioPath.isEmpty() && loadedAudioUri != null)
+                    try { contentResolver.openFileDescriptor(loadedAudioUri!!, "r") } catch (_: Exception) { null }
+                    else null
+                val audioSource = when {
+                    loadedAudioPath.isNotEmpty() && File(loadedAudioPath).exists() ->
+                        AudioSource(loadedAudioPath, null, start, range.end)
+                    srcFd != null -> AudioSource(null, srcFd, start, range.end)
+                    else -> null
+                }
+                val thermal = if (android.os.Build.VERSION.SDK_INT >= 29) try {
+                    (getSystemService(POWER_SERVICE) as android.os.PowerManager).currentThermalStatus
+                } catch (_: Exception) { 0 } else 0
+                try {
                 exportMp4(tmp, shifted, effectiveStyle(), segPcm, w / 2 * 2, h / 2 * 2, fps, normalize,
                     videoBitrateTier, audioBitrateKbps,
                     if (fade) fadeInSec.toDouble() else 0.0, if (fade) fadeOutSec.toDouble() else 0.0,
                     { t -> spectrumAt(t + start) },
-                    { cancelled.get() }) { prog ->
+                    { cancelled.get() }, audioSource, thermal,
+                    loudnessTier = loudnessTier,
+                    features = (audioFeatures ?: pcm?.let { try { it.features() } catch (_: Exception) { null } })
+                        ?.slice(start)) { prog ->
                     runOnUiThread {
                         ring.setProgress(prog)
                         pctTv.text = "${(prog * 100).toInt()}%"
@@ -3108,11 +3590,16 @@ class MainActivity : Activity() {
                         } else "正在生成…"
                     }
                 }
+                } finally { try { srcFd?.close() } catch (_: Exception) { } }
                 val uri = saveToDownloads(tmp, "${song.title.ifEmpty { "hands-db" }}.mp4", "video/mp4")
                 runOnUiThread {
                     Haptics.success(this); status("已保存到下载")
-                    ring.setProgress(1f); pctTv.text = "✓"; bar.progress = 1000
-                    etaTv.text = "已保存到「下载」"
+                    ring.setProgress(1f); pctTv.text = "✓"; pctTv.textSize = 32f; bar.progress = 1000
+                    etaTv.text = "导出完成 · 已保存到「下载」"
+                    etaTv.textSize = 16f; etaTv.setTextColor(textC)
+                    ringWrap.scaleX = 0.86f; ringWrap.scaleY = 0.86f
+                    ringWrap.animate().scaleX(1f).scaleY(1f).setDuration(560)
+                        .setInterpolator(OvershootInterpolator(1.4f)).start() // peak moment
                     actionRow.removeAllViews()
                     if (uri != null) actionRow.addView(btn("分享", true) {
                         val share = Intent(Intent.ACTION_SEND).apply {
@@ -3275,6 +3762,22 @@ class MainActivity : Activity() {
             headCol.addView(tv(playlistName, 22f, true))
             headCol.addView(tv("${playlistTracks.size} 首 · 点一首直接生成", 13f, a = 150))
             headRow.addView(headCol); head.addView(headRow)
+            // 批次B·歌单批量套当前模板导出（只导本地已有音频的歌）
+            val batchCard = card(); content.addView(batchCard)
+            batchCard.addView(tv("批量套模板导出", 17f, true))
+            val batchPlan = planBatch(this, playlistTracks, BatchExportConfig(
+                style = effectiveStyle(), res = res, fps = fps,
+                videoBitrateTier = videoBitrateTier, audioKbps = estAudioKbps()))
+            val batchTv = tv(batchPlan.summary() +
+                "\n套用当前模板「${templateName()}」${resLabel()} ${fps}fps，顺序导出到下载目录。",
+                13f, a = 170)
+            batchCard.addView(batchTv)
+            val batchRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            batchRow.addView(smallBtn("批量导出 ${batchPlan.withAudio} 首") { startBatchExport(batchTv) })
+            batchRow.addView(smallBtn("取消批量") {
+                batchCancelled?.set(true); status("正在取消批量导出…")
+            })
+            batchCard.addView(batchRow)
             val list = card(); content.addView(list)
             playlistTracks.forEachIndexed { i, tr ->
                 val row = LinearLayout(this).apply {
@@ -3310,12 +3813,13 @@ class MainActivity : Activity() {
                         try {
                             val s = fetchSong("${tr.title} ${tr.artist}".trim())
                             runOnUiThread {
-                                song = s; style = style.copy(footageImages = emptyList(), footageCredits = emptyList()); resetTrim(); tab = 0
+                                song = s; style = style.copy(footageImages = emptyList(), footageCredits = emptyList()); resetTrim(); tab = 0; collapsed.remove("s3")
                                 playTime = max(0.0, (s.cues.firstOrNull()?.t ?: 0.0) - 2.0)
                                 previewPlaying = previewAutoplay; previewLastMs = SystemClock.elapsedRealtime()
                                 transSource = transCoverage(s)
                                 status("已生成：${s.title} - ${s.artist}，歌词 ${s.cues.size} 行")
                                 buildUi(animate = true, preserveScroll = false)
+                                autoDownloadForSong(s, tr.duration)
                             }
                         } catch (e: Exception) {
                             runOnUiThread { Haptics.error(this@MainActivity); status("生成失败：${e.message}") }
@@ -3331,35 +3835,27 @@ class MainActivity : Activity() {
     }
 
     private fun tabCover() {
-        section(content, "cover", "封面与标题", "版式 ${style.coverLayout % 3 + 1}") { c ->
+        section(content, "cover", "封面生成", "版式 ${style.coverLayout % 3 + 1}") { c ->
             val coverIv = ImageView(this).apply {
                 layoutParams = LinearLayout.LayoutParams(-1, dp(240)); scaleType = ImageView.ScaleType.FIT_CENTER
                 background = glass(cardC, uiRadius, if (dark) 235 else 242)
                 outlineProvider = object : ViewOutlineProvider() {
                     override fun getOutline(v: View, o: Outline) =
-                        o.setRoundRect(0, 0, v.width, v.height, dp(28).toFloat())
+                        o.setRoundRect(0, 0, v.width, v.height, dp(20).toFloat())
                 }
                 clipToOutline = true
             }
             if (song.title.isNotEmpty()) coverIv.setImageBitmap(drawCover(song, 1280, 800, style))
             else c.addView(tv("还没有歌曲，先在生成页生成，再回来做封面。", 13.5f, a = 150))
-            val titlesTv = tv(coverTitles.ifEmpty { "点生成封面 + 标题" }, 14f)
             c.addView(coverIv)
-            c.addView(btn("▧  生成封面 + 标题", true) {
+            c.addView(btn("▧  生成封面", true) {
                 coverIv.setImageBitmap(drawCover(song, 1280, 800, style))
-                coverTitles = defaultTitles(); titlesTv.text = coverTitles
-                status("封面与标题已生成（封面只含歌词/翻译/歌名/歌手）")
+                status("封面已生成")
             })
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            row.addView(smallBtn("换一批") {
+            c.addView(smallBtn("换一批") {
                 coverBatch++; style = style.copy(coverLayout = coverBatch % 3)
                 coverIv.setImageBitmap(drawCover(song, 1280, 800, style))
-                coverTitles = defaultTitles(); titlesTv.text = coverTitles
             })
-            row.addView(smallBtn("复制标题") { copyText(coverTitles.lineSequence().firstOrNull() ?: ""); status("标题已复制") })
-            row.addView(smallBtn("复制标题+简介") { copyText(coverTitles); status("已复制") })
-            c.addView(row)
-            c.addView(titlesTv)
             c.addView(hairline())
             c.addView(fieldLabel("AI 封面风格"))
             segmented(c, COVER_STYLES.map { it.first }, coverStyleIdx) { coverStyleIdx = it }
@@ -3380,24 +3876,6 @@ class MainActivity : Activity() {
                             }
                         } catch (e: Exception) {
                             runOnUiThread { status("AI 封面失败（${e.message}），保留程序化封面") }
-                        }
-                    }
-                }
-            })
-            c.addView(btn("AI 生成文案") {
-                if (song.title.isEmpty()) { status("先在生成页生成歌曲"); return@btn }
-                status("AI 文案生成中…")
-                thread {
-                    try {
-                        val copy = pollinationsCopy(song, aiConfig())
-                        runOnUiThread {
-                            coverTitles = copy; titlesTv.text = copy
-                            status("AI 文案已生成")
-                        }
-                    } catch (e: Exception) {
-                        runOnUiThread {
-                            coverTitles = defaultTitles(); titlesTv.text = coverTitles
-                            status("AI 文案失败，已用模板文案：${e.message}")
                         }
                     }
                 }
@@ -3654,15 +4132,35 @@ class MainActivity : Activity() {
     }
     override fun onPause() {
         handler.removeCallbacks(hotPollRunnable)
+        if (isFinishing) stopPlayback()
         super.onPause()
+    }
+    override fun onStop() {
+        stopPlayback() // leaving the app stops playback
+        super.onStop()
+    }
+    private fun stopPlayback() {
+        previewPlaying = false
+        try { if (player?.isPlaying == true) player?.pause() } catch (_: Exception) { }
+        Choreographer.getInstance().removeFrameCallback(frameCallback)
+        frameLoopRunning = false
+        refreshPlayUi()
+    }
+    override fun onDestroy() {
+        // 退出时释放播放器并停帧循环，避免旧实例残留占用/与新实例双播
+        try { player?.release() } catch (e: Exception) { }
+        player = null; previewPlaying = false; introActive = false
+        Choreographer.getInstance().removeFrameCallback(frameCallback)
+        frameLoopRunning = false
+        super.onDestroy()
     }
 
     private fun tabCommunity() {
-        if (commSection < 0) commSection = comm.section.coerceIn(0, 5)
+        if (commSection < 0) commSection = comm.section.takeIf { it == 1 || it == 3 } ?: 1 // 隐藏分区旧存档落回聊天室
         // Auto-sync: pull now, then every 12s while the community tab is open.
         thread {
             if (comm.syncFromServer() && comm.lastSyncChanged) runOnUiThread {
-                if (tab == 4) refreshCommInPlace()
+                if (tab == 3) refreshCommInPlace()
             }
         }
         handler.removeCallbacks(commSyncRunnable)
@@ -3670,19 +4168,20 @@ class MainActivity : Activity() {
         announceCard()
         commAccountCard()
         // sub-section chips
-        val labels = listOf("广场", "聊天室", "作品", "讨论", "周榜", "编辑器")
+        // 只留聊天室和讨论；广场/作品/周榜/编辑器隐藏不删代码
+        val labels = listOf(1 to "聊天室", 3 to "讨论")
         val chipRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val chips = mutableListOf<TextView>()
+        val chips = mutableListOf<Pair<Int, TextView>>()
         fun paintChips(animate: Boolean) {
-            chips.forEachIndexed { i, chip ->
+            chips.forEach { (i, chip) ->
                 val sel = i == commSection
-                val bgTo = if (sel) (if (dark) Color.WHITE else Color.rgb(28, 28, 30))
+                val bgTo = if (sel) accent
                     else (if (dark) Color.rgb(38, 38, 38) else Color.rgb(240, 240, 242))
-                val fgTo = if (sel) (if (dark) Color.BLACK else Color.WHITE) else alpha(textC, 170)
+                val fgTo = if (sel) ColorLib.onColor(accent) else alpha(textC, 170)
                 if (animate) {
-                    val bgFrom = if (!sel) (if (dark) Color.WHITE else Color.rgb(28, 28, 30))
+                    val bgFrom = if (!sel) accent
                         else (if (dark) Color.rgb(38, 38, 38) else Color.rgb(240, 240, 242))
-                    val fgFrom = if (!sel) (if (dark) Color.BLACK else Color.WHITE) else alpha(textC, 170)
+                    val fgFrom = if (!sel) ColorLib.onColor(accent) else alpha(textC, 170)
                     ValueAnimator.ofFloat(0f, 1f).apply {
                         duration = 300; interpolator = DecelerateInterpolator(1.6f)
                         addUpdateListener {
@@ -3696,7 +4195,7 @@ class MainActivity : Activity() {
                 }
             }
         }
-        labels.forEachIndexed { i, label ->
+        labels.forEach { (i, label) ->
             val chip = tv(label, 14f, true).apply {
                 gravity = Gravity.CENTER
                 setPadding(dp(18), dp(10), dp(18), dp(10))
@@ -3713,7 +4212,7 @@ class MainActivity : Activity() {
                     }.start()
                 commSwitchSection(i)
             }
-            chips.add(chip); chipRow.addView(chip)
+            chips.add(i to chip); chipRow.addView(chip)
         }
         paintChips(animate = false)
         commPaintChips = { animate -> paintChips(animate) }
@@ -3749,7 +4248,7 @@ class MainActivity : Activity() {
         c.addView(headRow)
         val headDesc = tv(
             if (comm.serverConfigured)
-                "☁ 已连接 · 广场、作品、聊天室自动同步。"
+                "☁ 已连接 · 聊天室、讨论自动同步。"
             else
                 "☁ 未连接 · 连上后自动同步。",
             12.5f, a = 150).apply {
@@ -3851,7 +4350,7 @@ class MainActivity : Activity() {
             thread {
                 val ok = comm.syncFromServer()
                 runOnUiThread {
-                    resultTv.text = if (ok) "已同步广场/作品/聊天室" else "同步失败，检查网络"
+                    resultTv.text = if (ok) "已同步聊天室/讨论" else "同步失败，检查网络"
                     status(resultTv.text.toString())
                     if (ok && comm.lastSyncChanged) refreshCommInPlace()
                 }
@@ -3902,6 +4401,7 @@ class MainActivity : Activity() {
     /** Switch community sub-section in place: chips repaint + body crossfade.
      *  Never rebuilds the whole page (account card / nav stay put). */
     private fun commSwitchSection(i: Int) {
+        if (i != 1 && i != 3) return // 隐藏分区不进入（代码保留）
         if (commSection == i) { fillCommBody(animateEntrance = false); return }
         Haptics.selection(this)
         commSection = i; comm.section = i
@@ -3920,7 +4420,7 @@ class MainActivity : Activity() {
      *  Chat appends new bubbles inside its fixed box; editor is never
      *  touched (would eat the draft); typing in a reply box defers. */
     private fun refreshCommInPlace() {
-        if (tab != 4 || commBody == null) return
+        if (tab != 3 || commBody == null) return
         if (commSection == 5) return
         if (commSection == 1 && commChatMsgBox != null) { refreshChatBox(); return }
         if (currentFocus is EditText) return
@@ -4151,7 +4651,7 @@ class MainActivity : Activity() {
             // pull the server copy back so local+server dedupe to one bubble
             handler.postDelayed({
                 thread { if (comm.syncFromServer() && comm.lastSyncChanged) runOnUiThread {
-                    if (tab == 4) refreshCommInPlace() } }
+                    if (tab == 3) refreshCommInPlace() } }
             }, 1500)
             Haptics.success(this)
             status("回复已存本机")
@@ -4395,7 +4895,7 @@ class MainActivity : Activity() {
                 fontFamily = d[2], aspect = d[3], vertical = d[3] == 1)
             saveSettings(); Haptics.success(this)
             status("灵感已应用：${commTemplateName(d[0])}，去生成页看预览")
-            tab = 0; buildUi(animate = true, preserveScroll = false)
+            tab = 0; collapsed.remove("s3"); buildUi(animate = true, preserveScroll = false)
         }.apply { layoutParams = LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) } })
         c.addView(row)
     }
@@ -4503,10 +5003,10 @@ class MainActivity : Activity() {
             sortChips.forEachIndexed { i, chip ->
                 val sel = i == commPlazaSort
                 chip.background = glass(
-                    if (sel) (if (dark) Color.WHITE else Color.rgb(28, 28, 30))
+                    if (sel) accent
                     else (if (dark) Color.rgb(38, 38, 38) else Color.rgb(240, 240, 242)), 18)
                 chip.setTextColor(
-                    if (sel) (if (dark) Color.BLACK else Color.WHITE) else alpha(textC, 170))
+                    if (sel) ColorLib.onColor(accent) else alpha(textC, 170))
             }
         }
         listOf("热门", "最新").forEachIndexed { i, label ->
@@ -4659,10 +5159,10 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(4) }
         })
         col.addView(tv(msg.text, 15f).apply {
-            val bubbleBg = if (msg.mine) (if (dark) Color.WHITE else Color.rgb(28, 28, 30))
+            val bubbleBg = if (msg.mine) accent
                 else (if (dark) Color.rgb(38, 38, 38) else Color.rgb(240, 240, 242))
             background = glass(bubbleBg, 20)
-            setTextColor(if (msg.mine) (if (dark) Color.BLACK else Color.WHITE) else textC)
+            setTextColor(if (msg.mine) ColorLib.onColor(accent) else textC)
             setPadding(dp(14), dp(10), dp(14), dp(10))
             layoutParams = LinearLayout.LayoutParams(-2, -2)
             minWidth = dp(52)
@@ -4872,10 +5372,10 @@ class MainActivity : Activity() {
             aspectChips.forEachIndexed { i, chip ->
                 val sel = i == draft.aspect
                 chip.background = glass(
-                    if (sel) (if (dark) Color.WHITE else Color.rgb(28, 28, 30))
+                    if (sel) accent
                     else (if (dark) Color.rgb(38, 38, 38) else Color.rgb(240, 240, 242)), 18)
                 chip.setTextColor(
-                    if (sel) (if (dark) Color.BLACK else Color.WHITE) else alpha(textC, 170))
+                    if (sel) ColorLib.onColor(accent) else alpha(textC, 170))
             }
         }
         listOf("16:9 横屏", "9:16 竖屏", "1:1 方形").forEachIndexed { i, label ->
@@ -5115,6 +5615,7 @@ class MainActivity : Activity() {
             settingsRow(g2, "◉", "震动与预览", if (hapticsOn) "震动开" else "震动关", "haptics")
             settingsRow(g2, "▤", "草稿", if (song.title.isEmpty()) "无" else song.title, "draft")
             settingsRow(g2, "✦", "AI 接口", if (aiConfig().valid) "${aiProvider(aiProviderId).label} · $aiModel" else "免费接口", "ai")
+            settingsRow(g2, "⌕", "搜索设置", if (SpotifyApi.configured(this)) "接口 / 账号 / Spotify 已填" else "接口 / 账号 / Spotify", "search")
             settingsRow(g2, "ⓘ", "关于", "${HotUpdate.currentVersionName(this)} · 更新", "about", last = true)
             return
         }
@@ -5202,23 +5703,22 @@ class MainActivity : Activity() {
             "export" -> {
                 subHeader("导出规格")
                 val c = card(); content.addView(c)
-                c.addView(fieldLabel("画幅"))
-                segmented(c, listOf("16:9", "9:16", "1:1", "安全 9:16"), style.aspect) {
-                    style = style.copy(aspect = it, vertical = it == 1 || it == 3)
-                }
                 c.addView(fieldLabel("分辨率"))
                 segmented(c, listOf("720p", "1080p", "2K", "4K"), listOf(720,1080,1440,2160).indexOf(res).coerceAtLeast(0)) {
                     res = listOf(720,1080,1440,2160)[it]
                 }
                 c.addView(fieldLabel("帧率"))
-                segmented(c, listOf("30fps", "60fps"), if (fps == 60) 1 else 0) { fps = if (it == 1) 60 else 30 }
+                segmented(c, listOf("30fps", "60fps", "120fps高帧率"), listOf(30, 60, 120).indexOf(fps).let { if (it < 0) 1 else it }) { fps = listOf(30, 60, 120)[it] }
                 c.addView(fieldLabel("视频码率"))
                 segmented(c, listOf("流畅", "主流", "高码率", "极致"), videoBitrateTier) { videoBitrateTier = it }
                 c.addView(fieldLabel("音频码率"))
-                segmented(c, listOf("192k", "256k", "320k"), listOf(192,256,320).indexOf(audioBitrateKbps).coerceAtLeast(0)) {
-                    audioBitrateKbps = listOf(192,256,320)[it]
+                segmented(c, listOf("192k", "256k", "320k", "源音质"), listOf(192,256,320,0).indexOf(audioBitrateKbps).let { if (it < 0) 2 else it }) {
+                    audioBitrateKbps = listOf(192,256,320,0)[it]
                 }
-                switchRow(c, "音量标准化", normalize) { normalize = it }
+                c.addView(fieldLabel("母带响度 LUFS"))
+                segmented(c, listOf("原音量", "-23", "-16", "-14", "-11"), loudnessTier.ordinal) {
+                    setLoudnessTier(LoudnessTier.values()[it])
+                }
                 switchRow(c, "片头片尾淡入淡出", fade) { fade = it }
             }
             "haptics" -> {
@@ -5233,6 +5733,14 @@ class MainActivity : Activity() {
                 switchRow(c, "生成后自动预览", previewAutoplay) { previewAutoplay = it }
                 switchRow(c, "预览置顶", previewSticky) { previewSticky = it }
                 switchRow(c, "折叠互斥（开一栏关其他）", accordionExclusive) { accordionExclusive = it; saveSettings() }
+            }
+            "search" -> {
+                subHeader("搜索设置")
+                val c = card(); content.addView(c)
+                c.addView(tv("搜索接口、音源账号和 Spotify 曲库凭据都在这里填，生成页只留搜索框。", 12.5f, a = 145))
+                pickerEntry(c, "⇄", "搜索接口", "自定义接口") { mdlRemoteDialog() }
+                pickerEntry(c, "◉", "音源账号", "账号") { mdlAccountDialog() }
+                pickerEntry(c, "♫", "Spotify", if (SpotifyApi.configured(this)) "已填凭据" else "未填") { mdlSpotifyDialog() }
             }
             "ai" -> {
                 subHeader("AI 接口")
@@ -5537,11 +6045,20 @@ class MainActivity : Activity() {
         val base = song.title.trim().ifEmpty { "音频文件" }
         return if (base.endsWith(".$ext", true)) base else "$base.$ext"
     }
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        // 底栏隐藏后点一下任意处恢复（弹簧滑回），触摸照常传递不吞点击
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN && navHidden) {
+            handler.removeCallbacks(navShowRunnable)
+            setNavHidden(false)
+        }
+        return super.dispatchTouchEvent(ev)
+    }
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         if (glassMenu != null) hideGlassMenu()
         else if (previewOverlayFull != null) animatePreviewExpand(0f)
-        else if (tab == 5 && settingsPage != null) { settingsPage = null; buildUi(animate = true, preserveScroll = false) }
+        else if (tab == 4 && settingsPage != null) { settingsPage = null; buildUi(animate = true, preserveScroll = false) }
+        else if (tab != 0) goPage(0) // 其他栏返回生成
         else super.onBackPressed()
     }
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -5562,6 +6079,9 @@ class MainActivity : Activity() {
                     } catch (e: Exception) { null }
                     runOnUiThread {
                         pcm = p
+                        if (p != null) onPcmLoaded(p) else audioFeatures = null
+                        loadedAudioUri = if (p != null) uri else null
+                        loadedAudioPath = ""
                         if (p != null) {
                             envelope = p.envelope()
                             song = if (song.cover == null && emb != null)
@@ -5593,7 +6113,7 @@ class MainActivity : Activity() {
                         if (bmp != null) {
                             val bytes = comm.setAvatarFromBitmap(bmp)
                             status("头像已上传（压缩到约 ${bytes / 1024} KB）")
-                            if (tab == 4) commFillAccount?.invoke() else buildUi()
+                            if (tab == 3) commFillAccount?.invoke() else buildUi()
                         } else status("头像读取失败")
                     }
                 } catch (e: Exception) { runOnUiThread { status("头像读取失败") } }
@@ -5615,9 +6135,12 @@ class MainActivity : Activity() {
                     runOnUiThread {
                         when (requestCode) {
                             2 -> {
-                                song.cues = importLyrics(text, pcm?.duration ?: song.duration)
+                                val enhanced = isEnhancedLrc(text)
+                                song.cues = if (enhanced) parseEnhancedLrc(text)
+                                    else importLyrics(text, pcm?.duration ?: song.duration)
                                 transSource = "导入歌词 · " + transCoverage(song)
-                                status("歌词已导入 ${song.cues.size} 行")
+                                status("歌词已导入 ${song.cues.size} 行" +
+                                    if (enhanced) "（逐字时间已保留）" else "")
                             }
                             3 -> {
                                 val imp = importLyrics(text, pcm?.duration ?: song.duration)
@@ -5669,7 +6192,7 @@ class MainActivity : Activity() {
     private var mdlLoadAfter = ""
     private var mdlMsgTv: TextView? = null
     private var mdlResultBox: LinearLayout? = null
-    private var mdlChipBox: LinearLayout? = null      // 音源二级栏（横向可滑 chips）
+    private var mdlSrcBtn: Button? = null             // 音源 ↓ 下拉按钮
     private var mdlResultScroll: ScrollView? = null   // 结果区固定视高，内部滚，不把整页顶长
     private var mdlSrc = "all"                        // 当前选中的音源：all / netease / tencent / …
     private val mdlCovCache = HashMap<String, Bitmap>()   // 搜索结果封面缓存
@@ -5704,13 +6227,28 @@ class MainActivity : Activity() {
             if (go) mdlDoSearch(et.text.toString())
             go
         }
-        c.addView(et)
+        // 歌名框右侧放大镜点按搜索（接口/账号/Spotify 已进设置→搜索设置）
+        val searchWrap = FrameLayout(this)
+        et.setPadding(dp(20), dp(16), dp(64), dp(16))
+        et.layoutParams = FrameLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
+        searchWrap.addView(et)
+        searchWrap.addView(tv("⌕", 26f, true).apply {
+            gravity = Gravity.CENTER; background = inset(20)
+            contentDescription = "搜索"
+            layoutParams = FrameLayout.LayoutParams(dp(48), dp(48),
+                Gravity.END or Gravity.CENTER_VERTICAL).apply {
+                rightMargin = dp(6); topMargin = dp(8)
+            }
+            pressAnim(this)
+            setOnClickListener { haptic(); mdlDoSearch(et.text.toString()) }
+        })
+        c.addView(searchWrap)
 
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        row.addView(smallBtn("搜索") { mdlDoSearch(et.text.toString()) })
-        row.addView(smallBtn("接口…") { mdlRemoteDialog() })
-        row.addView(smallBtn("账号…") { mdlAccountDialog() })
-        row.addView(smallBtn("Spotify…") { mdlSpotifyDialog() })
+        // 音源集成：↓ 按钮点开音源列表 sheet，不再平铺 chips
+        val srcBtn = smallBtn("音源 · 全部 ↓") { showSourceSheet() }
+        mdlSrcBtn = srcBtn
+        row.addView(srcBtn)
         row.addView(smallBtn("清空") {
             mdlResults = emptyList(); mdlNotes = emptyMap(); mdlSrc = "all"
             mdlMsg = ""; mdlFillChips(); mdlFillResults(); mdlFillMsg()
@@ -5721,11 +6259,7 @@ class MainActivity : Activity() {
         mdlMsgTv = msg
         c.addView(msg)
 
-        // 音源二级栏：横向可滑 chips，选中就是只搜这家；结果区按源切换，不平铺一长列
-        val chipBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        mdlChipBox = chipBox
-        c.addView(chipBox)
-        mdlFillChips()
+        mdlFillChips() // 只刷新 ↓ 按钮上的当前音源名
 
         val rsv = ScrollView(this).apply {
             isFillViewport = false
@@ -5738,6 +6272,7 @@ class MainActivity : Activity() {
         mdlResultBox = rb
         rsv.addView(rb)
         mdlResultScroll = rsv
+        attachNavAutoHide(rsv)
         c.addView(rsv)
         mdlFillResults()
 
@@ -5747,21 +6282,7 @@ class MainActivity : Activity() {
         c.addView(tb)
         mdlFillTasks()
 
-        c.addView(fieldLabel("歌单导入 · 网易云/QQ/Spotify 链接，或 CSV/M3U/TXT 文本"))
-        val ie = input("粘贴歌单链接，或一行一首「歌名 - 歌手」", "")
-        ie.minLines = 2
-        mdlImportEt = ie
-        c.addView(ie)
-        val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        row2.addView(smallBtn("导入并匹配") { mdlDoImport() })
-        row2.addView(smallBtn("入队 ≥85 分") { mdlQueueGood() })
-        c.addView(row2)
-
-        val ib = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        mdlImportBox = ib
-        c.addView(ib)
-        mdlFillImport()
-
+        // 歌单导入已隐藏（代码保留：mdlDoImport/mdlQueueGood/mdlFillImport）
         // 引擎的进度回调只更新对应那一行，不整页重建
         MusicDownload.setListener { t -> runOnUiThread { mdlOnTask(t) } }
     }
@@ -5828,8 +6349,7 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(10), dp(8), dp(12), dp(8))
-                background = glass(if (dark) Color.rgb(38, 38, 38) else Color.rgb(240, 240, 242),
-                    16, if (dark) 200 else 235)
+                background = glass(if (dark) Color.rgb(38, 38, 38) else Color.rgb(240, 240, 242), 16)
                 layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) }
             }
             // 封面（搜索结果自带 pic URL；拿不到就留一块底色占位，行高不跳）
@@ -5907,90 +6427,81 @@ class MainActivity : Activity() {
      * 音源二级栏：和「背景分类」完全同一套 chips —— 圆角玻璃、选中反色、
      * overshoot + 横向滑动。选中一家就只搜这一家，结果区也跟着切过去。
      */
-    private fun mdlFillChips() {
-        val box = mdlChipBox ?: return
-        box.removeAllViews()
+    private fun mdlSourceCats(): List<Triple<String, String, Int>> {
         val counts = mdlResults.groupingBy { it.src }.eachCount()
         val cats = mutableListOf<Triple<String, String, Int>>()
         cats.add(Triple("all", "全部", mdlResults.size))
         for (p in MusicSources.all(this)) {
             val c = counts[p.id] ?: 0
-            // 挂了且没结果的源给个 "-" 而不是 0，一眼看出这家不可用
             val shown = if (c == 0 && mdlNotes.containsKey(p.id)) -1 else c
             cats.add(Triple(p.id, p.name, shown))
         }
-        // Spotify：填了凭据才出现在二级栏里。它不是音源，是目录——
-        // 点进去拿到的条目在下载时会自动回自家源找同一首。
         if (SpotifyApi.configured(this)) {
             val c = counts["spotify"] ?: 0
             val shown = if (c == 0 && mdlNotes.containsKey("spotify")) -1 else c
             cats.add(Triple("spotify", "Spotify", shown))
         }
         if (mdlSrc != "all" && cats.none { it.first == mdlSrc }) mdlSrc = "all"
+        return cats
+    }
 
-        val chipRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val chips = mutableListOf<Pair<String, TextView>>()
-        fun paintChips(animate: Boolean) {
-            for ((cid, chip) in chips) {
-                val sel = cid == mdlSrc
-                val bgTo = if (sel) (if (dark) Color.WHITE else Color.rgb(28, 28, 30))
-                    else (if (dark) Color.rgb(38, 38, 38) else Color.rgb(240, 240, 242))
-                val fgTo = if (sel) (if (dark) Color.BLACK else Color.WHITE) else alpha(textC, 170)
-                if (animate) {
-                    val bgFrom = if (!sel) (if (dark) Color.WHITE else Color.rgb(28, 28, 30))
-                        else (if (dark) Color.rgb(38, 38, 38) else Color.rgb(240, 240, 242))
-                    val fgFrom = if (!sel) (if (dark) Color.BLACK else Color.WHITE) else alpha(textC, 170)
-                    ValueAnimator.ofFloat(0f, 1f).apply {
-                        duration = 300; interpolator = DecelerateInterpolator(1.6f)
-                        addUpdateListener {
-                            val t = it.animatedValue as Float
-                            chip.background = glass(mixColor(bgFrom, bgTo, t), 20)
-                            chip.setTextColor(mixColor(fgFrom, fgTo, t))
-                        }; start()
+    private fun mdlFillChips() {
+        val cats = mdlSourceCats()
+        val cur = cats.firstOrNull { it.first == mdlSrc }
+        mdlSrcBtn?.text = "音源 · ${cur?.second ?: "全部"} ↓"
+    }
+
+    /** 音源列表 sheet：点 ↓ 弹出，选中只看/只搜这家。 */
+    private fun showSourceSheet() {
+        var dlg: Dialog? = null
+        dlg = showPickerSheet("音源", 0.6f) { box ->
+            val cats = mdlSourceCats()
+            val paints = mutableListOf<() -> Unit>()
+            for ((cid, label, count) in cats) {
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    minimumHeight = dp(56); setPadding(dp(16), dp(8), dp(16), dp(8))
+                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) }
+                    contentDescription = "音源 $label"
+                }
+                val nameTv = tv(label, 15f, true).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                }
+                val countTv = tv(when {
+                    count < 0 -> "不可用"
+                    count == 0 -> ""
+                    else -> "$count 首"
+                }, 13f, a = 150)
+                val checkTv = tv("✓", 16f, true).apply {
+                    gravity = Gravity.CENTER
+                    layoutParams = LinearLayout.LayoutParams(dp(28), -2)
+                }
+                row.addView(nameTv); row.addView(countTv); row.addView(checkTv)
+                fun paint() {
+                    val on = cid == mdlSrc
+                    row.background = if (on) glass(accent, 20)
+                        else glass(if (dark) Color.rgb(38, 38, 38) else Color.rgb(240, 240, 242),
+                            18, if (dark) 200 else 235)
+                    val fg = if (on) ColorLib.onColor(accent) else alpha(textC, 220)
+                    nameTv.setTextColor(fg); countTv.setTextColor(alpha(fg, 165))
+                    checkTv.setTextColor(fg)
+                    checkTv.visibility = if (on) View.VISIBLE else View.INVISIBLE
+                }
+                paint(); paints += ::paint; pressAnim(row)
+                row.setOnClickListener {
+                    if (cid != mdlSrc) {
+                        Haptics.selection(this@MainActivity)
+                        mdlSrc = cid
+                        paints.forEach { it() }
+                        mdlFillChips(); mdlFillResults()
                     }
-                } else { chip.background = glass(bgTo, 20); chip.setTextColor(fgTo) }
+                    dlg?.dismiss()
+                }
+                box.addView(row)
             }
-        }
-        val scroll = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4); bottomMargin = dp(2) }
-            addView(chipRow)
-        }
-        for ((cid, label, count) in cats) {
-            val text = when {
-                count < 0 -> "$label -"
-                count == 0 -> label
-                else -> "$label $count"
-            }
-            val chip = tv(text, 14f, true).apply {
-                gravity = Gravity.CENTER
-                setPadding(dp(16), dp(9), dp(16), dp(9))
-                contentDescription = "音源 $label"
-                layoutParams = LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(8) }
-            }
-            pressAnim(chip)
-            chip.setOnClickListener {
-                if (cid == mdlSrc) return@setOnClickListener
-                haptic()
-                mdlSrc = cid
-                paintChips(animate = true)
-                chip.animate().scaleX(1.07f).scaleY(1.07f).setDuration(150)
-                    .setInterpolator(OvershootInterpolator(1.6f))
-                    .withEndAction {
-                        chip.animate().scaleX(1f).scaleY(1f).setDuration(220)
-                            .setInterpolator(OvershootInterpolator(1.2f)).start()
-                    }.start()
-                mdlFillResults()
-                scroll.post { scroll.smoothScrollTo(max(0, chip.left - dp(24)), 0) }
-            }
-            chips.add(cid to chip); chipRow.addView(chip)
-        }
-        paintChips(animate = false)
-        box.addView(scroll)
-        scroll.post {
-            chips.firstOrNull { it.first == mdlSrc }
-                ?.let { scroll.smoothScrollTo(max(0, it.second.left - dp(24)), 0) }
+            box.addView(tv("选中后只看这家的结果，下次搜索也只搜这家；选「全部」恢复全源。", 12f, a = 140).apply {
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) }
+            })
         }
     }
 
@@ -6010,7 +6521,9 @@ class MainActivity : Activity() {
     }
 
     /** 点了就下；已下过的直接载入，不重复下（对应 LenoMusic 的历史去重）。 */
-    private fun mdlGrab(t: MTrack, loadAfter: Boolean) {
+    private var mdlLoadKeepCues = false
+    private fun mdlGrab(t: MTrack, loadAfter: Boolean, keepCues: Boolean = false) {
+        if (loadAfter) mdlLoadKeepCues = keepCues
         // Spotify 条目没有可下的音频（Widevine 加密流），直接走「找同款 → 下别家」
         if (t.src == "spotify") {
             mdlGrabViaAlt(t, loadAfter,
@@ -6020,7 +6533,7 @@ class MainActivity : Activity() {
         }
         val have = MusicStore.downloaded(this, t)
         if (have != null) {
-            if (loadAfter) loadMusicFile(have, t) else status("已下载：${have.name}")
+            if (loadAfter) loadMusicFile(have, t, keepCues = keepCues) else status("已下载：${have.name}")
             return
         }
         if (!t.vip) {
@@ -6342,7 +6855,7 @@ class MainActivity : Activity() {
                     MusicDownload.resume(this, t.key); mdlFillTasks()
                 })
                 DlState.DONE -> foot.addView(smallBtn("载入") {
-                    t.target?.let { f -> loadMusicFile(f, t.track) }
+                    t.target?.let { f -> loadMusicFile(f, t.track, keepCues = mdlLoadKeepCues) }
                 })
                 else -> {}
             }
@@ -6372,7 +6885,7 @@ class MainActivity : Activity() {
         }
         if (t.state == DlState.DONE && mdlLoadAfter == t.key) {
             mdlLoadAfter = ""
-            t.target?.let { f -> loadMusicFile(f, t.track) }
+            t.target?.let { f -> loadMusicFile(f, t.track, keepCues = mdlLoadKeepCues) }
         } else if (t.state == DlState.FAILED) {
             status("下载失败：${t.track.title} · ${t.stateText()}")
         }
@@ -6492,7 +7005,42 @@ class MainActivity : Activity() {
     }
 
     /** 下载完成 → 直接进生成流程：解码、算包络、读同名 .lrc、换歌名歌手，和第 1 步上传本地音频等价。 */
-    private fun loadMusicFile(f: File, t: MTrack?) {
+    /** 重启后重新生成同一首歌：音频还在下载历史里就自动挂回（去重命中不重下，
+     *  但必须重建播放器，否则预览只有画面没声音）。已挂同一文件则跳过。 */
+    /** 歌单点歌：生成歌词后自动找源下载音频并载入（已下载直接挂回）。 */
+    private fun autoDownloadForSong(s: Song, durationSec: Double) {
+        val have = MusicStore.findByTitleArtist(this, s.title, s.artist)
+        if (have != null) {
+            if (have.absolutePath != loadedAudioPath || player == null)
+                loadMusicFile(have, null, keepCues = s.cues.isNotEmpty())
+            return
+        }
+        status("已生成，正在找音源下载音频…")
+        thread {
+            val q = ImportQuery(s.title, s.artist, durationSec.toInt())
+            val hit = try {
+                MusicImport.resolve(this, listOf(q)) { _, _, _ -> }.firstOrNull()
+            } catch (e: Exception) { null }
+            runOnUiThread {
+                if (song.title != s.title) return@runOnUiThread // 已换歌，不打扰
+                val track = hit?.track
+                if (track == null || (hit?.score ?: 0) < 60) {
+                    status("已生成歌词；音源没匹配到可下载的音频（可到搜索下载手动找）")
+                } else {
+                    status("匹配到音源（${hit.score} 分），下载音频中…")
+                    mdlGrab(track, loadAfter = true, keepCues = s.cues.isNotEmpty())
+                }
+            }
+        }
+    }
+
+    private fun reattachDownloadedAudio(s: Song) {
+        val f = MusicStore.findByTitleArtist(this, s.title, s.artist) ?: return
+        if (f.absolutePath == loadedAudioPath && player != null) return
+        loadMusicFile(f, null, keepCues = s.cues.isNotEmpty())
+    }
+
+    private fun loadMusicFile(f: File, t: MTrack?, keepCues: Boolean = false) {
         status("解码音频中…")
         thread {
             val p = try {
@@ -6508,18 +7056,22 @@ class MainActivity : Activity() {
             runOnUiThread {
                 if (p == null) { status("解码失败：${f.name}"); return@runOnUiThread }
                 pcm = p
+                onPcmLoaded(p)
                 envelope = p.envelope()
                 audioName = f.name
                 resetTrim()
                 var s = song.copy(duration = p.duration)
                 if (t != null) s = s.copy(title = t.title, artist = t.artist, album = t.album)
                 if (cov != null) s = s.copy(cover = cov, coverUrl = t?.pic.orEmpty().ifEmpty { s.coverUrl })
-                if (!lrc.isNullOrBlank()) {
+                if (!keepCues && !lrc.isNullOrBlank()) {
                     val cues = parseLRC(lrc)
                     if (cues.isNotEmpty()) s = s.copy(cues = cues)
                 }
                 song = s
                 playTime = max(0.0, (s.cues.firstOrNull()?.t ?: 0.0) - 2.0)
+                introActive = false; introElapsed = 0.0
+                loadedAudioPath = f.absolutePath
+                loadedAudioUri = null
                 player?.release()
                 try {
                     player = MediaPlayer().apply {
@@ -6535,9 +7087,22 @@ class MainActivity : Activity() {
                     player = null
                     status("音频已载入，但播放器打不开：${e.message}")
                 }
+                // 载入即播（遵自动预览开关）：片头开且在开头先走片头，退场起歌；
+                // 否则直接 start。旧逻辑只 prepare+seek 从不 start，载入后不播放。
                 previewPlaying = false
+                if (previewAutoplay && player != null) {
+                    val r = trimRangeNow()
+                    if (playTime <= r.start + 0.05 && introDurPreview() > 0 && !effectiveStyle().introAudio) {
+                        playTime = r.start
+                        try { player?.seekTo((r.start * 1000).toInt()) } catch (e: Exception) { }
+                        introActive = true; introElapsed = 0.0; previewPlaying = true
+                    } else {
+                        try { player?.start() } catch (e: Exception) { previewPlaying = true }
+                    }
+                    previewLastMs = SystemClock.elapsedRealtime()
+                }
                 status("已载入 ${f.name} · ${"%.0f".format(p.duration)}s · 歌词 ${song.cues.size} 行")
-                buildUi()
+                buildUi(); ensureFrameLoop()
             }
         }
     }

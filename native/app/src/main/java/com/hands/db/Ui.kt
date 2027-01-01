@@ -78,8 +78,16 @@ class GlassDrawable(
 ) : Drawable() {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     override fun draw(cv: Canvas) {
-        p.shader = null; p.style = Paint.Style.FILL; p.color = fill
+        p.style = Paint.Style.FILL; p.color = fill
+        p.shader = gradientTo?.let { LinearGradient(0f, bounds.top.toFloat(), 0f, bounds.bottom.toFloat(), fill, it, Shader.TileMode.CLAMP) }
         cv.drawRoundRect(RectF(bounds), radiusPx, radiusPx, p)
+        p.shader = null
+        if (Color.alpha(stroke) > 0) {
+            p.style = Paint.Style.STROKE; p.strokeWidth = max(1f, radiusPx * 0.045f); p.color = stroke
+            val insetPx = p.strokeWidth / 2
+            cv.drawRoundRect(RectF(bounds.left + insetPx, bounds.top + insetPx, bounds.right - insetPx, bounds.bottom - insetPx), radiusPx, radiusPx, p)
+            p.style = Paint.Style.FILL
+        }
     }
     override fun setAlpha(alpha: Int) { p.alpha = alpha }
     override fun setColorFilter(cf: ColorFilter?) { p.colorFilter = cf }
@@ -88,16 +96,10 @@ class GlassDrawable(
 
 /** Background: one flat solid color. No halo, no gradient, no sheen. */
 class BgView(ctx: Context, private val bg: Int, private val accent: Int, private val dark: Boolean) : View(ctx) {
-    private val p = Paint()
-    override fun onDraw(cv: Canvas) {
-        p.shader = null; p.color = bg
-        cv.drawRect(0f, 0f, width.toFloat(), height.toFloat(), p)
-    }
-    /** Small solid bitmap, used as the subtle real-blur backdrop for the nav bar. */
+    override fun onDraw(cv: Canvas) { cv.drawColor(bg) }
     fun snapshot(w: Int, h: Int): Bitmap {
         val bmp = Bitmap.createBitmap(max(2, w), max(2, h), Bitmap.Config.ARGB_8888)
-        Canvas(bmp).drawColor(bg)
-        return bmp
+        Canvas(bmp).drawColor(bg); return bmp
     }
 }
 
@@ -117,22 +119,23 @@ class IosSwitch(ctx: Context, checked: Boolean, private val accent: Int, private
         setOnClickListener { }
     }
     override fun onMeasure(wSpec: Int, hSpec: Int) =
-        setMeasuredDimension((51 * d).roundToInt(), (48 * d).roundToInt()) // 48dp touch target, 31dp visual
+        setMeasuredDimension((56 * d).roundToInt(), (48 * d).roundToInt()) // 48dp touch target, iOS 51x31 visual
     override fun onDraw(cv: Canvas) {
         val trackW = 51 * d; val trackH = 31 * d
+        val left0 = (width - trackW) / 2f
         val top = (height - trackH) / 2f
-        val off = if (dark) Color.rgb(48, 48, 52) else Color.rgb(233, 233, 234)
+        val off = if (dark) Color.rgb(57, 57, 60) else Color.rgb(233, 233, 234)
         p.style = Paint.Style.FILL
         p.color = mixColor(off, accent, frac.coerceIn(0f, 1f))
-        cv.drawRoundRect(RectF(0f, top, trackW, top + trackH), trackH / 2, trackH / 2, p)
-        val thumbD = 27 * d
+        cv.drawRoundRect(RectF(left0, top, left0 + trackW, top + trackH), trackH / 2, trackH / 2, p)
+val thumbD = 27 * d // iOS flat white thumb, fixed size
         val stretchPx = stretch * 7 * d
-        val cx = 2 * d + thumbD / 2 + frac.coerceIn(0f, 1f) * (trackW - thumbD - 4 * d)
+        val cx = left0 + 15.5f * d + frac.coerceIn(0f, 1f) * (trackW - 31 * d)
         val cy = height / 2f
         val tw = thumbD + stretchPx
-        val left = (cx - tw / 2).coerceIn(2 * d - stretchPx * frac, trackW - 2 * d - tw + stretchPx * (1 - frac))
+        val left = cx - tw / 2
         // thumb shadow + body + specular top
-        p.color = mixColor(Color.WHITE, if (dark) Color.BLACK else Color.WHITE, frac.coerceIn(0f, 1f))
+        p.color = Color.WHITE
         cv.drawRoundRect(RectF(left, cy - thumbD / 2, left + tw, cy + thumbD / 2), thumbD / 2, thumbD / 2, p)
         p.style = Paint.Style.FILL
     }
@@ -161,7 +164,7 @@ class IosSwitch(ctx: Context, checked: Boolean, private val accent: Int, private
                 if (abs(ev.x - downX) > 4 * d) moved = true
                 if (moved) {
                     anim?.cancel()
-                    frac = ((ev.x - 15.5f * d) / (51 * d - 31 * d)).coerceIn(0f, 1f); invalidate()
+                    frac = ((ev.x - width / 2f + 10 * d) / (20 * d)).coerceIn(0f, 1f); invalidate()
                 }
                 return true
             }
@@ -204,7 +207,7 @@ class IosSlider(ctx: Context, value: Float, private val min: Float, private val 
         else Haptics.thud(context, 0.55f)
     }
     override fun onMeasure(wSpec: Int, hSpec: Int) =
-        setMeasuredDimension(MeasureSpec.getSize(wSpec), (58 * d).roundToInt())
+        setMeasuredDimension(MeasureSpec.getSize(wSpec), (64 * d).roundToInt())
     private fun frac() = if (maxV > min) (v - min) / (maxV - min) else 0f
     private fun tickIndex(x: Float): Int {
         val f = if (maxV > min) (x - min) / (maxV - min) else 0f
@@ -212,7 +215,7 @@ class IosSlider(ctx: Context, value: Float, private val min: Float, private val 
     }
     override fun onDraw(cv: Canvas) {
         val pad = 16 * d
-        val trackY = height - 20 * d
+        val trackY = height - 24 * d
         val trackH = 6 * d
         val x0 = pad; val x1 = width - pad
         val tx = x0 + frac() * (x1 - x0)
@@ -246,10 +249,9 @@ class IosSlider(ctx: Context, value: Float, private val min: Float, private val 
             textP.color = fg
             cv.drawText(label, bx, by + bh / 2 - (textP.descent() + textP.ascent()) / 2, textP)
         }
-        // thumb: large flat white, no shadow/border
-        val r = 14 * d * thumbScale
+        // iOS flat thumb: white circle
         p.color = Color.WHITE
-        cv.drawCircle(tx, trackY, r, p)
+        cv.drawCircle(tx, trackY, 14 * d * thumbScale, p)
     }
     private fun setFromX(x: Float) {
         val pad = 16 * d
@@ -303,6 +305,7 @@ class IosSlider(ctx: Context, value: Float, private val min: Float, private val 
 /** iOS segmented control with sliding thumb. */
 class SegmentedView(ctx: Context, private val labels: List<String>, selected: Int,
                     private val dark: Boolean, private val fg: Int,
+                    private val accent: Int = Color.rgb(255, 45, 85),
                     private val onPick: (Int) -> Unit) : View(ctx) {
     private val d = resources.displayMetrics.density
     private var sel = selected
@@ -312,15 +315,15 @@ class SegmentedView(ctx: Context, private val labels: List<String>, selected: In
     private var thumbVel = 0f; private var lastFrac = selected.toFloat(); private var lastMoveMs = 0L
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val textP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = 13.5f * d; textAlign = Paint.Align.CENTER
+        textSize = 14f * d; textAlign = Paint.Align.CENTER
     }
     init { isClickable = true }
     override fun onMeasure(wSpec: Int, hSpec: Int) =
-        setMeasuredDimension(MeasureSpec.getSize(wSpec), (42 * d).roundToInt())
+        setMeasuredDimension(MeasureSpec.getSize(wSpec), (48 * d).roundToInt())
     override fun onDraw(cv: Canvas) {
         val r = height / 2f
         p.style = Paint.Style.FILL
-        p.color = if (dark) Color.rgb(36,36,36) else Color.rgb(240,240,242)
+        p.color = if (dark) Color.rgb(38,40,48) else Color.rgb(236,233,226)
         cv.drawRoundRect(RectF(0f, 0f, width.toFloat(), height.toFloat()), r, r, p)
         val segW = (width - 6 * d) / labels.size
         // Flubber morph: thumb stretches along travel with velocity,
@@ -329,14 +332,18 @@ class SegmentedView(ctx: Context, private val labels: List<String>, selected: In
         val tw = segW * sqW; val th = (height - 6 * d) * sqH
         val tx = 3 * d + thumbFrac * segW + segW / 2 - tw / 2
         val ty = height / 2f - th / 2
-        p.color = if (dark) Color.rgb(58, 58, 58) else Color.WHITE
+        p.color = accent
         cv.drawRoundRect(RectF(tx, ty, tx + tw, ty + th), th / 2, th / 2, p)
         p.style = Paint.Style.FILL
         labels.forEachIndexed { i, label ->
             val cx = 3 * d + segW * i + segW / 2
             textP.typeface = Typeface.create(if (i == sel) "sans-serif-medium" else "sans-serif",
                 if (i == sel) Typeface.BOLD else Typeface.NORMAL)
-            textP.color = if (i == sel) fg else withAlpha(fg, 165)
+            textP.color = if (i == sel) (if ((0.299*Color.red(accent)+0.587*Color.green(accent)+0.114*Color.blue(accent))/255 > 0.55) Color.BLACK else Color.WHITE) else withAlpha(fg, 190)
+            // shrink to fit segment so long labels never overlap neighbours
+            textP.textSize = 14f * d
+            val tw = textP.measureText(label)
+            if (tw > segW - 10 * d && tw > 0) textP.textSize = max(9f * d, 14f * d * (segW - 10 * d) / tw)
             cv.drawText(label, cx, height / 2f - (textP.descent() + textP.ascent()) / 2, textP)
         }
     }
@@ -404,7 +411,7 @@ class SegmentedView(ctx: Context, private val labels: List<String>, selected: In
 
 /** Floating frosted bottom nav: sliding capsule, drawn vector icons (no emoji/glyph icons). */
 class NavView(ctx: Context, private val labels: List<String>, selected: Int,
-              private val accent: Int, private val fg: Int, private val badgeIndex: Int = -1,
+              private val accent: Int, private val fg: Int, private val badgeIndex: Int = -1, private val icons: List<Int>? = null,
               private val onPick: (Int) -> Unit) : View(ctx) {
     private val d = resources.displayMetrics.density
     private var sel = selected
@@ -415,59 +422,37 @@ class NavView(ctx: Context, private val labels: List<String>, selected: Int,
     private var pressX = -1f; private var pressA = 0f // liquid-glass press highlight
     private var lastFrac = selected.toFloat(); private var lastMoveMs = 0L
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val textP = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 11f * d; textAlign = Paint.Align.CENTER }
+    private val textP = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 12f * d; textAlign = Paint.Align.CENTER }
     init { isClickable = true }
     override fun onMeasure(wSpec: Int, hSpec: Int) =
-        setMeasuredDimension(MeasureSpec.getSize(wSpec), (62 * d).roundToInt())
+        setMeasuredDimension(MeasureSpec.getSize(wSpec), (80 * d).roundToInt())
     override fun onDraw(cv: Canvas) {
         val segW = width.toFloat() / labels.size
-        // Flubber morph capsule: stretches with travel velocity, settles round.
+        // Flat liquid-glass lens: full-height capsule springs between tabs,
+        // icon + label inside it (slim2 style, no M3 pill).
         val (sqW, sqH) = Flubber.squash(capVel)
-        // Lens must stay a horizontal pill: with 6 tabs segW (~55dp) is
-        // barely wider than the 66dp bar is tall, so the old
-        // (segW-14) x (height-14) box came out taller than wide — a
-        // vertical oval squeezing icon+label (截图红圈). Cap height
-        // below width and use almost the full segment width.
-        val capW = (segW - 6 * d) * sqW
-        val capH = min(height - 16 * d, capW * 0.92f) * sqH
+        val capW = (segW - 12 * d) * sqW
+        val capH = 60 * d * sqH
         val cx = segW * capFrac + segW / 2
-        val cy = height / 2f
-        // Icon+label block centred on the lens centre (was ~2.5dp low).
-        val iconCy = cy - 11 * d
-        val labelBaseline = cy + 19 * d
-        // Liquid-glass lens: translucent body, top refraction highlight,
-        // bright rim, and a press glow that follows the finger.
-        val lens = RectF(cx - capW / 2, cy - capH / 2, cx + capW / 2, cy + capH / 2)
-        p.style = Paint.Style.FILL
-        p.shader = android.graphics.LinearGradient(0f, lens.top, 0f, lens.bottom,
-            intArrayOf(withAlpha(fg, 52), withAlpha(fg, 22), withAlpha(fg, 34)),
-            floatArrayOf(0f, 0.55f, 1f), android.graphics.Shader.TileMode.CLAMP)
+        val iconCy = 30 * d
+        val labelBaseline = 62 * d
+        val lens = RectF(cx - capW / 2, 40 * d - capH / 2, cx + capW / 2, 40 * d + capH / 2)
+        p.style = Paint.Style.FILL; p.shader = null
+        p.color = withAlpha(fg, 30)
         cv.drawRoundRect(lens, capH / 2, capH / 2, p)
-        p.shader = null
-        p.color = withAlpha(Color.WHITE, 30)
-        cv.drawRoundRect(RectF(lens.left + 3 * d, lens.top + 2.5f * d, lens.right - 3 * d,
-            lens.top + capH * 0.34f), capH / 2, capH / 2, p)
-        p.style = Paint.Style.STROKE; p.strokeWidth = 1.1f * d
-        p.color = withAlpha(Color.WHITE, 72)
-        cv.drawRoundRect(lens, capH / 2, capH / 2, p)
-        p.style = Paint.Style.FILL
         if (pressA > 0.01f && pressX >= 0f) {
-            p.shader = android.graphics.RadialGradient(pressX, cy, segW * 0.75f,
-                withAlpha(Color.WHITE, (70 * pressA).toInt()), Color.TRANSPARENT,
-                android.graphics.Shader.TileMode.CLAMP)
-            cv.save(); val clip = Path()
-            clip.addRoundRect(lens, capH / 2, capH / 2, Path.Direction.CW); cv.clipPath(clip)
-            cv.drawRect(lens, p); cv.restore(); p.shader = null
+            p.color = withAlpha(accent, (36 * pressA).toInt())
+            cv.drawCircle(pressX, iconCy, segW * 0.42f, p)
         }
         labels.forEachIndexed { i, label ->
             val ix = segW * i + segW / 2
             // Colour/weight blend continuously as the lens passes over.
             val focus = TransitionSpec.focus(i - capFrac)
-            val color = mixColor(withAlpha(fg, 150), accent, focus)
+            val color = mixColor(withAlpha(fg, 185), accent, focus)
             cv.save()
             val isc = 1f + 0.10f * focus
             cv.scale(isc, isc, ix, iconCy)
-            drawIcon(cv, i, ix, iconCy, color)
+            drawIcon(cv, icons?.getOrNull(i) ?: i, ix, iconCy, color)
             cv.restore()
             textP.typeface = Typeface.create("sans-serif-medium", if (focus > 0.5f) Typeface.BOLD else Typeface.NORMAL)
             textP.color = color
@@ -497,7 +482,7 @@ class NavView(ctx: Context, private val labels: List<String>, selected: Int,
                     p.style = Paint.Style.FILL; cv.drawCircle(cx - 8 * d, yy, 1.7f * d, p); p.style = Paint.Style.STROKE
                 }
             }
-            3 -> { // image / cover
+            2 -> { // image / cover
                 cv.drawRoundRect(RectF(cx - 9 * d, cy - 8 * d, cx + 9 * d, cy + 8 * d), 5.5f * d, 5.5f * d, p)
                 p.style = Paint.Style.FILL; cv.drawCircle(cx - 4 * d, cy - 3.5f * d, 1.8f * d, p)
                 p.style = Paint.Style.STROKE
@@ -507,17 +492,7 @@ class NavView(ctx: Context, private val labels: List<String>, selected: Int,
                 }
                 cv.drawPath(path, p)
             }
-            2 -> { // AI MV: film frame + play triangle
-                cv.drawRoundRect(RectF(cx - 10 * d, cy - 8 * d, cx + 10 * d, cy + 8 * d), 4.5f * d, 4.5f * d, p)
-                cv.drawLine(cx - 6 * d, cy - 8 * d, cx - 6 * d, cy + 8 * d, p)
-                cv.drawLine(cx + 6 * d, cy - 8 * d, cx + 6 * d, cy + 8 * d, p)
-                p.style = Paint.Style.FILL
-                val tri = Path().apply {
-                    moveTo(cx - 2.5f * d, cy - 4 * d); lineTo(cx + 4 * d, cy); lineTo(cx - 2.5f * d, cy + 4 * d); close()
-                }
-                cv.drawPath(tri, p)
-            }
-            4 -> { // community: two people, front + back
+            3 -> { // community: two people, front + back
                 // back person (offset right, dimmer by overlap order)
                 cv.drawCircle(cx + 5.5f * d, cy - 4.5f * d, 3.4f * d, p)
                 val back = Path().apply {
@@ -630,7 +605,7 @@ class RingView(ctx: Context, private val accent: Int, private val fg: Int) : Vie
         setMeasuredDimension((92 * d).toInt(), (92 * d).toInt())
     override fun onDraw(cv: Canvas) {
         val cx = width / 2f; val cy = height / 2f; val r = min(cx, cy) - 7 * d
-        p.style = Paint.Style.STROKE; p.strokeWidth = 7 * d; p.strokeCap = Paint.Cap.ROUND
+        p.style = Paint.Style.STROKE; p.strokeWidth = 10 * d; p.strokeCap = Paint.Cap.ROUND
         p.color = withAlpha(fg, 34)
         cv.drawCircle(cx, cy, r, p)
         p.color = accent
@@ -863,5 +838,61 @@ class TrimTimelineView(ctx: Context) : View(ctx) {
             }
         }
         return super.onTouchEvent(ev)
+    }
+}
+
+/** Section header icon: drawn vector line icon, no background block.
+ *  kind: 0 song(note) 1 align(crosshair) 2 layout(grid) 3 cover(image) 4 download */
+class SectionIconView(ctx: Context, private val kind: Int, private val color: Int) : View(ctx) {
+    private val d = resources.displayMetrics.density
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    override fun onDraw(cv: Canvas) {
+        val cx = width / 2f; val cy = height / 2f
+        p.style = Paint.Style.STROKE; p.strokeWidth = 2.1f * d
+        p.strokeCap = Paint.Cap.ROUND; p.strokeJoin = Paint.Join.ROUND; p.color = color
+        when (kind) {
+            0 -> { // music note
+                val path = Path().apply {
+                    moveTo(cx + 5 * d, cy - 9 * d); lineTo(cx + 5 * d, cy + 5 * d)
+                    moveTo(cx + 5 * d, cy - 9 * d); quadTo(cx + 10.5f * d, cy - 7 * d, cx + 9.5f * d, cy - 1.5f * d)
+                }
+                cv.drawPath(path, p)
+                p.style = Paint.Style.FILL
+                cv.drawOval(RectF(cx - 6.5f * d, cy + 2.5f * d, cx + 1.5f * d, cy + 8.5f * d), p)
+            }
+            1 -> { // align: crosshair + ticks
+                cv.drawCircle(cx, cy, 6.5f * d, p)
+                cv.drawLine(cx, cy - 10.5f * d, cx, cy - 4 * d, p)
+                cv.drawLine(cx, cy + 4 * d, cx, cy + 10.5f * d, p)
+                cv.drawLine(cx - 10.5f * d, cy, cx - 4 * d, cy, p)
+                cv.drawLine(cx + 4 * d, cy, cx + 10.5f * d, cy, p)
+                p.style = Paint.Style.FILL; cv.drawCircle(cx, cy, 1.9f * d, p)
+            }
+            2 -> { // layout: grid of panels
+                cv.drawRoundRect(RectF(cx - 10 * d, cy - 10 * d, cx - 1.5f * d, cy - 1.5f * d), 2.5f * d, 2.5f * d, p)
+                cv.drawRoundRect(RectF(cx + 1.5f * d, cy - 10 * d, cx + 10 * d, cy - 1.5f * d), 2.5f * d, 2.5f * d, p)
+                cv.drawRoundRect(RectF(cx - 10 * d, cy + 1.5f * d, cx - 1.5f * d, cy + 10 * d), 2.5f * d, 2.5f * d, p)
+                p.style = Paint.Style.FILL
+                cv.drawRoundRect(RectF(cx + 1.5f * d, cy + 1.5f * d, cx + 10 * d, cy + 10 * d), 2.5f * d, 2.5f * d, p)
+            }
+            3 -> { // cover image
+                cv.drawRoundRect(RectF(cx - 10 * d, cy - 8.5f * d, cx + 10 * d, cy + 8.5f * d), 4 * d, 4 * d, p)
+                p.style = Paint.Style.FILL; cv.drawCircle(cx - 4.5f * d, cy - 3.5f * d, 1.9f * d, p)
+                p.style = Paint.Style.STROKE
+                val path = Path().apply {
+                    moveTo(cx - 10 * d, cy + 6.5f * d); lineTo(cx - 2.5f * d, cy - 1 * d)
+                    lineTo(cx + 3 * d, cy + 4 * d); lineTo(cx + 6.5f * d, cy + 1 * d); lineTo(cx + 10 * d, cy + 4.5f * d)
+                }
+                cv.drawPath(path, p)
+            }
+            else -> { // download
+                cv.drawLine(cx, cy - 10 * d, cx, cy + 4 * d, p)
+                val path = Path().apply {
+                    moveTo(cx - 5.5f * d, cy - 1 * d); lineTo(cx, cy + 4.5f * d); lineTo(cx + 5.5f * d, cy - 1 * d)
+                }
+                cv.drawPath(path, p)
+                cv.drawLine(cx - 9 * d, cy + 9.5f * d, cx + 9 * d, cy + 9.5f * d, p)
+            }
+        }
     }
 }

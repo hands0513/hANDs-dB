@@ -1,13 +1,13 @@
 {
-  "hotVersion": 31,
+  "hotVersion": 32,
   "announcement": "更新已开启：小组件云端下发，不用重装；大版本在 设置→关于→更新 里直接下载安装。",
   "notes": [
+    "0.1.6：四栏瘦身、拇指导出、真实频谱、64新背景、Shader模板、黑白灰默认",
     "0.1.5.27 替换版：片头背景同步主视频背景，渐隐不跳变",
     "0.1.5.27：MeloX UI 四项（预览跟手/底栏透镜/歌词逐字/列表滑动）",
     "底栏图标修复，新桌面图标（黑白灰+血红）",
     "0.1.5.26：搜索下载上线，8 家音源并发搜索",
-    "歌单导入，封面自动抓取",
-    "搜索结果固定高度上下滚动，全部结果可滚到"
+    "歌单导入，封面自动抓取"
   ],
   "schemes": [
     {
@@ -27,12 +27,12 @@
     "inspirationDice": true
   },
   "apk": {
-    "versionCode": 45,
-    "versionName": "0.1.5.27",
-    "url": "https://github.com/hands0513/hANDs-dB/releases/download/v0.1.5.27/hANDs-dB-v0.1.5.27.apk",
-    "size": 48072246,
-    "sha256": "ae67e9192488481d4cf4c48b84fe74bf6f1d62c99d1b0ad6d72a546e2f738117",
-    "notes": "MeloX UI 四项：预览跟手展开、底栏液态玻璃透镜、歌词焦点逐字、列表滑动操作；底栏图标修复；新桌面图标；片头背景同步主视频背景，渐隐不跳变"
+    "versionCode": 46,
+    "versionName": "0.1.6",
+    "url": "https://github.com/hands0513/hANDs-dB/releases/download/v0.1.6/hANDs-dB-v0.1.6.apk",
+    "size": 48207414,
+    "sha256": "16f90198750d2d9c5a4e83c66d1090612eeafb13bae7602b51a50b0f0408bc33",
+    "notes": "0.1.6 大版本：四栏、拇指导出弹出、背景/片头弹出、搜索合并、真实频谱BPM、64新效果、Shader六模板、片头独立框架平移、导出动画修复、黑白灰默认、退出停播"
   },
   "desktop": {
     "versionName": "0.1.5.8",

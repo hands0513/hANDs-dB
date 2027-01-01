@@ -59,7 +59,8 @@ object ColorLib {
     // First ten keep their historical indices (persisted schemeIdx);
     // the rest extend the library with professional hues.
     val schemes = listOf(
-        Scheme("经典黑白", Color.WHITE, Color.rgb(28, 28, 30)),
+        Scheme("黑白灰", Color.rgb(245, 245, 247), Color.rgb(28, 28, 30)),
+        Scheme("品牌玫红", Color.rgb(255, 77, 109), Color.rgb(225, 29, 72)),
         Scheme("玫红", Color.rgb(255, 90, 140), Color.rgb(225, 29, 72)),
         Scheme("迪斯科绿", Color.rgb(30, 215, 96), Color.rgb(18, 160, 70)),
         Scheme("深蓝", Color.rgb(125, 184, 255), Color.rgb(37, 99, 235)),

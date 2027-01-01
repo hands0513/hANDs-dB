@@ -11,6 +11,13 @@ import android.os.Build
  * audioLevels (kick/bass/vocal/melody), beatPulse, sectionState(mode).
  * Modes: 0 grid wall, 1 pixel diffusion, 2 sea ripple, 3 noise blur,
  * 4 fluid gradient, 5 starfield.
+ * 批次C 新增 (学逻辑自研 AGSL, 署名见 SimilarFx.kt 文件头):
+ * 6 glitch RGB-split bands + scanline tear (Glitchframe MIT 效果清单),
+ * 7 ring spectrum + bass grow (ClipWeaver MIT visualizer),
+ * 8 rain/fog weather atmosphere (Phrasync Apache-2.0),
+ * 9 beat flash + zoom rings (Phrasync FX lanes; flash 封顶防强闪烁)。
+ * 这四 mode 吃真实 u_levels (kick/bass/vocal/melody) 与 u_beat;
+ * Canvas 等价版在 SimilarFx family 55/51/60/62 (导出软件画布不黑屏)。
  */
 object ShaderBg {
     const val SRC = """
@@ -56,8 +63,70 @@ half4 main(vec2 fragCoord){
  return half4(col,1.0);
 }
 """
+
+    /** 批次C AGSL (mode 6..9), 独立 shader 对象+独立失败标记:
+     *  即使新 AGSL 在某机型编译失败, 也只回退 Canvas, 不毒化 mode 0..5。 */
+    const val SRC_SIMILAR = """
+uniform float u_time;
+uniform vec2 u_res;
+uniform vec3 u_accent;
+uniform vec4 u_levels;
+uniform float u_beat;
+uniform float u_mode;
+float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+ return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);}
+half4 main(vec2 fragCoord){
+ vec2 uv=fragCoord/u_res;vec2 p=uv*2.-1.;p.x*=u_res.x/u_res.y;
+ vec3 col=vec3(0.05,0.04,0.14);float t=u_time;
+ if(u_mode<0.5){col=vec3(0.05,0.04,0.14);}
+ else if(u_mode<6.5){float frame=floor(t*9.);float band=floor(uv.y*18.);
+  float burst=step(0.45,hash(vec2(frame,7.)));
+  float shift=(hash(vec2(band,frame))-0.5)*0.16*burst*step(0.62,hash(vec2(frame,band)));
+  vec2 guv=vec2(fract(uv.x+shift),uv.y);
+  float rgb=0.006+0.02*u_beat;
+  vec3 base=mix(vec3(0.05,0.04,0.14),u_accent,noise(guv*4.+t*0.15));
+  col.r=mix(vec3(0.05,0.04,0.14),u_accent,noise((guv+vec2(rgb,0.))*4.+t*0.15)).r;
+  col.g=base.g;
+  col.b=mix(vec3(0.05,0.04,0.14),u_accent,noise((guv-vec2(rgb,0.))*4.+t*0.15)).b;
+  float tear=smoothstep(0.004,0.0,abs(uv.y-fract(t*0.45)));
+  col+=vec3(tear)*0.35*burst;
+  col*=0.92+0.08*sin(fragCoord.y*1.7);}
+ else if(u_mode<7.5){col=vec3(0.02,0.02,0.07);
+  float ang=atan(p.y,p.x)+t*0.10;float rad=length(p);
+  float seg=floor((ang/6.28318+0.5)*72.);
+  float v=abs(sin(t*2.6+seg*0.62)*sin(t*1.1+seg*0.23))*(0.45+0.55*u_levels.y);
+  float r0=0.42+0.07*u_levels.x;float r1=r0+0.10+0.42*v;
+  float bar=step(r0,rad)*step(rad,r1);
+  col+=u_accent*bar*(0.55+0.45*v);
+  float peak=step(abs(rad-(r1+0.05+0.05*hash(vec2(seg,floor(t*2.))))),0.008);
+  col+=vec3(peak)*0.8;
+  col+=u_accent*0.35*exp(-rad*rad*3.0)*(0.4+0.6*u_beat);}
+ else if(u_mode<8.5){col=mix(vec3(0.03,0.05,0.11),vec3(0.01,0.02,0.05),uv.y);
+  vec2 rp=vec2(uv.x+uv.y*0.34,uv.y);
+  vec2 cell=floor(rp*vec2(160.,60.));
+  float fall=fract(hash(cell)*7.+t*(0.9+hash(cell.yx)));
+  float drop=smoothstep(0.10,0.0,abs(fract(rp.x*160.)-0.5))*smoothstep(0.16,0.0,abs(fall-0.5));
+  col+=vec3(0.65,0.76,0.90)*drop*0.55;
+  float fog=noise(vec2(uv.x*3.-t*0.05,uv.y*6.))*smoothstep(0.45,0.95,uv.y);
+  col=mix(col,vec3(0.55,0.62,0.75),fog*0.28);
+  float flash=step(0.93,hash(vec2(floor(t*2.),3.)))*0.30*(1.-fract(t*2.));
+  col+=vec3(0.78,0.84,1.0)*flash;}
+ else{col=mix(vec3(0.03,0.03,0.09),u_accent*0.35,noise(uv*3.+t*0.06));
+  float rad=length(p);
+  float ring=smoothstep(0.03,0.0,abs(fract(rad*2.2-t*0.9)-0.5)-0.32);
+  col+=u_accent*ring*(0.25+0.55*u_beat);
+  col+=vec3(1.0)*0.28*u_beat*exp(-rad*rad*2.4);
+  float sweep=smoothstep(0.16,0.0,abs(uv.x-fract(t*0.5)));
+  col+=u_accent*sweep*0.22*u_beat;}
+ col*=1.-0.175*dot(p,p);
+ return half4(col,1.0);
+}
+"""
     private var shader: RuntimeShader? = null
     private var failed = false
+    private var shaderSimilar: RuntimeShader? = null
+    private var failedSimilar = false
     private val customCache = HashMap<Int, RuntimeShader?>()
 
     /** Precompile-check hot-delivered AGSL; null = invalid, caller falls
@@ -102,10 +171,11 @@ half4 main(vec2 fragCoord){
      *  not poison [failed]: a later hardware preview must still work. */
     fun draw(cv: Canvas, w: Int, h: Int, mode: Int, time: Double,
              accent: Int, levels: FloatArray, beat: Double): Boolean {
-        if (Build.VERSION.SDK_INT < 33 || failed) return false
+        if (Build.VERSION.SDK_INT < 33 || (if (mode >= 6) failedSimilar else failed)) return false
         if (!cv.isHardwareAccelerated) return false
         return try {
-            val sh = shader ?: RuntimeShader(SRC).also { shader = it }
+            val sh = if (mode >= 6) shaderSimilar ?: RuntimeShader(SRC_SIMILAR).also { shaderSimilar = it }
+                     else shader ?: RuntimeShader(SRC).also { shader = it }
             sh.setFloatUniform("u_time", time.toFloat())
             sh.setFloatUniform("u_res", w.toFloat(), h.toFloat())
             sh.setFloatUniform("u_accent",
@@ -118,6 +188,6 @@ half4 main(vec2 fragCoord){
             val p = Paint(); p.shader = sh
             cv.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p)
             true
-        } catch (e: Exception) { failed = true; false }
+        } catch (e: Exception) { if (mode >= 6) failedSimilar = true else failed = true; false }
     }
 }

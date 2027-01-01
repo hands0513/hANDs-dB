@@ -129,7 +129,7 @@ fun officialNightTemplatePost(): CommunityPost = CommunityPost(
 fun officialSeaTemplatePost(): CommunityPost = CommunityPost(
     id = "official-night-sea-db", kind = 0, author = "hANDs#dB 官方",
     title = "夜海 dB",
-    body = "全自动风格模板：程序化夜海/满月/星空/纸船涟漪背景按歌词意境与曲风能量演化，左上歌名、右上 BPM、右侧计数随拍跳变、中文大字幕卡点高亮、底部三组分频 dB HUD + 波形段落线。AI MV 页一键全自动生成就是它。",
+    body = "全自动风格模板：程序化夜海/满月/星空/纸船涟漪背景按歌词意境与曲风能量演化，左上歌名、右上 BPM、右侧计数随拍跳变、中文大字幕卡点高亮、底部三组分频 dB HUD + 波形段落线。在生成页选它即可。",
     createdAt = 1798732800000L, baseLikes = 0,
     tags = listOf("官方", "夜海", "phonk", "全自动", "16:9"),
     template = 35, spectrumStyle = 2, fontFamily = 0, aspect = 0,

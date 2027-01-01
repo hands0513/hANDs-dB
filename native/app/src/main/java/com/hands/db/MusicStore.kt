@@ -111,6 +111,19 @@ object MusicStore {
         return if (f.exists() && f.length() > 32 * 1024) f else null
     }
 
+    /** 按歌名+歌手找已下载音频：重启后重新生成同一首歌时把音频重新挂回播放器，
+     *  否则只有歌词在动、没有声音（player/pcm 都是进程内状态，退出即丢）。 */
+    fun findByTitleArtist(ctx: Context, title: String, artist: String): File? {
+        fun norm(x: String) = x.lowercase().replace(Regex("[\\s\\p{Punct}]"), "")
+        val nt = norm(title); if (nt.isEmpty()) return null
+        val na = norm(artist)
+        val rows = history(ctx).filter { norm(it.title) == nt }
+        val row = rows.lastOrNull { na.isEmpty() || norm(it.artist) == na || norm(it.artist).contains(na) || na.contains(norm(it.artist)) }
+            ?: rows.lastOrNull() ?: return null
+        val f = File(row.path)
+        return if (f.exists() && f.length() > 32 * 1024) f else null
+    }
+
     fun removeHistory(ctx: Context, track: MTrack) {
         val rows = history(ctx).filterNot { it.key == track.key }
         val arr = JSONArray()

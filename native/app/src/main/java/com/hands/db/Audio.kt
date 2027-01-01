@@ -13,8 +13,19 @@ class Pcm(val sampleRate: Int, val channels: Int, val data: ShortArray,
     // Source sample rate / channels are kept as-is (never downsampled);
     // floatData preserves float/hi-res decoder output for export encoding.
     val duration get() = data.size.toDouble() / channels / sampleRate
-    // mono envelope, 100 bins/sec, RMS
+
+    // Precompute caches (批次A): feature table / LUFS / envelope are
+    // computed once per decoded (or trimmed) PCM and then only read by
+    // preview + export, so both see identical values. A trimmed copy is
+    // a new Pcm, so its caches start empty and measure the kept range.
+    @Volatile internal var featuresCache: AudioFeatures? = null
+    @Volatile private var lufsCache: Double = Double.NaN
+    @Volatile private var peakDbCache: Double = Double.NaN
+    @Volatile private var envelopeCache: FloatArray? = null
+
+    // mono envelope, 100 bins/sec, RMS (cached; callers must not mutate)
     fun envelope(): FloatArray {
+        envelopeCache?.let { return it }
         val bin = sampleRate / 100
         val n = (data.size / channels + bin - 1) / bin
         val out = FloatArray(n)
@@ -25,18 +36,52 @@ class Pcm(val sampleRate: Int, val channels: Int, val data: ShortArray,
             while (j < min(data.size, start + bin * channels)) { val v = data[j] / 32768.0; sum += v * v; cnt++; j += channels }
             out[i] = if (cnt > 0) sqrt(sum / cnt).toFloat() else 0f
         }
+        envelopeCache = out
         return out
     }
-    fun loudnessGainDb(targetDb: Double = -14.0): Double {
-        var sum = 0.0; var peak = 0.0
-        for (s in data) { val v = s / 32768.0; sum += v * v; peak = max(peak, abs(v)) }
-        if (data.isEmpty()) return 0.0
-        val rmsDb = 10 * log10(sum / data.size + 1e-12)
-        var gain = targetDb - rmsDb
-        val peakDb = 20 * log10(peak + 1e-9)
-        if (peakDb + gain > -1.0) gain = -1.0 - peakDb
-        return gain.coerceIn(-12.0, 12.0)
+
+    /** Integrated loudness (BS.1770 gated LUFS), cached. NEGATIVE_INFINITY
+     *  for silence. O(n) K-weighting pass: call off the UI thread. */
+    fun integratedLufs(): Double {
+        val cached = lufsCache
+        if (!cached.isNaN()) return cached
+        val v = measureIntegratedLufs(this)
+        lufsCache = v
+        return v
     }
+
+    /** Sample peak in dBFS (float source measured before 16-bit clamp).
+     *  Used as the true-peak guard with a -1 dB ceiling in gain calc. */
+    fun peakDb(): Double {
+        val cached = peakDbCache
+        if (!cached.isNaN()) return cached
+        var peak = 0.0
+        val fd = floatData
+        if (fd != null) { for (v in fd) peak = max(peak, abs(v.toDouble())) }
+        else { for (s in data) peak = max(peak, abs(s / 32768.0)) }
+        val v = if (peak <= 0.0) Double.NEGATIVE_INFINITY else 20 * log10(peak)
+        peakDbCache = v
+        return v
+    }
+
+    /** Gain (dB) to reach [targetLufs], capped so the sample peak stays
+     *  at or below -1 dBFS. Boost is clamped to +12 dB (a very quiet
+     *  source is not lifted further into its noise floor); cut may go
+     *  to -24 dB so a loud source can still reach the -23 LUFS tier.
+     *  Silence / already-on-target returns ~0. */
+    fun loudnessGainDb(targetLufs: Double = -14.0): Double {
+        if (data.isEmpty()) return 0.0
+        val lufs = integratedLufs()
+        if (!lufs.isFinite()) return 0.0
+        var gain = targetLufs - lufs
+        val peak = peakDb()
+        if (peak.isFinite() && peak + gain > -1.0) gain = -1.0 - peak
+        return gain.coerceIn(-24.0, 12.0)
+    }
+
+    /** Gain (dB) for a selectable mastering tier; OFF keeps original. */
+    fun loudnessGainDb(tier: LoudnessTier): Double =
+        tier.targetLufs?.let { loudnessGainDb(it) } ?: 0.0
 }
 
 fun decodePcm(ctx: Context, uri: Uri): Pcm? = decodePcmFrom { ex -> ex.setDataSource(ctx, uri, null) }

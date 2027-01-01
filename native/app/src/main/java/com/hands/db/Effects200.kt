@@ -7,14 +7,16 @@ import kotlin.math.*
  *  思路源自 hands-db-animation-library/research*.md 的 220 仓库清单,
  *  全部自研 Canvas 实现不抄代码; 预览/导出同路径, 软件画布不黑屏。
  *  参数可由 hotupdate effects 段 kind=param 下发 (params 字段),
- *  内置目录 (id 31..234) 兜底。 */
+ *  内置目录 (id 31..234) 兜底。批次C: family 51..66 (id 235..298)
+ *  同类工具效果见 SimilarFx.kt (ClipWeaver/Glitchframe MIT,
+ *  Phrasync Apache-2.0, 学逻辑自研实现, 署名在该文件头)。 */
 data class ParamFx(val family: Int, val seed: Int, val hue: Float,
                    val density: Float, val speed: Float, val scale: Float, val light: Float) {
     companion object {
         fun parse(s: String, fallbackFamily: Int): ParamFx? {
             val p = s.split(",").mapNotNull { it.trim().toFloatOrNull() }
             if (p.size < 7) return null
-            return ParamFx(p[0].toInt().coerceIn(0, 50), p[1].toInt(), p[2],
+            return ParamFx(p[0].toInt().coerceIn(0, 66), p[1].toInt(), p[2],
                 p[3].coerceIn(0.2f, 3f), p[4].coerceIn(0.1f, 3f),
                 p[5].coerceIn(0.3f, 3f), p[6].coerceIn(-0.6f, 0.8f))
         }
@@ -452,10 +454,11 @@ fun drawParamFx(cv: Canvas, w: Int, h: Int, song: Song, time: Double,
             for (ry in 0 until rows) for (rx in 0 until n) {
                 val src = coverPx(song, (rx + 0.5) / n, (ry + 0.5) / rows) ?: cols[(rx + ry) % 3]
                 val lum = (Color.red(src) * 0.3 + Color.green(src) * 0.59 + Color.blue(src) * 0.11) / 255.0
-                val wave = 0.82 + 0.18 * sin(t * 1.6 + (rx + ry) * 0.32)
+                val wave = 0.60 + 0.40 * (0.5 + 0.5 * sin(t * 1.6 + (rx + ry) * 0.32))
                 when (fx.family) {
                     35 -> { p.color = argb(hueShift(src, fx.hue, fx.light * 0.3f), wave)
-                        cv.drawRect(rx * cw + 1, ry * ch + 1, (rx + 1) * cw - 1, (ry + 1) * ch - 1, p) }
+                        val inset = 1f + (0.5f + 0.5f * sin(t * 1.6 + (rx + ry) * 0.32).toFloat()) * cw * 0.16f
+                        cv.drawRect(rx * cw + inset, ry * ch + inset, (rx + 1) * cw - inset, (ry + 1) * ch - inset, p) }
                     36 -> { p.color = argb(hueShift(src, fx.hue, 0f), 0.92)
                         cv.drawCircle((rx + 0.5f) * cw, (ry + 0.5f) * ch, (cw * 0.52 * (0.25 + lum) * wave).toFloat(), p) }
                     47 -> { val bayer = intArrayOf(0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5)
@@ -569,6 +572,7 @@ fun drawParamFx(cv: Canvas, w: Int, h: Int, song: Song, time: Double,
                     cv.drawRect(x, y, x + cell, y + cell, p); x += cell; rx++ }
                 y += cell; ry++ }
         }
+        in 51..66 -> drawSimilarFx(cv, w, h, song, time, fx, accent, u, main, second, third)
         else -> drawParamFx(cv, w, h, song, time, fx.copy(family = 13), accent, u)
     }
     // 暗角收尾, 保证歌词可读
