@@ -1,11 +1,10 @@
 {
-  "hotVersion": 23,
+  "hotVersion": 24,
   "announcement": "更新已开启：小组件云端下发，不用重装；大版本在 设置→关于→更新 里直接下载安装。",
   "notes": [
-    "0.1.5.15 安卓先行：素材库扩到 234 条（51 个独立渲染家族 × 参数变体 + 精品30）",
-    "200+ 效果模板直接进版式模板列表点选套用",
-    "效果走 hotupdate effects 段参数化下发，内置兜底，不走社区",
-    "含 0.1.5.14 全部内容；默认值不变，音频只走本地上传"
+    "0.1.5.16 安卓先行：片头衔接定版原地渐隐（元素不位移不 morph，透明度顺滑渐隐到主画面）",
+    "渐隐 smootherstep 曲线 + 透明度错峰（背景→歌手→BPM→歌名→卡片），结束卡 BPM 整拍",
+    "含 0.1.5.15 全部内容（素材库 234 条）；默认值不变，音频只走本地上传"
   ],
   "schemes": [
     {
@@ -25,12 +24,12 @@
     "inspirationDice": true
   },
   "apk": {
-    "versionCode": 32,
-    "versionName": "0.1.5.15",
-    "url": "https://github.com/hands0513/hANDs-dB/releases/download/v0.1.5.15/hANDs-dB-v0.1.5.15.apk",
-    "size": 47937395,
-    "sha256": "757deaedac3c8ceb2f48d2aac34f4d5446c92950e0475e2102be7cd05519d083",
-    "notes": "素材库扩到234条/效果模板进版式列表/参数化热更新"
+    "versionCode": 33,
+    "versionName": "0.1.5.16",
+    "url": "https://github.com/hands0513/hANDs-dB/releases/download/v0.1.5.16/hANDs-dB-v0.1.5.16.apk",
+    "size": 47933299,
+    "sha256": "7f40e5d4f5c3f9c53c3f4bff2a90c4579b9182dcea4644a2a72dad2c8fd5e8de",
+    "notes": "片头原地渐隐衔接"
   },
   "desktop": {
     "versionName": "0.1.5.8",
@@ -4591,5 +4590,5 @@
     "introCardSec": 3,
     "watermark": "@hANDs_dB"
   },
-  "checksum": "8cc947e46a677f0d65989721745277820c33f0530c1069e027733571b7879828"
+  "checksum": "eea696d16e4f5bacf3beb3f9546ed41255bada488c1b11fc2d9cd7a63cb4b16a"
 }

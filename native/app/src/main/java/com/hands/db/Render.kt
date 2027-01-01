@@ -780,120 +780,73 @@ private fun drawAiBg(cv: Canvas, w: Int, h: Int, song: Song, time: Double, st: S
 }
 
 private fun drawIntroCardOverlay(cv: Canvas, w: Int, h: Int, song: Song, time: Double, st: Style, accent: Int, u: Float) {
-    // 片头结束衔接 (0.1.5.14 替换版重做): 非线性物理动画, 不是直线插值。
-    //  - 1.0s 窗口, 结束时刻按 BPM 拍点对齐 (introEnd 已 snap 到整拍)
-    //  - 元素错峰 stagger: 卡片先动 (弹簧 overshoot 微回弹落位),
-    //    歌名晚 12% 跟上 (easeOutExpo), BPM 晚 22%, 歌手最先淡出
-    //  - 曲线路径: 二次贝塞尔, 控制点按模板方向偏移 (夜海升弧/夜幕旋入/
-    //    经典横滑微沉/紫夜原地沉降), 不是两点直线
-    //  - 多属性联动: 位移+缩放(呼吸 settle)+旋转+透明度+字距收拢+
-    //    运动残影 (高速段两层 ghost, 模拟动态模糊)
-    //  - 每模板落位目标与弧线方向定制; q=1 时与主视频骨架严丝合缝无跳变
+    // 片头衔接定版 (0.1.5.16, 用户原话「直接让他原地渐隐」):
+    // 元素不位移、不 morph、不缩放、不旋转, 全部原地透明度渐隐到主画面。
+    //  - 1.0s 窗口, 结束时刻按 BPM 整拍对齐 (introEnd snap), 主视频在下层
+    //  - 渐隐曲线 smootherstep (五次): 两端速度+加速度都为零, 起收无感
+    //  - 透明度错峰: 背景最先让位 -> 歌手 -> BPM -> 歌名 -> 卡片最后消失,
+    //    每层窗口重叠, 不是逐个硬切; q=1 全部 alpha=0 与主画面无跳变
+    //  - 入场同样只渐显 (0.6s smootherstep), 位置/尺寸全程静止
     val cs = coverStyle(song); val bpm = seaEstBpm(song)
     val beatSec = 60.0 / bpm
     val introEnd = (kotlin.math.round(st.introCardSec / beatSec) * beatSec).coerceAtLeast(1.2)
-    val q0 = ((time - (introEnd - 1.0)) / 1.0).coerceIn(0.0, 1.0) // raw morph progress
-    val qCard = easeOutBackSoft(stage(q0, 0.0, 0.88))
-    val qTitle = easeOutExpo(stage(q0, 0.12, 1.0))
-    val qBpm = easeOutExpo(stage(q0, 0.22, 1.0))
-    val qBg = easeOutExpo(stage(q0, 0.0, 0.9))
+    val q0 = ((time - (introEnd - 1.0)) / 1.0).coerceIn(0.0, 1.0) // raw fade progress
+    fun fade(start: Double, end: Double) = 1.0 - smootherStep(stage(q0, start, end))
+    val aBg = fade(0.0, 0.85)
+    val aArtist = fade(0.0, 0.55)
+    val aBpm = fade(0.10, 0.80)
+    val aTitle = fade(0.15, 0.90)
+    val aCard = fade(0.20, 1.0)
+    val enter = smootherStep(time / 0.6)
     val p = Paint(Paint.ANTI_ALIAS_FLAG)
-    val stacked = h >= w
-    if (q0 < 1.0) {
-        // intro backdrop follows the template's own world, fades nonlinearly
-        when (st.template) {
-            34 -> drawNightBg(cv, w, h, time)
-            35 -> drawSeaBg(cv, w, h, time, 0.5, 0, u, seaScene(song).first)
-            36 -> { drawCardBg(cv, w, h, song, time, 0.5, accent, u, -1)
-                if (!cs.light) { p.color = rgba(coverBg(Color.rgb(40,24,90)), (1-qBg)*90/255.0); cv.drawRect(0f,0f,w.toFloat(),h.toFloat(),p) } }
-            else -> {
-                p.color = rgba(coverBg(Color.rgb(16,14,24)), (1-qBg)*0.55)
-                cv.drawRect(0f,0f,w.toFloat(),h.toFloat(),p) }
+    // Backdrop: template's own world, group-alpha faded in place over the
+    // main video (saveLayerAlpha so opaque bg painters fade as one layer).
+    if (aBg > 0.001) {
+        val layerAlpha = (255 * enter * aBg).roundToInt().coerceIn(0, 255)
+        if (layerAlpha > 0) {
+            val saved = cv.saveLayerAlpha(null, layerAlpha)
+            when (st.template) {
+                34 -> drawNightBg(cv, w, h, time)
+                35 -> drawSeaBg(cv, w, h, time, 0.5, 0, u, seaScene(song).first)
+                36 -> { drawCardBg(cv, w, h, song, time, 0.5, accent, u, -1)
+                    if (!cs.light) { p.color = rgba(coverBg(Color.rgb(40,24,90)), 90/255.0)
+                        cv.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p) } }
+                else -> { p.color = rgba(coverBg(Color.rgb(16,14,24)), 0.55)
+                    cv.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p) }
+            }
+            cv.restoreToCount(saved)
         }
     }
-    val enter = easeOutExpo(time / 0.6)
-    val pad = 52f * u
-    val cardFrom = h * 0.45f * (0.92f + 0.08f * enter.toFloat())
-    data class Tgt(val cx: Float, val cy: Float, val size: Float, val tx: Float, val ty: Float,
-                   val tSize: Float, val bx: Float, val by: Float, val cardAlpha: Double, val bpmAlpha: Double)
-    val tgt = when (st.template) {
-        36 -> Tgt(w/2f, h*0.40f, h*0.46f, pad + w*0.21f, pad + 18f*u, 40f*u,
-                  w - pad - 60f*u, pad + 18f*u, 0.75, 1.0)
-        34 -> if (stacked) Tgt(w/2f, h*0.47f, min(w*0.54f, h*0.29f), w/2f, h*0.20f, 52f*u,
-                  w - pad - 60f*u, pad + 18f*u, 0.0, 0.0)
-              else Tgt(w*0.795f, h*0.435f, h*0.41f, w*0.055f + w*0.27f, h*0.335f + 60f*u, 62f*u,
-                  w - pad - 60f*u, pad + 18f*u, 0.0, 0.0)
-        35 -> Tgt(w*0.70f, h*0.30f, h*0.296f, pad + w*0.135f, pad + 18f*u, 40f*u,
-                  w - pad - 60f*u, pad + 18f*u, 0.0, 1.0)
-        0 -> if (stacked) Tgt(w/2f, h*0.09f + min(w*0.28f, h*0.17f), min(w*0.56f, h*0.34f),
-                  w/2f, h*0.09f + min(w*0.56f, h*0.34f) + 52f*u, 44f*u,
-                  w - pad - 60f*u, pad + 18f*u, 0.0, 0.0)
-             else Tgt(w*0.265f, h*0.50f, h*0.542f, max(w*0.505f, w*0.265f + h*0.27f + 36f*u) + w*0.20f,
-                  h*0.235f, 48f*u, w - pad - 60f*u, pad + 18f*u, 0.0, 0.0)
-        else -> Tgt(pad + h*0.10f, pad + h*0.10f, h*0.20f, pad + w*0.21f, pad + 18f*u, 40f*u,
-                  w - pad - 60f*u, pad + 18f*u, 0.15, 1.0)
-    }
-    // Quadratic-bezier path: control point pushed perpendicular to travel,
-    // direction/magnitude per template so each morph has its own arc.
-    fun bez(fromX: Float, fromY: Float, toX: Float, toY: Float, t: Double, arc: Float): Pair<Float, Float> {
-        val mx = (fromX + toX) / 2; val my = (fromY + toY) / 2
-        val dx = toX - fromX; val dy = toY - fromY
-        val len = sqrt(dx*dx + dy*dy).coerceAtLeast(1f)
-        val cxp = mx - dy / len * arc; val cyp = my + dx / len * arc
-        val a = (1-t)*(1-t); val b = 2*(1-t)*t; val c = t*t
-        return (a*fromX + b*cxp + c*toX).toFloat() to (a*fromY + b*cyp + c*toY).toFloat()
-    }
-    val arcCard = when (st.template) { 35 -> -h*0.10f; 34 -> -h*0.06f; 36 -> h*0.015f; 0 -> h*0.035f; else -> -h*0.04f }
-    val rot = when (st.template) {
-        34 -> (qCard * 24).toFloat()
-        35 -> (-7 * sin(q0 * PI)).toFloat()
-        36 -> (2.5 * sin(q0 * PI)).toFloat()
-        0 -> (-2 * sin(q0 * PI)).toFloat()
-        else -> (4 * sin(q0 * PI)).toFloat()
-    }
-    val settle = 1 + 0.018 * sin(q0 * PI) * (1 - q0) // breathing scale settle
-    val cardSize = ((cardFrom + (tgt.size - cardFrom) * qCard) * settle).toFloat()
-    val (cardCx, cardCy) = bez(w/2f, h*0.40f, tgt.cx, tgt.cy, qCard, arcCard)
-    val alpha = (255 * enter * (1 - qCard.coerceIn(0.0,1.0) * (1 - tgt.cardAlpha))).roundToInt().coerceIn(0,255)
-    if (alpha > 0) {
-        // motion ghosts while the card is moving fast (fake dynamic blur)
-        if (q0 in 0.08..0.75) for ((lag, ga) in listOf(0.10 to 0.10, 0.05 to 0.20)) {
-            val gq = easeOutBackSoft(stage((q0 - lag).coerceAtLeast(0.0), 0.0, 0.88))
-            val (gx, gy) = bez(w/2f, h*0.40f, tgt.cx, tgt.cy, gq, arcCard)
-            val gs = (cardFrom + (tgt.size - cardFrom) * gq).toFloat()
-            drawCoverCardImg(cv, song, gx, gy, gs, (alpha * ga).roundToInt(), Color.argb(60,255,255,255), u, rot = rot)
-        }
-        drawCoverCardImg(cv, song, cardCx, cardCy, cardSize, alpha,
-            Color.argb(180,255,255,255), u, rot = rot)
-    }
+    // Static intro composition: fixed center card, title/BPM/artist below.
+    // Nothing moves for the whole intro; only alpha changes.
+    val cardSize = h * 0.45f
+    val cardCx = w / 2f; val cardCy = h * 0.40f
+    val cardAlpha = (255 * enter * aCard).roundToInt().coerceIn(0, 255)
+    if (cardAlpha > 0)
+        drawCoverCardImg(cv, song, cardCx, cardCy, cardSize, cardAlpha,
+            Color.argb(180, 255, 255, 255), u)
     val titleUp = song.title.ifEmpty { "UNTITLED" }.uppercase()
-    val (tsI, _) = shrinkWrap(p, false, 900, 52f*u, 28f*u, titleUp, w*0.8f)
-    val titleSize = (tsI + (tgt.tSize - tsI) * qTitle).toFloat()
-    p.setFont(false, 900, titleSize)
-    p.letterSpacing = (0.10 * (1 - qTitle)).toFloat() // tracking tightens as it lands
-    val titleFromY = h*0.40f + cardFrom/2 + 78f*u
-    val (titleX, titleY) = bez(w/2f, titleFromY, tgt.tx, tgt.ty, qTitle, arcCard * 0.45f)
+    val (tsI, _) = shrinkWrap(p, false, 900, 52f * u, 28f * u, titleUp, w * 0.8f)
+    p.setFont(false, 900, tsI)
+    p.letterSpacing = 0.08f
     p.textAlign = Paint.Align.CENTER
-    p.color = Color.argb((255 * enter * (1 - qTitle * 0.15)).roundToInt().coerceIn(0,255),
-        Color.red(cs.text), Color.green(cs.text), Color.blue(cs.text))
-    cv.drawTextMid(titleUp, titleX, titleY, p)
-    p.letterSpacing = 0f
-    val bpmA = (255 * enter * (1 - qBpm * (1 - tgt.bpmAlpha))).roundToInt().coerceIn(0,255)
-    if (bpmA > 0) {
-        p.setFont(false, 700, 30f*u)
-        val bpmFromY = h*0.40f + cardFrom/2 + 36f*u
-        val (bpmX, bpmY) = bez(w/2f, bpmFromY, tgt.bx, tgt.by, qBpm, -arcCard * 0.35f)
-        val bc = if (qBpm > 0.5) cs.text else cs.accent
-        p.color = Color.argb(bpmA, Color.red(bc), Color.green(bc), Color.blue(bc))
-        cv.drawTextMid("$bpm BPM", bpmX, bpmY, p)
+    val titleAlpha = (255 * enter * aTitle).roundToInt().coerceIn(0, 255)
+    if (titleAlpha > 0) {
+        p.color = Color.argb(titleAlpha, Color.red(cs.text), Color.green(cs.text), Color.blue(cs.text))
+        cv.drawTextMid(titleUp, w / 2f, cardCy + cardSize / 2 + 78f * u, p)
     }
-    if (song.artist.isNotEmpty() && q0 < 0.55) {
-        val aOut = 1 - easeOutExpo(stage(q0, 0.0, 0.55))
-        p.setFont(false, 500, 22f*u)
-        p.color = Color.argb((aOut*255*enter).roundToInt().coerceIn(0,255),
-            Color.red(cs.sub), Color.green(cs.sub), Color.blue(cs.sub))
-        cv.drawTextMid(song.artist.uppercase(), w/2f,
-            h*0.40f + cardFrom/2 + 112f*u + (easeOutExpo(q0) * 14f*u).toFloat(), p)
+    p.letterSpacing = 0f
+    val bpmAlpha = (255 * enter * aBpm).roundToInt().coerceIn(0, 255)
+    if (bpmAlpha > 0) {
+        p.setFont(false, 700, 30f * u)
+        p.color = Color.argb(bpmAlpha, Color.red(cs.accent), Color.green(cs.accent), Color.blue(cs.accent))
+        cv.drawTextMid("$bpm BPM", w / 2f, cardCy + cardSize / 2 + 36f * u, p)
+    }
+    val artistAlpha = (255 * enter * aArtist).roundToInt().coerceIn(0, 255)
+    if (song.artist.isNotEmpty() && artistAlpha > 0) {
+        p.setFont(false, 500, 22f * u)
+        p.color = Color.argb(artistAlpha, Color.red(cs.sub), Color.green(cs.sub), Color.blue(cs.sub))
+        cv.drawTextMid(song.artist.uppercase(), w / 2f, cardCy + cardSize / 2 + 112f * u, p)
     }
 }
 
