@@ -39,9 +39,14 @@ class Pcm(val sampleRate: Int, val channels: Int, val data: ShortArray,
     }
 }
 
-fun decodePcm(ctx: Context, uri: Uri): Pcm? {
+fun decodePcm(ctx: Context, uri: Uri): Pcm? = decodePcmFrom { ex -> ex.setDataSource(ctx, uri, null) }
+
+/** 下载目录里的本地文件（.mp3/.flac/.m4a）按路径解码：不经过 ContentResolver，少一层。 */
+fun decodePcmFile(path: String): Pcm? = decodePcmFrom { ex -> ex.setDataSource(path) }
+
+private fun decodePcmFrom(setup: (MediaExtractor) -> Unit): Pcm? {
     val ex = MediaExtractor()
-    ex.setDataSource(ctx, uri, null)
+    setup(ex)
     var track = -1; var fmt: MediaFormat? = null
     for (i in 0 until ex.trackCount) {
         val f = ex.getTrackFormat(i)

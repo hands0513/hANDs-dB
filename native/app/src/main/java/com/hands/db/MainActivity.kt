@@ -366,7 +366,7 @@ class MainActivity : Activity() {
     private var commBody: LinearLayout? = null
     private val commExpanded = mutableSetOf<String>()
     private var envelope: FloatArray? = null
-    private var collapsed = mutableSetOf("s1", "s2", "s3", "s4") // first page: all four sections closed by default
+    private var collapsed = mutableSetOf("s1", "s2", "s3", "s4", "mdl") // first page: all four sections closed by default (mdl = 搜索下载)
     private var tapMode = false; private var tapIdx = 0
     private var coverTitles = ""; private var coverBatch = 0
     private var playlistName = ""; private var playlistTracks: List<PlaylistTrack> = emptyList(); private var playlistLink = ""
@@ -1378,7 +1378,7 @@ class MainActivity : Activity() {
         }
         val num = title.substringBefore(" ·").trim()
         val name = title.substringAfter("·", title).trim()
-        val icon = when (key) { "s1" -> "♪"; "s2" -> "◎"; "s3" -> "▦"; "s4" -> "⤓"; "cover" -> "▧"; else -> "•" }
+        val icon = when (key) { "s1" -> "♪"; "s2" -> "◎"; "s3" -> "▦"; "s4" -> "⤓"; "cover" -> "▧"; "mdl" -> "⤓"; else -> "•" }
         head.addView(tv(icon, 19f, true).apply {
             gravity = Gravity.CENTER; setTextColor(textC)
             layoutParams = LinearLayout.LayoutParams(dp(30), dp(34)).apply { rightMargin = dp(8) }
@@ -2373,7 +2373,7 @@ class MainActivity : Activity() {
             c.addView(btn("▧  换封面图") {
                 startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*" }, 5)
             })
-            c.addView(tv("音频本地上传，不提供在线下载。${transCoverage(song)}", 12f, a = 150))
+            c.addView(tv("音频可本地上传，也可在上面搜到后直接下载载入。${transCoverage(song)}", 12f, a = 150))
             if (song.title.isNotEmpty()) {
                 c.addView(fieldLabel("歌名 / 歌手 / 专辑"))
                 val titleEt = input("歌名", song.title)
@@ -2388,6 +2388,8 @@ class MainActivity : Activity() {
                 })
             }
         }
+
+        section(content, "mdl", "搜索下载", mdlSummary()) { c -> musicBody(c) }
 
         section(content, "s2", "2 · 对齐", if (pcm == null) "未上传音频" else "偏移 ${"%.2f".format(offset)}s") { c ->
             wave = WaveView(this).apply {
@@ -5260,11 +5262,20 @@ class MainActivity : Activity() {
                 status("解码音频中…")
                 thread {
                     val p = decodePcm(this, uri)
+                    // 本地文件自己也常常带封面（mp3 的 APIC / flac 的 PICTURE / m4a 的 covr）
+                    val emb = try {
+                        val mmr = android.media.MediaMetadataRetriever()
+                        mmr.setDataSource(this, uri)
+                        val b = try { mmr.embeddedPicture } finally { mmr.release() }
+                        b?.takeIf { it.size > 1024 }?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+                    } catch (e: Exception) { null }
                     runOnUiThread {
                         pcm = p
                         if (p != null) {
                             envelope = p.envelope()
-                            song = song.copy(duration = p.duration)
+                            song = if (song.cover == null && emb != null)
+                                song.copy(duration = p.duration, cover = emb)
+                            else song.copy(duration = p.duration)
                             val wasPlaying = previewPlaying
                             player?.release()
                             player = MediaPlayer().apply {
@@ -5353,5 +5364,886 @@ class MainActivity : Activity() {
         values.clear(); values.put(MediaStore.Downloads.IS_PENDING, 0)
         contentResolver.update(uri, values, null, null)
         return uri
+    }
+
+    // ==================== 搜索下载（多源搜索 → 断点续传下载 → 载入生成页） ====================
+    // 框架照 LenoMusic 的思路搬过来（音源契约、Range 续传、打分匹配、命名模板），
+    // 协议实现是本项目自己的，见 MusicSource.kt 顶部注释。
+
+    private var mdlQuery = ""
+    private var mdlResults: List<MTrack> = emptyList()
+    private var mdlNotes: Map<String, String> = emptyMap()
+    private var mdlMsg = ""
+    private var mdlSearching = false
+    private var mdlLoadAfter = ""
+    private var mdlMsgTv: TextView? = null
+    private var mdlResultBox: LinearLayout? = null
+    private var mdlChipBox: LinearLayout? = null      // 音源二级栏（横向可滑 chips）
+    private var mdlResultScroll: ScrollView? = null   // 结果区固定视高，内部滚，不把整页顶长
+    private var mdlSrc = "all"                        // 当前选中的音源：all / netease / tencent / …
+    private val mdlCovCache = HashMap<String, Bitmap>()   // 搜索结果封面缓存
+    private val mdlCovPool = java.util.concurrent.Executors.newFixedThreadPool(3)
+    private var mdlTaskBox: LinearLayout? = null
+    private var mdlImportBox: LinearLayout? = null
+    private var mdlImportEt: EditText? = null
+    private var mdlImportHits: List<ImportHit> = emptyList()
+    private var mdlImportProg = 0 to 0
+    private val mdlRows = HashMap<String, Array<View>>()
+    private val mdlState = HashMap<String, DlState>()
+
+    private fun mdlSummary(): String {
+        val tasks = MusicDownload.snapshot()
+        val running = tasks.count { it.state == DlState.RUNNING || it.state == DlState.QUEUED }
+        val done = tasks.count { it.state == DlState.DONE }
+        return when {
+            mdlSearching -> "搜索中…"
+            running > 0 -> "下载中 $running"
+            done > 0 -> "已下 $done"
+            mdlResults.isNotEmpty() -> "${mdlResults.size} 条结果"
+            else -> "网易云可用"
+        }
+    }
+
+    private fun musicBody(c: LinearLayout) {
+        val et = input("歌名 歌手", mdlQuery)
+        et.imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+        et.setOnEditorActionListener { _, actionId, _ ->
+            val go = actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+            if (go) mdlDoSearch(et.text.toString())
+            go
+        }
+        c.addView(et)
+
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row.addView(smallBtn("搜索") { mdlDoSearch(et.text.toString()) })
+        row.addView(smallBtn("接口…") { mdlRemoteDialog() })
+        row.addView(smallBtn("账号…") { mdlAccountDialog() })
+        row.addView(smallBtn("Spotify…") { mdlSpotifyDialog() })
+        row.addView(smallBtn("清空") {
+            mdlResults = emptyList(); mdlNotes = emptyMap(); mdlSrc = "all"
+            mdlMsg = ""; mdlFillChips(); mdlFillResults(); mdlFillMsg()
+        })
+        c.addView(row)
+
+        val msg = tv(mdlMsg, 12.5f, a = 150)
+        mdlMsgTv = msg
+        c.addView(msg)
+
+        // 音源二级栏：横向可滑 chips，选中就是只搜这家；结果区按源切换，不平铺一长列
+        val chipBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        mdlChipBox = chipBox
+        c.addView(chipBox)
+        mdlFillChips()
+
+        val rsv = ScrollView(this).apply {
+            isFillViewport = false
+            isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            layoutParams = LinearLayout.LayoutParams(-1, -2)
+        }
+        val rb = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        mdlResultBox = rb
+        rsv.addView(rb)
+        mdlResultScroll = rsv
+        c.addView(rsv)
+        mdlFillResults()
+
+        c.addView(fieldLabel("下载队列"))
+        val tb = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        mdlTaskBox = tb
+        c.addView(tb)
+        mdlFillTasks()
+
+        c.addView(fieldLabel("歌单导入 · 网易云/QQ/Spotify 链接，或 CSV/M3U/TXT 文本"))
+        val ie = input("粘贴歌单链接，或一行一首「歌名 - 歌手」", "")
+        ie.minLines = 2
+        mdlImportEt = ie
+        c.addView(ie)
+        val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row2.addView(smallBtn("导入并匹配") { mdlDoImport() })
+        row2.addView(smallBtn("入队 ≥85 分") { mdlQueueGood() })
+        c.addView(row2)
+
+        val ib = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        mdlImportBox = ib
+        c.addView(ib)
+        mdlFillImport()
+
+        // 引擎的进度回调只更新对应那一行，不整页重建
+        MusicDownload.setListener { t -> runOnUiThread { mdlOnTask(t) } }
+    }
+
+    private fun mdlFillMsg() {
+        mdlMsgTv?.text = mdlMsg
+        sectionSummaryViews["mdl"]?.text = mdlSummary()
+    }
+
+    private fun mdlDoSearch(kwRaw: String) {
+        val kw = kwRaw.trim()
+        if (kw.isEmpty()) { status("先输入歌名或歌手"); return }
+        mdlQuery = kw
+        mdlSearching = true
+        mdlMsg = if (mdlSrc == "all") "搜索中…（全部音源）" else "搜索中…（${mdlSrcName(mdlSrc)}）"
+        mdlFillMsg()
+        val only = if (mdlSrc == "all") null else mdlSrc
+        thread {
+            // Spotify 不是音源，是「曲库目录」：只出曲目信息，点了再回自家源里找同一首下。
+            // 所以选中它时不去跑 searchAll，省得白等 8 个源。
+            val pair = if (only == "spotify") emptyList<MTrack>() to emptyMap<String, String>()
+            else MusicSources.searchAll(this, kw, 20, only = only)
+            var spErr = ""
+            val sp: List<MTrack> =
+                if (!SpotifyApi.configured(this) || (only != null && only != "spotify")) emptyList()
+                else try { SpotifyApi.search(this, kw, 10) } catch (e: Exception) {
+                    spErr = (e as? SourceError)?.message ?: (e.message ?: "失败")
+                    emptyList()
+                }
+            runOnUiThread {
+                mdlResults = if (only == "spotify") sp else sp + pair.first
+                mdlNotes = pair.second.toMutableMap().apply { if (spErr.isNotBlank()) put("spotify", spErr) }
+                mdlSearching = false
+                val bad = mdlNotes.entries.joinToString("；") { "${mdlSrcName(it.key)}: ${it.value}" }
+                mdlMsg = when {
+                    mdlResults.isEmpty() && bad.isNotEmpty() -> "没搜到结果（$bad）"
+                    mdlResults.isEmpty() -> "没搜到结果，换个关键词或填自定义接口"
+                    bad.isNotEmpty() -> "命中 ${mdlResults.size} 首｜部分源不可用：$bad"
+                    else -> "命中 ${mdlResults.size} 首，点任意一条直接下载并载入"
+                }
+                mdlFillChips(); mdlFillResults(); mdlFillMsg()
+            }
+        }
+    }
+
+    private fun mdlFillResults() {
+        val box = mdlResultBox ?: return
+        box.removeAllViews()
+        // 历史只读一次：60 行逐行读盘会把 UI 卡住
+        val known = MusicStore.history(this).associateBy { it.key }
+        val list = if (mdlSrc == "all") mdlResults else mdlResults.filter { it.src == mdlSrc }
+        if (list.isEmpty()) {
+            box.addView(tv(
+                if (mdlResults.isEmpty()) "还没搜。选一个音源再搜，或切到「全部」一起搜。"
+                else "这个源没有结果，切到「全部」或换关键词。",
+                12.5f, a = 140).apply { setPadding(dp(4), dp(10), dp(4), dp(10)) })
+            fitResultScroll(0)
+            return
+        }
+        var rowCount = 0
+        for (t in list.take(60)) {
+            rowCount++
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(10), dp(8), dp(12), dp(8))
+                background = glass(if (dark) Color.rgb(38, 38, 38) else Color.rgb(240, 240, 242),
+                    16, if (dark) 200 else 235)
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) }
+            }
+            // 封面（搜索结果自带 pic URL；拿不到就留一块底色占位，行高不跳）
+            val cover = ImageView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(46), dp(46)).apply { rightMargin = dp(10) }
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                background = glass(if (dark) Color.rgb(28, 28, 28) else Color.rgb(226, 226, 229), 10)
+                outlineProvider = object : ViewOutlineProvider() {
+                    override fun getOutline(v: View, o: Outline) {
+                        o.setRoundRect(0, 0, v.width, v.height, dp(10).toFloat())
+                    }
+                }
+                clipToOutline = true
+            }
+            row.addView(cover)
+            mdlLoadCover(t.pic, cover)
+            val texts = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+            }
+            texts.addView(tv(t.title, 14.5f, true).apply {
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            })
+            val meta = buildString {
+                append(t.artist.ifBlank { "未知歌手" })
+                if (t.durationSec > 0) append(" · %d:%02d".format(t.durationSec / 60, t.durationSec % 60))
+                append(" · ${mdlSrcName(t.src)}")
+                if (t.vip) append(" · 会员")
+            }
+            texts.addView(tv(meta, 11.5f, a = 150))
+            row.addView(texts)
+            val have = known[t.key]?.let { r -> File(r.path).takeIf { it.exists() && it.length() > 32 * 1024 } }
+            val act = tv(if (have != null) "已下 · 载入" else "下载", 12.5f, true, 230).apply {
+                setPadding(dp(10), dp(6), dp(4), dp(6))
+            }
+            row.addView(act)
+            pressAnim(row)
+            row.setOnClickListener { mdlGrab(t, true) }
+            row.setOnLongClickListener {
+                android.app.AlertDialog.Builder(this)
+                    .setTitle(t.display())
+                    .setItems(arrayOf("只下载不载入", "复制歌名歌手", "取消")) { _, which ->
+                        when (which) {
+                            0 -> mdlGrab(t, false)
+                            1 -> {
+                                val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                                cm.setPrimaryClip(ClipData.newPlainText("song", t.display()))
+                                status("已复制：${t.display()}")
+                            }
+                        }
+                    }.show()
+                true
+            }
+            box.addView(row)
+        }
+        fitResultScroll(rowCount)
+    }
+
+    /** 结果区高度：≤5 行跟着内容走，再多就固定视高、自己滚，不把整页顶长。 */
+    private fun fitResultScroll(rows: Int) {
+        val sv = mdlResultScroll ?: return
+        val lp = sv.layoutParams ?: return
+        val h = if (rows <= 5) LinearLayout.LayoutParams.WRAP_CONTENT else dp(330)
+        if (lp.height != h) { lp.height = h; sv.layoutParams = lp }
+    }
+
+    private fun mdlSrcName(srcId: String): String =
+        if (srcId == "spotify") "Spotify"
+        else MusicSources.all(this).firstOrNull { it.id == srcId }?.name ?: srcId
+
+    /**
+     * 音源二级栏：和「背景分类」完全同一套 chips —— 圆角玻璃、选中反色、
+     * overshoot + 横向滑动。选中一家就只搜这一家，结果区也跟着切过去。
+     */
+    private fun mdlFillChips() {
+        val box = mdlChipBox ?: return
+        box.removeAllViews()
+        val counts = mdlResults.groupingBy { it.src }.eachCount()
+        val cats = mutableListOf<Triple<String, String, Int>>()
+        cats.add(Triple("all", "全部", mdlResults.size))
+        for (p in MusicSources.all(this)) {
+            val c = counts[p.id] ?: 0
+            // 挂了且没结果的源给个 "-" 而不是 0，一眼看出这家不可用
+            val shown = if (c == 0 && mdlNotes.containsKey(p.id)) -1 else c
+            cats.add(Triple(p.id, p.name, shown))
+        }
+        // Spotify：填了凭据才出现在二级栏里。它不是音源，是目录——
+        // 点进去拿到的条目在下载时会自动回自家源找同一首。
+        if (SpotifyApi.configured(this)) {
+            val c = counts["spotify"] ?: 0
+            val shown = if (c == 0 && mdlNotes.containsKey("spotify")) -1 else c
+            cats.add(Triple("spotify", "Spotify", shown))
+        }
+        if (mdlSrc != "all" && cats.none { it.first == mdlSrc }) mdlSrc = "all"
+
+        val chipRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val chips = mutableListOf<Pair<String, TextView>>()
+        fun paintChips(animate: Boolean) {
+            for ((cid, chip) in chips) {
+                val sel = cid == mdlSrc
+                val bgTo = if (sel) (if (dark) Color.WHITE else Color.rgb(28, 28, 30))
+                    else (if (dark) Color.rgb(38, 38, 38) else Color.rgb(240, 240, 242))
+                val fgTo = if (sel) (if (dark) Color.BLACK else Color.WHITE) else alpha(textC, 170)
+                if (animate) {
+                    val bgFrom = if (!sel) (if (dark) Color.WHITE else Color.rgb(28, 28, 30))
+                        else (if (dark) Color.rgb(38, 38, 38) else Color.rgb(240, 240, 242))
+                    val fgFrom = if (!sel) (if (dark) Color.BLACK else Color.WHITE) else alpha(textC, 170)
+                    ValueAnimator.ofFloat(0f, 1f).apply {
+                        duration = 300; interpolator = DecelerateInterpolator(1.6f)
+                        addUpdateListener {
+                            val t = it.animatedValue as Float
+                            chip.background = glass(mixColor(bgFrom, bgTo, t), 20)
+                            chip.setTextColor(mixColor(fgFrom, fgTo, t))
+                        }; start()
+                    }
+                } else { chip.background = glass(bgTo, 20); chip.setTextColor(fgTo) }
+            }
+        }
+        val scroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4); bottomMargin = dp(2) }
+            addView(chipRow)
+        }
+        for ((cid, label, count) in cats) {
+            val text = when {
+                count < 0 -> "$label -"
+                count == 0 -> label
+                else -> "$label $count"
+            }
+            val chip = tv(text, 14f, true).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(16), dp(9), dp(16), dp(9))
+                contentDescription = "音源 $label"
+                layoutParams = LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(8) }
+            }
+            pressAnim(chip)
+            chip.setOnClickListener {
+                if (cid == mdlSrc) return@setOnClickListener
+                haptic()
+                mdlSrc = cid
+                paintChips(animate = true)
+                chip.animate().scaleX(1.07f).scaleY(1.07f).setDuration(150)
+                    .setInterpolator(OvershootInterpolator(1.6f))
+                    .withEndAction {
+                        chip.animate().scaleX(1f).scaleY(1f).setDuration(220)
+                            .setInterpolator(OvershootInterpolator(1.2f)).start()
+                    }.start()
+                mdlFillResults()
+                scroll.post { scroll.smoothScrollTo(max(0, chip.left - dp(24)), 0) }
+            }
+            chips.add(cid to chip); chipRow.addView(chip)
+        }
+        paintChips(animate = false)
+        box.addView(scroll)
+        scroll.post {
+            chips.firstOrNull { it.first == mdlSrc }
+                ?.let { scroll.smoothScrollTo(max(0, it.second.left - dp(24)), 0) }
+        }
+    }
+
+    /** 封面懒加载：内存缓存 + 3 线程池，60 行也不会一次开 60 个线程。 */
+    private fun mdlLoadCover(url: String, iv: ImageView) {
+        if (url.isBlank()) return
+        mdlCovCache[url]?.let { iv.setImageBitmap(it); return }
+        iv.tag = url
+        mdlCovPool.execute {
+            val bmp = try { loadBitmap(url) } catch (e: Exception) { null } ?: return@execute
+            runOnUiThread {
+                if (mdlCovCache.size >= 80) mdlCovCache.clear()
+                mdlCovCache[url] = bmp
+                if (iv.tag == url) iv.setImageBitmap(bmp)
+            }
+        }
+    }
+
+    /** 点了就下；已下过的直接载入，不重复下（对应 LenoMusic 的历史去重）。 */
+    private fun mdlGrab(t: MTrack, loadAfter: Boolean) {
+        // Spotify 条目没有可下的音频（Widevine 加密流），直接走「找同款 → 下别家」
+        if (t.src == "spotify") {
+            mdlGrabViaAlt(t, loadAfter,
+                "Spotify 只提供曲目信息（音频是 Widevine 加密流，本 App 不解 DRM）。\n" +
+                    "正在按「歌名 + 歌手 + 时长」回自家 8 个源里找同一首…")
+            return
+        }
+        val have = MusicStore.downloaded(this, t)
+        if (have != null) {
+            if (loadAfter) loadMusicFile(have, t) else status("已下载：${have.name}")
+            return
+        }
+        if (!t.vip) {
+            if (loadAfter) mdlLoadAfter = t.key
+            MusicDownload.submit(this, t, MusicStore.partDir(this))
+            mdlFillTasks(); mdlFillMsg()
+            return
+        }
+        // 会员曲：先问一次直链。有账号就直接下，游客就该当场换源，
+        // 别让人盯着一个必然失败的进度条等 20 秒。
+        status("会员曲，先问 ${mdlSrcName(t.src)} 要一次直链…")
+        thread {
+            val p = MusicSources.byId(this, t.src)
+            val url = try { p?.directUrl(t) } catch (e: Exception) { null }
+            if (url != null) {
+                runOnUiThread {
+                    if (loadAfter) mdlLoadAfter = t.key
+                    MusicDownload.submit(this, t, MusicStore.partDir(this))
+                    mdlFillTasks(); mdlFillMsg()
+                }
+                return@thread
+            }
+            val note = p?.note().orEmpty()
+            runOnUiThread {
+                mdlGrabViaAlt(t, loadAfter, buildString {
+                    append(note.ifBlank { "「${mdlSrcName(t.src)}」这首是会员曲，游客拿不到直链" })
+                    append("\n\n正在别家找同一首…")
+                })
+            }
+        }
+    }
+
+    /**
+     * 换源下载：这家给不了直链（会员曲、或 Spotify 那种只给元数据的目录），
+     * 就用「歌名 + 歌手 + 时长」去别家找同款，找到后弹出对比让用户点头再下。
+     */
+    private fun mdlGrabViaAlt(t: MTrack, loadAfter: Boolean, intro: String) {
+        status("正在别的源找同一首…")
+        thread {
+            val alt = try { MusicSources.findAlternative(this, t) } catch (e: Exception) { null }
+            runOnUiThread {
+                if (alt == null) {
+                    android.app.AlertDialog.Builder(this)
+                        .setTitle("找不到同名同款")
+                        .setMessage(intro + "\n\n别家最多翻 8 条，这首没比对到 ≥60 分的同款。\n" +
+                            "换个关键词（去掉版本后缀）再搜一次，或者手动上传本地音频。")
+                        .setPositiveButton("好", null)
+                        .show()
+                    status("没找到同款：${t.display()}")
+                    return@runOnUiThread
+                }
+                val msg = buildString {
+                    append(intro)
+                    append("\n\n在「${mdlSrcName(alt.src)}」找到了同一首：\n")
+                    append(alt.display())
+                    if (alt.durationSec > 0) append(" · ${alt.durationSec / 60}:${"%02d".format(alt.durationSec % 60)}")
+                    append("\n\n下这一版？")
+                }
+                android.app.AlertDialog.Builder(this)
+                    .setTitle("换源下载")
+                    .setMessage(msg)
+                    .setPositiveButton("下这版") { _, _ ->
+                        if (loadAfter) mdlLoadAfter = alt.key
+                        MusicDownload.submit(this, alt, MusicStore.partDir(this))
+                        mdlFillTasks(); mdlFillMsg()
+                        status("已换源：${alt.display()}")
+                    }
+                    .setNegativeButton("算了", null)
+                    .show()
+            }
+        }
+    }
+
+    /**
+     * 内置 WebView 登录：用户在网页里登自己的号，成功后直接从 CookieManager 读 cookie 存本机。
+     * 只为了让会员曲走他自己的会员，App 不代持账号、不往任何服务器发。
+     */
+    private fun mdlLoginWeb(
+        title: String,
+        startUrl: String,
+        cookieUrl: String,
+        need: (String) -> Boolean,
+        save: (String) -> Unit
+    ) {
+        val wv = android.webkit.WebView(this)
+        wv.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            userAgentString = "Mozilla/5.0 (Linux; Android 12; Pixel 5) AppleWebKit/537.36 " +
+                    "(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"
+        }
+        wv.layoutParams = LinearLayout.LayoutParams(-1, dp(470))
+        android.webkit.CookieManager.getInstance().setAcceptCookie(true)
+        val dlg = android.app.AlertDialog.Builder(this)
+            .setTitle(title)
+            .setView(wv)
+            .setPositiveButton("我登录好了", null)
+            .setNegativeButton("关闭", null)
+            .create()
+        fun pick(): Boolean {
+            val ck = android.webkit.CookieManager.getInstance().getCookie(cookieUrl).orEmpty()
+            if (!need(ck)) return false
+            save(ck)
+            mdlFillChips()
+            status("登录态已存本机，会员曲会走你自己的账号")
+            return true
+        }
+        dlg.setOnShowListener {
+            dlg.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                if (pick()) dlg.dismiss()
+                else status("还没登好：没读到关键 cookie，确认已经登录成功再点")
+            }
+        }
+        wv.webViewClient = object : android.webkit.WebViewClient() {
+            override fun onPageFinished(view: android.webkit.WebView?, u: String?) {
+                if (pick()) dlg.dismiss()
+            }
+        }
+        wv.loadUrl(startUrl)
+        dlg.show()
+    }
+
+    /**
+     * Spotify 凭据：只用 Client Credentials 读公开曲目，不需要 Spotify 账号登录。
+     * 填了它，二级栏会多一个「Spotify」，搜出来的条目点了会自动换源下载。
+     */
+    private fun mdlSpotifyDialog() {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(10), dp(20), 0)
+        }
+        box.addView(tv(
+            "Spotify 在这只当「曲库目录」：拿歌名 / 歌手 / 时长 / 封面，" +
+                "音频回网易云、QQ、咪咕、酷我、酷狗、5sing、B站、Audius 里去找同一首下。\n" +
+                "它的音频本身是 Widevine 加密流，App 不解 DRM，所以不存在「直接从 Spotify 下」这条路。",
+            12.5f, a = 160
+        ))
+        box.addView(tv(
+            "填法：developer.spotify.com/dashboard → Create app（免费，名字随便填）→ " +
+                "把 Client ID 和 Client Secret 贴下面。不用登录 Spotify 账号，也读不到你的私人数据。",
+            12.5f, a = 160
+        ).apply { setPadding(dp(2), dp(10), 0, dp(6)) })
+
+        val idEt = input("Client ID", SpotifyApi.clientId(this))
+        val secEt = input("Client Secret", SpotifyApi.secret(this))
+        secEt.inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        box.addView(idEt); box.addView(secEt)
+
+        box.addView(tv(
+            if (SpotifyApi.configured(this)) "当前：已配置，二级栏里有 Spotify 这一档"
+            else "当前：没配置，二级栏里不显示 Spotify",
+            12f, a = 145
+        ).apply { setPadding(dp(2), dp(8), 0, dp(4)) })
+
+        val dlg = android.app.AlertDialog.Builder(this)
+            .setTitle("Spotify · 曲库目录")
+            .setView(box)
+            .setPositiveButton("保存并测试", null)
+            .setNeutralButton("打开后台", null)
+            .setNegativeButton("关闭", null)
+            .create()
+        dlg.setOnShowListener {
+            dlg.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val id = idEt.text.toString().trim()
+                val sec = secEt.text.toString().trim()
+                if (id.isBlank() || sec.isBlank()) { status("Client ID / Secret 都要填"); return@setOnClickListener }
+                SpotifyApi.setCreds(this, id, sec)
+                status("授权中…")
+                thread {
+                    var err = ""
+                    val r = try { SpotifyApi.search(this, "周杰伦", 3) } catch (e: Exception) {
+                        err = (e as? SourceError)?.message ?: (e.message ?: "失败")
+                        null
+                    }
+                    runOnUiThread {
+                        if (r != null && r.isNotEmpty()) {
+                            status("Spotify 通了：试搜「周杰伦」拿到 ${r.size} 首")
+                            mdlFillChips(); dlg.dismiss()
+                        } else if (r != null) {
+                            status("授权过了但没搜到东西，检查 secret 有没有多空格")
+                        } else {
+                            status("没通：$err")
+                        }
+                    }
+                }
+            }
+            dlg.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://developer.spotify.com/dashboard")))
+                } catch (e: Exception) { status("打不开浏览器") }
+            }
+        }
+        dlg.show()
+    }
+
+    /** 网易云 / QQ 音乐账号：只为了让会员曲走你自己的会员，cookie 存在本机 prefs，不往任何服务器发。 */
+    private fun mdlAccountDialog() {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(10), dp(20), 0)
+        }
+        val ne = MusicSources.neteaseCookie(this).isNotBlank()
+        val qq = MusicSources.qqMusicCookie(this).isNotBlank()
+        box.addView(tv(
+            "会员曲不登录拿不到直链，这是各家自己的限制。登录用你自己的号，" +
+                "App 只借它的登录态去要你自己的播放地址，cookie 存本机、不上传。",
+            12.5f, a = 160
+        ))
+        box.addView(tv(
+            "网易云：" + (if (ne) "已登录" else "游客") + "　｜　QQ 音乐：" + (if (qq) "已登录" else "游客"),
+            12.5f, true, a = 200
+        ).apply { setPadding(dp(2), dp(10), 0, dp(6)) })
+
+        val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row1.addView(smallBtn("网易云登录") {
+            mdlLoginWeb(
+                "登录网易云 · 用你自己的账号",
+                "https://music.163.com/#/login",
+                "https://music.163.com",
+                { c -> c.contains("MUSIC_U=") },
+                { c -> MusicSources.setNeteaseCookie(this, c) }
+            )
+        })
+        row1.addView(smallBtn("QQ 音乐登录") {
+            mdlLoginWeb(
+                "登录 QQ 音乐 · 用你自己的账号",
+                "https://y.qq.com/",
+                "https://y.qq.com",
+                { c -> c.contains("qqmusic_key=") || c.contains("qm_keyst=") },
+                { c -> MusicSources.setQQCookie(this, c) }
+            )
+        })
+        box.addView(row1)
+
+        box.addView(tv(
+            "网页登录不好使，就把浏览器里的 Cookie 整串粘到下面（含 MUSIC_U= 或 qqmusic_key= 就行）。",
+            12f, a = 140
+        ).apply { setPadding(dp(2), dp(12), 0, dp(4)) })
+        val et = input("MUSIC_U=… 或 qqmusic_key=…（整串粘也行）", "")
+        box.addView(et)
+
+        android.app.AlertDialog.Builder(this)
+            .setTitle("账号")
+            .setView(box)
+            .setPositiveButton("保存粘贴的") { _, _ ->
+                val raw = et.text.toString()
+                when {
+                    raw.contains("qqmusic_key") || raw.contains("qm_keyst") -> {
+                        MusicSources.setQQCookie(this, raw); status("已保存 QQ 音乐登录态")
+                    }
+                    raw.contains("MUSIC_U") || raw.contains("appver") -> {
+                        MusicSources.setNeteaseCookie(this, raw); status("已保存网易云登录态")
+                    }
+                    raw.isBlank() -> status("没填东西")
+                    else -> status("看不出这是哪家的 cookie（要有 MUSIC_U= 或 qqmusic_key=）")
+                }
+                mdlFillChips()
+            }
+            .setNeutralButton("全部清空") { _, _ ->
+                MusicSources.setNeteaseCookie(this, "")
+                MusicSources.setQQCookie(this, "")
+                status("已清空，回到游客")
+                mdlFillChips()
+            }
+            .setNegativeButton("关闭", null)
+            .show()
+    }
+
+    private fun mdlFillTasks() {
+        val box = mdlTaskBox ?: return
+        box.removeAllViews()
+        mdlRows.clear()
+        val tasks = MusicDownload.snapshot()
+        if (tasks.isEmpty()) {
+            box.addView(tv("暂无任务", 12.5f, a = 140))
+            return
+        }
+        for (t in tasks) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                background = inset(16)
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) }
+            }
+            val head = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            }
+            head.addView(tv(t.track.display(), 13.5f, true).apply {
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            })
+            val stv = tv(t.stateText(), 11.5f, a = 160)
+            head.addView(stv)
+            row.addView(head)
+
+            val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+                max = 1000
+                progress = (t.progress * 1000).toInt()
+                layoutParams = LinearLayout.LayoutParams(-1, dp(6)).apply { topMargin = dp(6) }
+                progressTintList = ColorStateList.valueOf(accent)
+                progressBackgroundTintList = ColorStateList.valueOf(alpha(textC, 30))
+            }
+            row.addView(bar)
+
+            val foot = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            }
+            val sz = tv(t.sizeText(), 11.5f, a = 140).apply {
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+            }
+            foot.addView(sz)
+            when (t.state) {
+                DlState.RUNNING, DlState.QUEUED -> foot.addView(smallBtn("暂停") {
+                    MusicDownload.pause(t.key); mdlFillTasks()
+                })
+                DlState.PAUSED, DlState.FAILED -> foot.addView(smallBtn("继续") {
+                    MusicDownload.resume(this, t.key); mdlFillTasks()
+                })
+                DlState.DONE -> foot.addView(smallBtn("载入") {
+                    t.target?.let { f -> loadMusicFile(f, t.track) }
+                })
+                else -> {}
+            }
+            if (t.state != DlState.DONE && t.state != DlState.CANCELED) foot.addView(smallBtn("取消") {
+                MusicDownload.cancel(t.key); mdlFillTasks()
+            })
+            row.addView(foot)
+            box.addView(row)
+
+            mdlRows[t.key] = arrayOf<View>(bar, stv, sz)
+            mdlState[t.key] = t.state
+        }
+    }
+
+    private fun mdlOnTask(t: DlTask) {
+        if (mdlState[t.key] != t.state) {
+            mdlFillTasks()
+            mdlFillMsg()
+            if (t.state == DlState.DONE) mdlFillResults()
+        } else {
+            val v = mdlRows[t.key]
+            if (v != null) {
+                (v[0] as ProgressBar).progress = (t.progress * 1000).toInt()
+                (v[1] as TextView).text = t.stateText()
+                (v[2] as TextView).text = t.sizeText()
+            }
+        }
+        if (t.state == DlState.DONE && mdlLoadAfter == t.key) {
+            mdlLoadAfter = ""
+            t.target?.let { f -> loadMusicFile(f, t.track) }
+        } else if (t.state == DlState.FAILED) {
+            status("下载失败：${t.track.title} · ${t.stateText()}")
+        }
+    }
+
+    private fun mdlDoImport() {
+        val raw = mdlImportEt?.text?.toString()?.trim().orEmpty()
+        if (raw.isEmpty()) { status("先粘歌单链接或歌名清单"); return }
+        status("解析歌单…")
+        thread {
+            val queries = try {
+                if (raw.startsWith("http")) MusicImport.parsePlaylist(this, raw)
+                else MusicImport.parseText(raw)
+            } catch (e: Exception) {
+                runOnUiThread { status("解析失败：${e.message}") }
+                return@thread
+            }
+            if (queries.isEmpty()) {
+                runOnUiThread { status("这歌单没解析出歌") }
+                return@thread
+            }
+            runOnUiThread {
+                android.app.AlertDialog.Builder(this)
+                    .setTitle("解析到 ${queries.size} 首")
+                    .setMessage("逐首搜音源并打分，匹配完列在这里，≥85 分可一键入队。")
+                    .setPositiveButton("开始匹配") { _, _ -> mdlResolve(queries) }
+                    .setNegativeButton("取消", null)
+                    .show()
+            }
+        }
+    }
+
+    private fun mdlResolve(queries: List<ImportQuery>) {
+        mdlImportProg = 0 to queries.size
+        mdlImportHits = emptyList()
+        mdlFillImport()
+        thread {
+            val hits = MusicImport.resolve(this, queries) { done, total, _ ->
+                runOnUiThread { mdlImportProg = done to total; mdlFillImport() }
+            }
+            runOnUiThread {
+                mdlImportHits = hits.sortedByDescending { it.score }
+                mdlImportProg = queries.size to queries.size
+                mdlFillImport()
+                status("匹配完成：${hits.count { it.score >= 85 }} 首 ≥85 分")
+            }
+        }
+    }
+
+    private fun mdlFillImport() {
+        val box = mdlImportBox ?: return
+        box.removeAllViews()
+        val (d, total) = mdlImportProg
+        if (total > 0) box.addView(tv("匹配 $d / $total", 12.5f, a = 150))
+        for (h in mdlImportHits.take(40)) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                background = inset(14)
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(5) }
+            }
+            row.addView(tv("${h.score}", 12f, true, if (h.score >= 85) 240 else 140).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(36), -2)
+            })
+            val tx = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+            }
+            tx.addView(tv(h.q.title, 13.5f, true).apply {
+                maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+            })
+            tx.addView(tv(h.track?.let { "${it.title} - ${it.artist} · ${it.src}" } ?: h.note.ifBlank { "没搜到" },
+                11.5f, a = 140))
+            row.addView(tx)
+            pressAnim(row)
+            row.setOnClickListener {
+                val tk = h.track
+                if (tk == null) status("这首没匹配到，去上面手动搜") else mdlGrab(tk, false)
+            }
+            box.addView(row)
+        }
+    }
+
+    private fun mdlQueueGood() {
+        val good = mdlImportHits.filter { it.score >= 85 && it.track != null }
+        if (good.isEmpty()) { status("还没有 ≥85 分的匹配结果"); return }
+        var n = 0
+        for (h in good) {
+            val tk = h.track ?: continue
+            if (MusicStore.downloaded(this, tk) != null) continue
+            MusicDownload.submit(this, tk, MusicStore.partDir(this))
+            n++
+        }
+        mdlFillTasks(); mdlFillMsg()
+        status("已入队 $n 首")
+    }
+
+    private fun mdlRemoteDialog() {
+        val et = input("https://你的接口/?", MusicSources.remoteBase(this))
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+        }
+        box.addView(tv("填一个聚合接口，三个动作走 GET：type=search&kw= / type=url&id= / type=lyric&id=。" +
+            "留空则只用内置源。", 12.5f, a = 160))
+        box.addView(et)
+        android.app.AlertDialog.Builder(this)
+            .setTitle("自定义音源接口")
+            .setView(box)
+            .setPositiveButton("保存") { _, _ ->
+                MusicSources.setRemoteBase(this, et.text.toString())
+                status(if (MusicSources.remoteBase(this).isEmpty()) "已清空自定义接口" else "已保存自定义接口")
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    /** 下载完成 → 直接进生成流程：解码、算包络、读同名 .lrc、换歌名歌手，和第 1 步上传本地音频等价。 */
+    private fun loadMusicFile(f: File, t: MTrack?) {
+        status("解码音频中…")
+        thread {
+            val p = try {
+                decodePcmFile(f.absolutePath)
+            } catch (e: Exception) {
+                runOnUiThread { status("解码失败：${e.message}") }; null
+            }
+            val lrcFile = File(f.parentFile, f.nameWithoutExtension + ".lrc")
+            val lrc = if (lrcFile.exists()) lrcFile.readText() else null
+            // 封面：旁边的 .cover.jpg → 音频内嵌 → 搜索结果 pic。
+            // 必须在 runOnUiThread 之前做完，否则首帧还是会闪一块占位色。
+            val cov = try { CoverArt.ensure(this, t, f) } catch (e: Exception) { null }
+            runOnUiThread {
+                if (p == null) { status("解码失败：${f.name}"); return@runOnUiThread }
+                pcm = p
+                envelope = p.envelope()
+                audioName = f.name
+                resetTrim()
+                var s = song.copy(duration = p.duration)
+                if (t != null) s = s.copy(title = t.title, artist = t.artist, album = t.album)
+                if (cov != null) s = s.copy(cover = cov, coverUrl = t?.pic.orEmpty().ifEmpty { s.coverUrl })
+                if (!lrc.isNullOrBlank()) {
+                    val cues = parseLRC(lrc)
+                    if (cues.isNotEmpty()) s = s.copy(cues = cues)
+                }
+                song = s
+                playTime = max(0.0, (s.cues.firstOrNull()?.t ?: 0.0) - 2.0)
+                player?.release()
+                try {
+                    player = MediaPlayer().apply {
+                        setAudioAttributes(android.media.AudioAttributes.Builder()
+                            .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build())
+                        setDataSource(f.absolutePath)
+                        setVolume(1f, 1f)
+                        prepare()
+                        seekTo((playTime.coerceIn(0.0, p.duration) * 1000).toInt())
+                    }
+                } catch (e: Exception) {
+                    player = null
+                    status("音频已载入，但播放器打不开：${e.message}")
+                }
+                previewPlaying = false
+                status("已载入 ${f.name} · ${"%.0f".format(p.duration)}s · 歌词 ${song.cues.size} 行")
+                buildUi()
+            }
+        }
     }
 }
