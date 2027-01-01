@@ -1523,7 +1523,7 @@ class MainActivity : Activity() {
      *  export always use the real-footage montage (26); the 生成 tab keeps
      *  whatever template was picked there. */
     private fun shaderDecisionText(): String {
-        val e = ANIM_LIBRARY.firstOrNull { it.id == style.shaderChoice }
+        val e = animLibraryAll().firstOrNull { it.id == style.shaderChoice }
             ?: animLibraryRanked(song).firstOrNull()?.first
         return "当前背景效果：${e?.name ?: "-"} · 速度 ${"%.1f".format(style.shaderSpeed)} · 颗粒 ${"%.0f%%".format(style.shaderGrain*100)} · 强度 ${"%.0f%%".format(style.shaderIntensity*100)}" +
             if (style.bgShader) "（已开启，叠加在当前模板上）" else "（未开启，打开上面开关生效）"
@@ -1994,7 +1994,8 @@ class MainActivity : Activity() {
             }
             navWrap.addView(blurLayer, FrameLayout.LayoutParams(-1, -1))
         }
-        val nav = NavView(this, listOf("生成", "歌单", "AI MV", "封面", "社区", "我的设置"), tab, accent, textC) { i ->
+        val nav = NavView(this, listOf("生成", "歌单", "AI MV", "封面", "社区", "我的设置"), tab, accent, textC,
+            badgeIndex = if (hasUnreadAnnounce()) 4 else -1) { i ->
             if (tab != i) {
                 prevTab = tab
                 tab = i; if (i != 5) settingsPage = null
@@ -2364,11 +2365,9 @@ class MainActivity : Activity() {
                 c.addView(tv("每首歌变的只有背景动画与数值/字幕内容，版式固定。实景配图已下线。", 12f, a = 140))
                 c.addView(fieldLabel("动画素材库（按封面适合度排序）"))
                 c.addView(tv("适合度看主色和谐、明暗对比、纹理类型、复杂度不打架、主体不遮挡；换歌换封面自动重排，点一个手动套用，一键全自动用最高分。", 12f, a = 140))
-                animLibraryRanked(song).take(6).forEachIndexed { i, (entry, score) ->
+                animLibraryRanked(song).forEachIndexed { i, (entry, score) ->
                     c.addView(smallBtn((if (i == 0) "★推荐 " else "") + "${entry.name} · 适合度 $score") {
-                        style = if (entry.template == 37) style.copy(shaderChoice = entry.id, bgShader = true,
-                                aspect = 0, vertical = false, showTrans = true, showSpectrum = true)
-                            else style.copy(aiTemplate = entry.template, animEffect = entry.state + 1, showIntroCard = entry.template == 36 || style.showIntroCard,
+                        style = style.copy(shaderChoice = entry.id, bgShader = true,
                                 aspect = 0, vertical = false, showTrans = true, showSpectrum = true)
                         saveSettings(); buildUi(); transitionPreview()
                         status("已套用动画「${entry.name}」（适合度 $score）：${entry.desc}")
@@ -3121,6 +3120,35 @@ class MainActivity : Activity() {
         return false
     }
 
+
+    // ---- 公告栏 (hotupdate announcements, read-state in prefs) ----
+    private fun readAnnounceIds(): Set<String> =
+        getSharedPreferences("announce", MODE_PRIVATE).getStringSet("read", emptySet()) ?: emptySet()
+    private fun hasUnreadAnnounce(): Boolean =
+        HotUpdate.current.announcements.any { it.id !in readAnnounceIds() }
+    private fun announceCard() {
+        val read = readAnnounceIds()
+        val list = HotUpdate.current.announcements.filter { it.id !in read }
+        if (list.isEmpty()) return
+        val c = card(); content.addView(c)
+        c.addView(fieldLabel("公告"))
+        list.forEach { a ->
+            c.addView(tv(a.title + if (a.time.isNotBlank()) "  ·  ${a.time}" else "", 15f, true))
+            if (a.body.isNotBlank()) c.addView(tv(a.body, 13.5f, a = 190))
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            if (a.link.isNotBlank()) row.addView(smallBtn("打开链接") {
+                try { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
+                    android.net.Uri.parse(a.link))) } catch (e: Exception) { status("链接打不开") }
+            })
+            row.addView(smallBtn("知道了") {
+                getSharedPreferences("announce", MODE_PRIVATE).edit()
+                    .putStringSet("read", readAnnounceIds() + a.id).apply()
+                buildUi()
+            })
+            c.addView(row)
+        }
+    }
+
     private fun tabCommunity() {
         if (commSection < 0) commSection = comm.section.coerceIn(0, 5)
         // Auto-sync: pull now, then every 12s while the community tab is open.
@@ -3131,6 +3159,7 @@ class MainActivity : Activity() {
         }
         handler.removeCallbacks(commSyncRunnable)
         handler.postDelayed(commSyncRunnable, 12_000)
+        announceCard()
         commAccountCard()
         // sub-section chips
         val labels = listOf("广场", "聊天室", "作品", "讨论", "周榜", "编辑器")

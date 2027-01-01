@@ -61,8 +61,24 @@ object HotUpdate {
         val desktopSize: Long = 0,
         val desktopSha256: String = "",
         /** Official template-market entries (handsdb-template/1 posts). */
-        val templates: List<CommunityPost> = emptyList()
+        val templates: List<CommunityPost> = emptyList(),
+        /** Hot-delivered animation/shader effects (no reinstall needed). */
+        val effects: List<HotEffect> = emptyList(),
+        /** Announcement board entries, newest first. */
+        val announcements: List<Announce> = emptyList()
     )
+
+    /** One hot effect: kind=builtin reuses a built-in renderer id with
+     *  params; kind=shader carries AGSL text (precompile-checked, canvas
+     *  fallback = builtinId) so new effects ship by manifest only. */
+    data class HotEffect(
+        val id: Int, val name: String, val cat: String, val kind: String,
+        val builtinId: Int, val shader: String, val desc: String,
+        val fitKinds: List<Int>, val lightPref: Double, val satPref: Double,
+        val complexity: Double, val version: Int
+    )
+    data class Announce(val id: String, val title: String, val body: String,
+                        val time: String, val link: String)
 
     @Volatile var current: Manifest = Manifest()
         private set
@@ -100,6 +116,32 @@ object HotUpdate {
                 templates.add(CommunityPost.fromJson(it))
             }
         }
+        val effects = mutableListOf<HotEffect>()
+        o.optJSONArray("effects")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val e = arr.optJSONObject(i) ?: continue
+                val id = e.optInt("id", 0); if (id < 1000) continue
+                val fit = mutableListOf<Int>()
+                e.optJSONArray("fitKinds")?.let { f -> for (j in 0 until f.length()) fit.add(f.optInt(j)) }
+                effects.add(HotEffect(id, e.optString("name").ifBlank { "热更新效果$id" },
+                    e.optString("cat").ifBlank { "热更新" }, e.optString("kind").ifBlank { "builtin" },
+                    e.optInt("builtinId", 19), e.optString("shader"), e.optString("desc"),
+                    fit.ifEmpty { listOf(0,1,2,3) }, e.optDouble("lightPref", 0.5),
+                    e.optDouble("satPref", 0.5), e.optDouble("complexity", 0.35),
+                    e.optInt("version", 1)))
+            }
+        }
+        val announcements = mutableListOf<Announce>()
+        o.optJSONArray("announcements")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val a = arr.optJSONObject(i) ?: continue
+                val title = a.optString("title"); if (title.isBlank()) continue
+                announcements.add(Announce(a.optString("id").ifBlank { "ann$i" }, title,
+                    a.optString("body"), a.optString("time"), a.optString("link")))
+            }
+        }
+        if (announcements.isEmpty() && o.optString("announcement").isNotBlank())
+            announcements.add(Announce("legacy", "公告", o.optString("announcement"), "", ""))
         val apk = o.optJSONObject("apk")
         Manifest(
             hotVersion = o.optInt("hotVersion", 0),
@@ -118,7 +160,9 @@ object HotUpdate {
             desktopUrl = o.optJSONObject("desktop")?.optString("url") ?: "",
             desktopSize = o.optJSONObject("desktop")?.optLong("size", 0) ?: 0,
             desktopSha256 = o.optJSONObject("desktop")?.optString("sha256") ?: "",
-            templates = templates
+            templates = templates,
+            effects = effects,
+            announcements = announcements
         )
     } catch (e: Exception) { null }
 

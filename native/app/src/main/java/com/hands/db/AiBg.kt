@@ -336,13 +336,13 @@ fun glmShaderDecision(song: Song, key: String): ShaderDecision {
     val ranked = animLibraryRanked(song)
     val rule = ShaderDecision(ranked.first().first.id, 1.0, 0.5, 0.75, "本地适合度规则", false)
     if (key.isBlank()) return rule
-    val menu = ANIM_LIBRARY.joinToString("; ") { "${it.id}:${it.name}(${it.desc})" }
+    val menu = animLibraryAll().joinToString("; ") { "${it.id}:${it.name}(${it.desc})" }
     val ask = "为歌曲《${song.title}》歌手${song.artist}选背景动画。$AESTHETIC_PROMPT 候选:$menu。" +
         "歌词片段:${song.cues.take(6).joinToString(" ") { it.en }.take(300)}。" +
         "只输出JSON:{\"id\":数字,\"speed\":0.5-1.5,\"grain\":0-1,\"intensity\":0.3-1,\"reason\":\"一句话\"}"
     fun parse(text: String): ShaderDecision? {
         val id = Regex("\"id\"\\s*:\\s*(\\d+)").find(text)?.groupValues?.get(1)?.toIntOrNull() ?: return null
-        if (ANIM_LIBRARY.none { it.id == id }) return null
+        if (animLibraryAll().none { it.id == id }) return null
         fun num(k: String, d: Double) = Regex("\"$k\"\\s*:\\s*([0-9.]+)").find(text)
             ?.groupValues?.get(1)?.toDoubleOrNull() ?: d
         val reason = Regex("\"reason\"\\s*:\\s*\"([^\"]*)\"").find(text)?.groupValues?.get(1) ?: "AI 选效"

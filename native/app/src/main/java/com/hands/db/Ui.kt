@@ -403,7 +403,7 @@ class SegmentedView(ctx: Context, private val labels: List<String>, selected: In
 
 /** Floating frosted bottom nav: sliding capsule, drawn vector icons (no emoji/glyph icons). */
 class NavView(ctx: Context, private val labels: List<String>, selected: Int,
-              private val accent: Int, private val fg: Int,
+              private val accent: Int, private val fg: Int, private val badgeIndex: Int = -1,
               private val onPick: (Int) -> Unit) : View(ctx) {
     private val d = resources.displayMetrics.density
     private var sel = selected
@@ -435,6 +435,10 @@ class NavView(ctx: Context, private val labels: List<String>, selected: Int,
             textP.typeface = Typeface.create("sans-serif-medium", if (i == sel) Typeface.BOLD else Typeface.NORMAL)
             textP.color = color
             cv.drawText(label, ix, height - 11 * d, textP)
+            if (i == badgeIndex) { // unread announcement red dot
+                p.style = Paint.Style.FILL; p.color = Color.rgb(255, 59, 48)
+                cv.drawCircle(ix + 13 * d, 13 * d, 4.5f * d, p)
+            }
         }
     }
     private fun drawIcon(cv: Canvas, kind: Int, cx: Float, cy: Float, color: Int) {

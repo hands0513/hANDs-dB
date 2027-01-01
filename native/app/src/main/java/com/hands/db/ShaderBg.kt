@@ -58,6 +58,39 @@ half4 main(vec2 fragCoord){
 """
     private var shader: RuntimeShader? = null
     private var failed = false
+    private val customCache = HashMap<Int, RuntimeShader?>()
+
+    /** Precompile-check hot-delivered AGSL; null = invalid, caller falls
+     *  back to a Canvas effect. Cached by source hash. */
+    fun compileCustom(src: String): RuntimeShader? {
+        if (Build.VERSION.SDK_INT < 33 || src.isBlank() || src.length > 20000) return null
+        val key = src.hashCode()
+        if (customCache.containsKey(key)) return customCache[key]
+        val sh = try { RuntimeShader(src) } catch (e: Exception) { null }
+        if (customCache.size > 24) customCache.clear()
+        customCache[key] = sh
+        return sh
+    }
+
+    /** Draw a hot shader effect. Same uniforms as SRC. Software canvas
+     *  (export) returns false so caller paints the Canvas fallback. */
+    fun drawCustom(cv: Canvas, w: Int, h: Int, src: String, time: Double,
+                   accent: Int): Boolean {
+        if (!cv.isHardwareAccelerated) return false
+        val sh = compileCustom(src) ?: return false
+        return try {
+            sh.setFloatUniform("u_time", time.toFloat())
+            sh.setFloatUniform("u_res", w.toFloat(), h.toFloat())
+            sh.setFloatUniform("u_accent",
+                Color.red(accent) / 255f, Color.green(accent) / 255f, Color.blue(accent) / 255f)
+            sh.setFloatUniform("u_levels", 0.5f, 0.5f, 0.5f, 0.5f)
+            sh.setFloatUniform("u_beat", 0.5f)
+            sh.setFloatUniform("u_mode", 0f)
+            val p = Paint(); p.shader = sh
+            cv.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p)
+            true
+        } catch (e: Exception) { false }
+    }
 
     /** Returns true if shader painted the background.
      *  AGSL RuntimeShader only renders on a hardware-accelerated canvas.

@@ -945,11 +945,335 @@ private fun drawPremiumBg(cv: Canvas, w: Int, h: Int, song: Song, time: Double, 
     cv.drawRect(0f,0f,w.toFloat(),h.toFloat(),p); p.shader=null
 }
 
+
+/** 素材库每条独立渲染 (0.1.5.14 精品30): 纯 Canvas 动态, 预览/导出同路径不黑屏。
+ *  思路来源见 research*.md; 宽松许可移植思路, 只借思路者自研实现不抄代码。 */
+private fun drawAnimDistinct(cv: Canvas, w: Int, h: Int, song: Song, time: Double,
+                             id: Int, accent: Int, u: Float) {
+    val pal = curPal; val main = pal?.main ?: accent
+    val second = pal?.second ?: mixWhite(accent, 0.4)
+    val cs = coverStyle(song)
+    val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    fun base(dark: Int, light: Int) {
+        p.shader = LinearGradient(0f,0f,w.toFloat(),h.toFloat(),
+            coverBg(if (cs.light) light else dark),
+            coverBg(if (cs.light) mixWhite(light,0.4) else mixColor(dark,main,0.35)),
+            Shader.TileMode.CLAMP)
+        cv.drawRect(0f,0f,w.toFloat(),h.toFloat(),p); p.shader = null
+    }
+    fun grain(n: Int, alpha: Int) {
+        var seed = 7654321
+        p.color = Color.argb(alpha,255,255,255)
+        repeat(n) { seed = seed*1103515245+12345; val gx = ((seed ushr 8) % max(1,w)).toFloat()
+            seed = seed*1103515245+12345; val gy = ((seed ushr 8) % max(1,h)).toFloat()
+            cv.drawRect(gx,gy,gx+1.5f*u,gy+1.5f*u,p) }
+    }
+    when (id) {
+        4 -> { // 像素针脚扩散: light base + x stitches spreading from center
+            base(Color.rgb(30,24,60), Color.rgb(246,240,232))
+            var seed = 424242
+            fun rnd(): Double { seed = (seed*1103515245+12345) and 0x7fffffff; return seed/2147483647.0 }
+            val spread = 0.35 + 0.65 * ((time*0.12) % 1.0)
+            p.style = Paint.Style.STROKE; p.strokeWidth = 2.2f*u; p.strokeCap = Paint.Cap.ROUND
+            for (i in 0 until 620) {
+                val x = rnd()*w; val y = rnd()*h
+                val dist = hypot(x-w/2.0, y-h*0.42)/(w*0.55)
+                if (dist > spread || rnd() < dist*0.6) continue
+                val col = when (i%3) { 0 -> cs.accent; 1 -> Color.rgb(150,110,220); else -> Color.rgb(240,130,180) }
+                p.color = rgba(col, 0.85)
+                val r = ((5+rnd()*5)*u).toFloat()
+                cv.drawLine((x-r).toFloat(),(y-r).toFloat(),(x+r).toFloat(),(y+r).toFloat(),p)
+                cv.drawLine((x-r).toFloat(),(y+r).toFloat(),(x+r).toFloat(),(y-r).toFloat(),p)
+            }
+            p.style = Paint.Style.FILL
+        }
+        7 -> { // 渐变流动: rotating cover-color gradient bands
+            base(Color.rgb(16,14,34), Color.rgb(240,238,246))
+            for (k in 0 until 4) {
+                val cx = w*(0.2f+0.2f*k) + (sin(time*0.22+k*1.9)*w*0.10).toFloat()
+                val cy = h*(0.3f+0.14f*k) + (cos(time*0.17+k*1.3)*h*0.10).toFloat()
+                p.shader = RadialGradient(cx,cy,max(w,h)*0.5f,
+                    intArrayOf(rgba(if(k%2==0) main else second,0.5),Color.TRANSPARENT),null,Shader.TileMode.CLAMP)
+                cv.drawRect(0f,0f,w.toFloat(),h.toFloat(),p); p.shader=null
+            }
+            grain(500, 26)
+        }
+        8 -> { // 万花筒镜像: rotating cover sectors
+            base(Color.rgb(12,10,28), Color.rgb(238,236,244))
+            val cover = song.cover
+            if (cover != null) {
+                val cx = w/2f; val cy = h*0.44f; val r = max(w,h)*0.62f
+                for (k in 0 until 12) {
+                    cv.save(); cv.rotate((k*30 + time*4).toFloat(), cx, cy)
+                    if (k % 2 == 1) cv.scale(-1f, 1f, cx, cy)
+                    val path = Path().apply { moveTo(cx,cy)
+                        lineTo(cx+r, cy-r*0.27f); lineTo(cx+r, cy+r*0.27f); close() }
+                    cv.clipPath(path)
+                    p.alpha = 150
+                    cv.drawBitmap(cover, null, RectF(cx,cy-r,cx+r,cy+r), p); p.alpha = 255
+                    cv.restore()
+                }
+                cv.drawColor(Color.argb(70,8,6,20))
+            } else grain(900, 40)
+        }
+        9 -> { // 素描反转: paper + sketch lines, periodic invert flash
+            val inv = (time % 8.0) > 7.4
+            cv.drawColor(if (inv) Color.rgb(24,24,30) else Color.rgb(242,240,236))
+            p.style = Paint.Style.STROKE; p.strokeCap = Paint.Cap.ROUND
+            for (i in 0 until 46) {
+                val y = h*(0.08f+i*0.019f) + (sin(time*0.3+i*1.3)*6*u).toFloat()
+                p.strokeWidth = (1.2f + (i%4)*0.7f)*u
+                p.color = if (inv) Color.argb(120,230,230,238) else Color.argb(110,40,40,52)
+                val path = Path(); path.moveTo(w*0.05f, y)
+                for (x in 0..10) path.lineTo(w*(0.05f+x*0.09f),
+                    y + (sin(x*1.4+i+time*0.4)*10*u).toFloat())
+                cv.drawPath(path, p)
+            }
+            p.style = Paint.Style.FILL
+            song.cover?.let { p.alpha = 90
+                cv.drawBitmap(it, null, RectF(w*0.62f,h*0.10f,w*0.94f,h*0.10f+w*0.32f), p); p.alpha = 255 }
+        }
+        10 -> { // 黑金黑胶: rotating grooves + gold glow
+            cv.drawColor(coverBg(Color.rgb(8,7,10)))
+            val cx = w*0.68f; val cy = h*0.42f; val r = min(w,h)*0.42f
+            p.shader = RadialGradient(cx,cy,r*1.5f,
+                intArrayOf(Color.argb(80,235,195,110),Color.TRANSPARENT),null,Shader.TileMode.CLAMP)
+            cv.drawCircle(cx,cy,r*1.5f,p); p.shader=null
+            p.color = Color.rgb(16,15,18); cv.drawCircle(cx,cy,r,p)
+            p.style = Paint.Style.STROKE
+            for (k in 0 until 22) {
+                p.strokeWidth = 1.4f*u
+                p.color = Color.argb(40+((k*37)%60),235,195,110)
+                cv.drawCircle(cx,cy,r*(0.30f+k*0.032f),p)
+            }
+            val a = time*0.9
+            p.strokeWidth = 3f*u; p.color = Color.argb(160,255,220,150)
+            cv.drawArc(RectF(cx-r*0.92f,cy-r*0.92f,cx+r*0.92f,cy+r*0.92f),
+                (a*57.3).toFloat(), 42f, false, p)
+            p.style = Paint.Style.FILL
+            song.cover?.let { cv.save(); val cp = Path(); cp.addCircle(cx,cy,r*0.30f,Path.Direction.CW)
+                cv.clipPath(cp); cv.drawBitmap(it,null,RectF(cx-r*0.3f,cy-r*0.3f,cx+r*0.3f,cy+r*0.3f),p); cv.restore() }
+            p.color = Color.rgb(235,195,110); cv.drawCircle(cx,cy,4f*u,p)
+        }
+        11 -> { // 五彩纸屑: deterministic falling confetti
+            base(Color.rgb(24,18,44), Color.rgb(248,244,238))
+            val cols = listOf(main, second, Color.rgb(240,130,180), Color.rgb(110,200,240), Color.rgb(250,210,110))
+            var seed = 13579
+            fun rnd(): Double { seed = (seed*1103515245+12345) and 0x7fffffff; return seed/2147483647.0 }
+            for (i in 0 until 170) {
+                val sx = rnd(); val sp = 0.05+rnd()*0.10; val ph = rnd()
+                val y = (((ph + time*sp) % 1.0) * h).toFloat()
+                val x = (sx*w + sin(time*1.2+i)*18*u).toFloat()
+                cv.save(); cv.rotate(((time*90+i*47)%360).toFloat(), x, y)
+                p.color = rgba(cols[i%cols.size], 0.85)
+                cv.drawRect(x-5*u,y-2.5f*u,x+5*u,y+2.5f*u,p); cv.restore()
+            }
+        }
+        12 -> { // 故障色散: sliced cover bands + RGB fringe
+            base(Color.rgb(10,10,20), Color.rgb(240,238,244))
+            val cover = song.cover
+            if (cover != null) {
+                val bands = 18; val bh = h.toFloat()/bands
+                for (b in 0 until bands) {
+                    val glitch = if ((b*7 + (time*3).toInt()) % 9 == 0) ((b%5)-2)*14f*u else 0f
+                    val srcY = cover.height*b/bands
+                    p.alpha = 200
+                    cv.drawBitmap(cover, Rect(0,srcY,cover.width,srcY+cover.height/bands+1),
+                        RectF(glitch,b*bh,w+glitch,(b+1)*bh), p); p.alpha = 255
+                }
+                cv.drawColor(Color.argb(90,6,6,16))
+                p.color = Color.argb(50,255,40,90); cv.drawRect(4f*u,0f,w.toFloat(),h.toFloat(),p)
+                p.color = Color.argb(50,40,200,255); cv.drawRect(0f,0f,w-4f*u,h.toFloat(),p)
+            } else grain(1200, 46)
+        }
+        13 -> { // 封面流体晕染: kawarp-like blurred cover blobs drifting
+            base(Color.rgb(14,12,30), Color.rgb(242,240,246))
+            val cover = song.cover
+            if (cover != null) {
+                for (k in 0 until 3) {
+                    val cx = w*(0.28f+0.22f*k) + (sin(time*0.16+k*2.2)*w*0.08).toFloat()
+                    val cy = h*(0.36f+0.12f*k) + (cos(time*0.13+k*1.7)*h*0.08).toFloat()
+                    val r = max(w,h)*(0.42f-0.06f*k)
+                    cv.save(); val cp = Path(); cp.addCircle(cx,cy,r,Path.Direction.CW); cv.clipPath(cp)
+                    p.alpha = 120-20*k; p.isFilterBitmap = true
+                    cv.drawBitmap(cover, null, RectF(cx-r,cy-r,cx+r,cy+r), p); p.alpha = 255
+                    cv.restore()
+                }
+                cv.drawColor(Color.argb(80,10,8,24))
+            }
+            grain(600, 30)
+        }
+        14 -> { // 闪烁网格: flickering dot grid
+            base(Color.rgb(10,12,24), Color.rgb(244,244,248))
+            val cols = 36; val rows = 20
+            for (r in 0 until rows) for (c in 0 until cols) {
+                val tw = 0.5+0.5*sin(time*2.2 + c*0.7 + r*1.1)
+                val x = w*(c+0.5f)/cols; val y = h*(r+0.5f)/rows
+                p.color = rgba(if ((c+r)%5==0) main else second, 0.12+0.55*tw*tw)
+                cv.drawCircle(x,y,(1.6f+2.2f*tw.toFloat())*u,p)
+            }
+        }
+        15 -> { // 取色渐变: cover palette diagonal gradient sweeping
+            val cols = intArrayOf(coverBg(mixColor(main,Color.BLACK,0.55)),
+                rgba(main,1.0), rgba(second,1.0), coverBg(mixColor(second,Color.BLACK,0.4)))
+            val shift = ((time*0.05)%1.0).toFloat()
+            p.shader = LinearGradient(-w*shift,0f,w*(1.4f-shift),h.toFloat(),cols,
+                floatArrayOf(0f,0.38f,0.68f,1f),Shader.TileMode.CLAMP)
+            cv.drawRect(0f,0f,w.toFloat(),h.toFloat(),p); p.shader=null
+            cv.drawColor(Color.argb(56,6,6,14)); grain(500, 24)
+        }
+        16 -> { // CRT/VHS: scanlines + tracking band + noise
+            base(Color.rgb(12,12,26), Color.rgb(238,238,242))
+            song.cover?.let { p.alpha = 130; cv.drawBitmap(it,null,RectF(0f,0f,w.toFloat(),h.toFloat()),p); p.alpha = 255 }
+            cv.drawColor(Color.argb(90,8,8,20))
+            p.color = Color.argb(52,0,0,0)
+            var y = 0f; while (y < h) { cv.drawRect(0f,y,w.toFloat(),y+2f*u,p); y += 5f*u }
+            val ty = ((time*0.11)%1.0).toFloat()*h
+            p.color = Color.argb(64,255,255,255); cv.drawRect(0f,ty,w.toFloat(),ty+h*0.05f,p)
+            p.color = Color.argb(36,255,40,90); cv.drawRect(3f*u,0f,w.toFloat(),h.toFloat(),p)
+            grain(1100, 40)
+        }
+        17 -> { // 粒子字: particles converging to title band
+            base(Color.rgb(12,10,30), Color.rgb(244,242,248))
+            var seed = 24680
+            fun rnd(): Double { seed = (seed*1103515245+12345) and 0x7fffffff; return seed/2147483647.0 }
+            val prog = 0.5+0.5*sin(time*0.35)
+            for (i in 0 until 420) {
+                val sx = rnd()*w; val sy = rnd()*h
+                val tx = w*(0.12f+0.76f*rnd().toFloat())
+                val ty = h*0.40f + (rnd()-0.5)*h*0.10
+                val x = sx+(tx-sx)*prog; val y = sy+(ty-sy)*prog
+                p.color = rgba(if (i%4==0) second else main, 0.35+0.6*prog)
+                cv.drawCircle(x.toFloat(),y.toFloat(),(1.4f+1.6f*prog.toFloat())*u,p)
+            }
+        }
+        18 -> { // 律动弹跳: beat-bouncing cover + rings
+            base(Color.rgb(16,12,36), Color.rgb(244,242,248))
+            val beat = abs(sin(time*3.6))
+            val cx = w/2f; val cy = h*0.42f - (beat*h*0.03).toFloat()
+            p.style = Paint.Style.STROKE
+            for (k in 0 until 3) {
+                val ph = ((time*0.9+k*0.33)%1.0)
+                p.strokeWidth = 2.4f*u; p.color = rgba(main, 0.55*(1-ph))
+                cv.drawCircle(cx,cy,(min(w,h)*(0.20f+0.34f*ph.toFloat())),p)
+            }
+            p.style = Paint.Style.FILL
+            val size = min(w,h)*(0.40f+0.05f*beat.toFloat())
+            drawCoverCardImg(cv, song, cx, cy, size, 240, rgba(main,0.9), u,
+                rot = (sin(time*3.6)*3).toFloat())
+        }
+        25 -> { // 液态玻璃: glass slabs refracting cover colors
+            base(Color.rgb(14,16,30), Color.rgb(242,244,248))
+            for (k in 0 until 5) {
+                val x = w*(0.08f+k*0.18f) + (sin(time*0.2+k*1.4)*16*u).toFloat()
+                val ww = w*0.15f; val top = h*(0.10f+0.05f*(k%2)); val bot = h*0.92f
+                p.shader = LinearGradient(x,top,x+ww,bot,
+                    intArrayOf(rgba(if(k%2==0) main else second,0.42),
+                        Color.argb(30,255,255,255), rgba(second,0.30)),
+                    floatArrayOf(0f,0.5f,1f),Shader.TileMode.CLAMP)
+                cv.drawRoundRect(RectF(x,top,x+ww,bot), 28f*u,28f*u,p); p.shader=null
+                p.style = Paint.Style.STROKE; p.strokeWidth = 1.6f*u
+                p.color = Color.argb(110,255,255,255)
+                cv.drawRoundRect(RectF(x,top,x+ww,bot), 28f*u,28f*u,p); p.style = Paint.Style.FILL
+                p.color = Color.argb(70,255,255,255)
+                cv.drawRoundRect(RectF(x+6f*u,top+10f*u,x+14f*u,bot-10f*u), 6f*u,6f*u,p)
+            }
+            grain(400, 20)
+        }
+        26 -> { // 钛干涉: anodized titanium hue sweep
+            for (i in 0 until 40) {
+                val hue = ((i*9 + time*10) % 360).toFloat()
+                val hsv = floatArrayOf(hue, 0.42f, if (cs.light) 0.88f else 0.55f)
+                p.color = rgba(Color.HSVToColor(hsv), 0.85)
+                val x = w*i/40f + (sin(time*0.24+i*0.5)*10*u).toFloat()
+                cv.drawRect(x,0f,x+w/40f+2,h.toFloat(),p)
+            }
+            cv.drawColor(rgba(main,0.20)); grain(500, 24)
+        }
+        27 -> { // 水墨晕染: ink washes on paper
+            cv.drawColor(Color.rgb(246,243,238))
+            for (k in 0 until 6) {
+                val cx = w*(0.18f+0.14f*k) + (sin(time*0.10+k*1.8)*w*0.05).toFloat()
+                val cy = h*(0.30f+0.09f*(k%3)) + (cos(time*0.08+k)*h*0.05).toFloat()
+                val r = max(w,h)*(0.16f+0.035f*k)
+                val ink = if (k%3==2) main else Color.rgb(38,40,48)
+                p.shader = RadialGradient(cx,cy,r,
+                    intArrayOf(rgba(ink,0.34-0.03*k),Color.TRANSPARENT),null,Shader.TileMode.CLAMP)
+                cv.drawCircle(cx,cy,r,p); p.shader=null
+            }
+            grain(700, 18)
+        }
+        28 -> { // 星云深空: nebula blobs + aurora curtain + stars
+            cv.drawColor(coverBg(Color.rgb(5,6,18)))
+            for (k in 0 until 4) {
+                val cx = w*(0.22f+0.19f*k) + (sin(time*0.07+k*2.0)*w*0.06).toFloat()
+                val cy = h*(0.30f+0.11f*k)
+                p.shader = RadialGradient(cx,cy,max(w,h)*0.42f,
+                    intArrayOf(rgba(if(k%2==0) main else second,0.38),Color.TRANSPARENT),null,Shader.TileMode.CLAMP)
+                cv.drawRect(0f,0f,w.toFloat(),h.toFloat(),p); p.shader=null
+            }
+            for (i in 0 until 60) {
+                val x = w*i/60f
+                val len = h*(0.22f+0.16f*(0.5+0.5*sin(time*0.4+i*0.55)).toFloat())
+                p.shader = LinearGradient(0f,h*0.06f,0f,h*0.06f+len,
+                    intArrayOf(rgba(second,0.30),Color.TRANSPARENT),null,Shader.TileMode.CLAMP)
+                cv.drawRect(x,h*0.06f,x+w/90f,h*0.06f+len,p); p.shader=null
+            }
+            var seed = 112233
+            fun rnd(): Double { seed = (seed*1103515245+12345) and 0x7fffffff; return seed/2147483647.0 }
+            for (i in 0 until 240) {
+                val tw = 0.4+0.6*abs(sin(time*1.4+i*2.1))
+                p.color = Color.argb((170*tw).roundToInt(),225,235,255)
+                cv.drawCircle((rnd()*w).toFloat(),(rnd()*h).toFloat(),((0.8+rnd()*1.5)*u).toFloat(),p)
+            }
+        }
+        29 -> { // 半调网点: halftone dots sized by cover luminance field
+            base(Color.rgb(18,16,30), Color.rgb(248,246,242))
+            val cols = 44; val rows = 25
+            for (r in 0 until rows) for (c in 0 until cols) {
+                val nx = c.toFloat()/cols; val ny = r.toFloat()/rows
+                val field = 0.5+0.5*sin(nx*9.0+time*0.6)*cos(ny*7.0-time*0.45)
+                val dist = hypot(nx-0.5, ny-0.44)
+                val rad = ((0.25+field*0.9)*(1.15-dist)).coerceIn(0.05,1.2)
+                p.color = rgba(if ((c+r)%6==0) second else main, 0.75)
+                cv.drawCircle(w*(c+0.5f)/cols, h*(r+0.5f)/rows, (rad*7*u).toFloat(), p)
+            }
+        }
+        30 -> { // 焦散水光: caustic light web
+            base(Color.rgb(6,18,34), Color.rgb(226,240,248))
+            p.style = Paint.Style.STROKE; p.strokeCap = Paint.Cap.ROUND
+            for (k in 0 until 26) {
+                p.strokeWidth = (1.2f+(k%3))*u
+                p.color = rgba(if (k%4==0) second else Color.rgb(170,225,255), 0.34)
+                val path = Path()
+                val baseY = h*(k/26f)
+                path.moveTo(0f, baseY)
+                for (x in 0..12) path.lineTo(w*x/12f,
+                    baseY + (sin(x*1.5+k*1.7+time*1.1)*14*u).toFloat())
+                cv.drawPath(path,p)
+            }
+            for (k in 0 until 18) {
+                p.strokeWidth = 1.2f*u; p.color = rgba(main,0.22)
+                val path = Path(); val baseX = w*(k/18f)
+                path.moveTo(baseX, 0f)
+                for (y in 0..10) path.lineTo(baseX + (sin(y*1.6+k+time*0.9)*12*u).toFloat(), h*y/10f)
+                cv.drawPath(path,p)
+            }
+            p.style = Paint.Style.FILL; grain(400, 20)
+        }
+        else -> drawPremiumBg(cv, w, h, song, time, 0, u)
+    }
+    // vignette keeps foreground text readable on every effect
+    p.shader = RadialGradient(w/2f,h/2f,max(w,h)*0.74f,
+        intArrayOf(Color.TRANSPARENT, Color.argb(96,0,0,0)),null,Shader.TileMode.CLAMP)
+    cv.drawRect(0f,0f,w.toFloat(),h.toFloat(),p); p.shader=null
+}
+
 /** 背景效果层 (0.1.5.12): shader/动画背景独立于模板, 任意模板可叠加。
  *  画完置 premiumBgActive 让模板自带背景让位。 */
 private fun drawBgEffectLayer(cv: Canvas, w: Int, h: Int, song: Song, time: Double,
                               st: Style, accent: Int, u: Float) {
-    val top = ANIM_LIBRARY.firstOrNull { it.id == st.shaderChoice }
+    val top = animLibraryAll().firstOrNull { it.id == st.shaderChoice }
         ?: animLibraryRanked(song).firstOrNull()?.first
     curShaderGrain = st.shaderGrain.toDouble()
     val t = time * st.shaderSpeed
@@ -960,10 +1284,26 @@ private fun drawBgEffectLayer(cv: Canvas, w: Int, h: Int, song: Song, time: Doub
     premiumBgActive = false
     when {
         top == null -> drawPremiumBg(cv, w, h, song, t, 0, u)
-        top.template == 37 -> drawPremiumBg(cv, w, h, song, t, top.state, u)
-        top.template == 35 -> drawSeaBg(cv, w, h, t, 0.5, 0, u, seaScene(song).first)
-        top.template == 34 -> drawNightBg(cv, w, h, t)
-        else -> drawCardBg(cv, w, h, song, t, 0.5, accent, u, top.state)
+        top.id >= 1000 -> {
+            val hot = HotUpdate.current.effects.firstOrNull { it.id == top.id }
+            val shaderOk = hot != null && hot.kind == "shader" && hot.shader.isNotBlank() &&
+                ShaderBg.drawCustom(cv, w, h, hot.shader, t, accent)
+            if (!shaderOk) { // invalid shader / export software canvas: Canvas fallback, never black
+                val fb = hot?.builtinId ?: 19
+                when {
+                    fb in 19..24 -> drawPremiumBg(cv, w, h, song, t, fb - 19, u)
+                    fb == 5 -> drawSeaBg(cv, w, h, t, 0.5, 0, u, seaScene(song).first)
+                    fb == 6 -> drawNightBg(cv, w, h, t)
+                    fb in 1..3 -> drawCardBg(cv, w, h, song, t, 0.5, accent, u, fb - 1)
+                    else -> drawAnimDistinct(cv, w, h, song, t, fb, accent, u)
+                }
+            }
+        }
+        top.id in 19..24 -> drawPremiumBg(cv, w, h, song, t, top.state, u)
+        top.id == 5 -> drawSeaBg(cv, w, h, t, 0.5, 0, u, seaScene(song).first)
+        top.id == 6 -> drawNightBg(cv, w, h, t)
+        top.id in 1..3 -> drawCardBg(cv, w, h, song, t, 0.5, accent, u, top.state)
+        else -> drawAnimDistinct(cv, w, h, song, t, top.id, accent, u)
     }
     // intensity: dim the effect layer toward template readability
     if (st.shaderIntensity < 0.98f)
@@ -2465,15 +2805,29 @@ val ANIM_LIBRARY = listOf(
     AnimEntry(21,"极光幕/逆光雾","高级感",37,2,listOf(0,1,3),0.55,0.45,0.2,"留白雾光,浅色封面救星"),
     AnimEntry(22,"磨砂透射","高级感",37,3,listOf(1,3),0.8,0.4,0.2,"磨砂玻璃透出封面色"),
     AnimEntry(23,"珍珠虹彩","高级感",37,4,listOf(0,1,3),0.6,0.35,0.3,"薄膜干涉虹彩带"),
-    AnimEntry(24,"丝绸 sheen","高级感",37,5,listOf(0,2),0.3,0.45,0.3,"斜向丝绸光泽带")
+    AnimEntry(24,"丝绸 sheen","高级感",37,5,listOf(0,2),0.3,0.45,0.3,"斜向丝绸光泽带"),
+    AnimEntry(25,"液态玻璃折射","高级感",37,6,listOf(0,1,3),0.55,0.45,0.35,"liquidGL式玻璃板折射封面色"),
+    AnimEntry(26,"钛干涉色","高级感",37,7,listOf(0,2,3),0.35,0.5,0.3,"阳极氧化钛薄膜干涉渐变"),
+    AnimEntry(27,"水墨晕染","高级感",37,8,listOf(1,2,3),0.75,0.25,0.25,"一色多阶水墨渗化+纸白留白"),
+    AnimEntry(28,"星云深空","高级感",37,9,listOf(0,2),0.18,0.55,0.35,"域扭曲星云+极光帘+星点"),
+    AnimEntry(29,"半调网点","纹理",37,10,listOf(1,3),0.7,0.5,0.5,"Paper halftone式网点疏密成像"),
+    AnimEntry(30,"焦散水光","高级感",37,11,listOf(0,1,3),0.5,0.5,0.4,"水面焦散光纹流动")
 )
+/** Built-in 30 + hot-delivered effects (manifest effects segment). */
+fun animLibraryAll(): List<AnimEntry> = ANIM_LIBRARY + HotUpdate.current.effects
+    // 首批清单下发的 30 条与内置同名同源只作链路验证/参数更新, 不重复列; 新效果才新增
+    .filter { e -> !(e.kind == "builtin" && ANIM_LIBRARY.any { it.id == e.builtinId && it.name == e.name }) }
+    .map { e ->
+    AnimEntry(e.id, e.name, e.cat, 37, e.builtinId, e.fitKinds,
+        e.lightPref, e.satPref, e.complexity, e.desc)
+}
 fun animLibraryRanked(song: Song): List<Pair<AnimEntry, Int>> {
     val cs = coverStyle(song)
     val (lum, sat, edge) = when (cs.kind) {
         1 -> Triple(0.78, 0.55, 0.22); 3 -> Triple(0.72, 0.45, 0.08)
         2 -> Triple(0.42, 0.12, 0.18); else -> Triple(0.30, 0.68, 0.12)
     }
-    return ANIM_LIBRARY.map { e ->
+    return animLibraryAll().map { e ->
         var score = 42.0
         score += if (cs.kind in e.fitKinds) 26 else -8
         score += 14 * (1 - abs(lum - e.lightPref))
