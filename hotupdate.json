@@ -1,5 +1,5 @@
 {
-  "hotVersion": 17,
+  "hotVersion": 18,
   "announcement": "更新已开启：小组件云端下发，不用重装；大版本在 设置→关于→更新 里直接下载安装。",
   "notes": [
     "0.1.5.14 安卓先行：素材库精品30条全部独立渲染（新增液态玻璃/钛干涉/水墨晕染/星云深空/半调网点/焦散水光）",
@@ -25,12 +25,12 @@
     "inspirationDice": true
   },
   "apk": {
-    "versionCode": 28,
-    "versionName": "0.1.5.13",
-    "url": "https://github.com/hands0513/hANDs-dB/releases/download/v0.1.5.13/hANDs-dB-v0.1.5.13.apk",
-    "size": 47884147,
-    "sha256": "e2c5955334ae0b00eba3e6f0b1f25086feba5973c48f01a18ef3d9709906d023",
-    "notes": "修自动shader背景导出视频发黑/不动，预览导出一致"
+    "versionCode": 29,
+    "versionName": "0.1.5.14",
+    "url": "https://github.com/hands0513/hANDs-dB/releases/download/v0.1.5.14/hANDs-dB-v0.1.5.14.apk",
+    "size": 47896435,
+    "sha256": "ae27f2637a33a23bc732f4a7907006497b25a0eda12c44fb0bec37293de73e16",
+    "notes": "素材库精品30/效果热更新/公告栏"
   },
   "desktop": {
     "versionName": "0.1.5.8",
