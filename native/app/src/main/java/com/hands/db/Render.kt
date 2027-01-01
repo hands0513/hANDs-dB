@@ -780,70 +780,71 @@ private fun drawAiBg(cv: Canvas, w: Int, h: Int, song: Song, time: Double, st: S
 }
 
 private fun drawIntroCardOverlay(cv: Canvas, w: Int, h: Int, song: Song, time: Double, st: Style, accent: Int, u: Float) {
-    // 片头衔接定版 (0.1.5.16, 用户原话「直接让他原地渐隐」):
-    // 元素不位移、不 morph、不缩放、不旋转, 全部原地透明度渐隐到主画面。
-    //  - 1.0s 窗口, 结束时刻按 BPM 整拍对齐 (introEnd snap), 主视频在下层
-    //  - 渐隐曲线 smootherstep (五次): 两端速度+加速度都为零, 起收无感
-    //  - 透明度错峰: 背景最先让位 -> 歌手 -> 歌名 -> 卡片最后消失,
-    //    每层窗口重叠, 不是逐个硬切; q=1 全部 alpha=0 与主画面无跳变
-    //  - 入场同样只渐显 (0.6s smootherstep), 位置/尺寸全程静止
+    // 片头定版: 原地渐隐, 顺滑不突兀。整幅片头是【一层】:
+    //  - 背景完全不透明, 主画面在片头期间一点不透出来 (旧版 else 模板
+    //    背景只有 0.55 alpha + 元素错峰渐隐, 主封面/歌名/歌词透出来
+    //    与片头卡片多层重叠错位, 画面乱 — 0.1.5.18 修)
+    //  - 衔接窗口整层统一 alpha 交叉渐隐到主画面, 元素不位移/不缩放/
+    //    不旋转/不各自错峰, smootherstep 五次曲线起收无感
+    //  - 布局: 卡片居中偏上, 歌名在卡下, 歌手在歌名下, 间距固定不压盖
     val cs = coverStyle(song); val bpm = seaEstBpm(song)
     val beatSec = 60.0 / bpm
     val introEnd = (kotlin.math.round(st.introCardSec / beatSec) * beatSec).coerceAtLeast(1.2)
-    val q0 = ((time - (introEnd - 1.0)) / 1.0).coerceIn(0.0, 1.0) // raw fade progress
-    fun fade(start: Double, end: Double) = 1.0 - smootherStep(stage(q0, start, end))
-    val aBg = fade(0.0, 0.85)
-    val aArtist = fade(0.05, 0.75)
-    val aTitle = fade(0.15, 0.90)
-    val aCard = fade(0.20, 1.0)
+    val q0 = ((time - (introEnd - 1.0)) / 1.0).coerceIn(0.0, 1.0)
     val enter = smootherStep(time / 0.6)
+    val layerAlpha = (255 * enter * (1.0 - smootherStep(q0))).roundToInt().coerceIn(0, 255)
+    if (layerAlpha <= 0) return
     val p = Paint(Paint.ANTI_ALIAS_FLAG)
-    // Backdrop: template's own world, group-alpha faded in place over the
-    // main video (saveLayerAlpha so opaque bg painters fade as one layer).
-    if (aBg > 0.001) {
-        val layerAlpha = (255 * enter * aBg).roundToInt().coerceIn(0, 255)
-        if (layerAlpha > 0) {
-            val saved = cv.saveLayerAlpha(null, layerAlpha)
-            when (st.template) {
-                34 -> drawNightBg(cv, w, h, time)
-                35 -> drawSeaBg(cv, w, h, time, 0.5, 0, u, seaScene(song).first)
-                36 -> { drawCardBg(cv, w, h, song, time, 0.5, accent, u, -1)
-                    if (!cs.light) { p.color = rgba(coverBg(Color.rgb(40,24,90)), 90/255.0)
-                        cv.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p) } }
-                else -> { p.color = rgba(coverBg(Color.rgb(16,14,24)), 0.55)
-                    cv.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p) }
+    val saved = cv.saveLayerAlpha(null, layerAlpha)
+    // Backdrop: opaque template world (never translucent over main video)
+    when (st.template) {
+        34 -> drawNightBg(cv, w, h, time)
+        35 -> drawSeaBg(cv, w, h, time, 0.5, 0, u, seaScene(song).first)
+        36 -> { cv.drawColor(coverBg(Color.rgb(24, 16, 52)))
+            drawCardBg(cv, w, h, song, time, 0.5, accent, u, -1)
+            if (!cs.light) { p.color = rgba(coverBg(Color.rgb(40,24,90)), 90/255.0)
+                cv.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p) } }
+        else -> {
+            cv.drawColor(coverBg(Color.rgb(13, 12, 20)))
+            // dim blurred cover wash, fully opaque base underneath
+            song.cover?.let { cov ->
+                p.isFilterBitmap = true; p.alpha = 110
+                val side = min(cov.width, cov.height)
+                cv.drawBitmap(cov, Rect((cov.width-side)/2, (cov.height-side)/2,
+                    (cov.width+side)/2, (cov.height+side)/2),
+                    RectF(-w*0.15f, -h*0.15f, w*1.15f, h*1.15f), p)
+                p.alpha = 255; p.isFilterBitmap = false
             }
-            cv.restoreToCount(saved)
+            p.color = Color.argb(150, 8, 8, 14)
+            cv.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p)
         }
     }
-    // Static intro composition: fixed center card, artist/title below.
-    // Nothing moves for the whole intro; only alpha changes.
-    val cardSize = h * 0.45f
-    val cardCx = w / 2f; val cardCy = h * 0.40f
-    val cardAlpha = (255 * enter * aCard).roundToInt().coerceIn(0, 255)
-    if (cardAlpha > 0)
-        drawCoverCardImg(cv, song, cardCx, cardCy, cardSize, cardAlpha,
-            Color.argb(180, 255, 255, 255), u)
+    // Static composition, clear hierarchy, no overlaps:
+    // card (center-upper) -> title -> artist, fixed gaps, fits in frame.
+    val portrait = h > w
+    val cardSize = min(h * (if (portrait) 0.42f else 0.52f), w * 0.62f)
+    val cardCx = w / 2f
+    val cardCy = h * (if (portrait) 0.36f else 0.40f)
+    drawCoverCardImg(cv, song, cardCx, cardCy, cardSize, 255,
+        Color.argb(120, 255, 255, 255), u)
     val titleUp = song.title.ifEmpty { "UNTITLED" }.uppercase()
-    val (tsI, _) = shrinkWrap(p, false, 900, 52f * u, 28f * u, titleUp, w * 0.8f)
+    val (tsI, _) = shrinkWrap(p, false, 900, 48f * u, 26f * u, titleUp, w * 0.82f)
     p.setFont(false, 900, tsI)
-    p.letterSpacing = 0.08f
+    p.letterSpacing = 0.06f
     p.textAlign = Paint.Align.CENTER
-    val titleAlpha = (255 * enter * aTitle).roundToInt().coerceIn(0, 255)
-    if (titleAlpha > 0) {
-        p.color = Color.argb(titleAlpha, Color.red(cs.text), Color.green(cs.text), Color.blue(cs.text))
-        cv.drawTextMid(titleUp, w / 2f, cardCy + cardSize / 2 + 78f * u, p)
-    }
+    p.color = Color.WHITE // intro backdrop is dark for every template
+    val titleY = cardCy + cardSize / 2 + 52f * u
+    cv.drawTextMid(titleUp, w / 2f, titleY, p)
     p.letterSpacing = 0f
-    // 片头不显示 BPM (用户 18:00): 原 BPM 位换歌手名, 只留一行歌手
-    val artistAlpha = (255 * enter * aArtist).roundToInt().coerceIn(0, 255)
-    if (song.artist.isNotEmpty() && artistAlpha > 0) {
-        p.setFont(false, 500, 26f * u)
-        p.letterSpacing = 0.06f
-        p.color = Color.argb(artistAlpha, Color.red(cs.sub), Color.green(cs.sub), Color.blue(cs.sub))
-        cv.drawTextMid(song.artist.uppercase(), w / 2f, cardCy + cardSize / 2 + 36f * u, p)
+    // 片头不显示 BPM: 歌手名在歌名下一行
+    if (song.artist.isNotEmpty()) {
+        p.setFont(false, 500, 25f * u)
+        p.letterSpacing = 0.05f
+        p.color = Color.argb(190, 255, 255, 255)
+        cv.drawTextMid(song.artist.uppercase(), w / 2f, titleY + 40f * u, p)
         p.letterSpacing = 0f
     }
+    cv.restoreToCount(saved)
 }
 
 /* ---- premium shader backgrounds (自研 Canvas 近似, 思路见 research-premium) ---- */
@@ -3451,7 +3452,7 @@ fun drawFrame(cv: Canvas, w: Int, h: Int, song: Song, time: Double, st: Style,
         if (time > introEnd - 1.0) // morph window: main video underneath
             drawFrame(cv, w, h, song, time, st.copy(showIntroCard = false), spectrum, 1f)
         drawIntroCardOverlay(cv, w, h, song, time, st, accent, u)
-        drawTemplateChrome(cv, w, h, song, time, st, accent, accent2, u)
+        // no chrome (spectrum/dots/time) over the intro: one clean layer
         if (fadeAlpha < 1f) cv.drawColor(Color.argb(((1 - fadeAlpha) * 255).roundToInt(), 0, 0, 0))
         return
     }

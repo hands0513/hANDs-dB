@@ -1491,13 +1491,13 @@ class MainActivity : Activity() {
         if (wrap.layoutParams.width == fw && wrap.layoutParams.height == fh) return
         previewBmp = null
         pv.layoutParams = FrameLayout.LayoutParams(fw, fh)
-        wrap.layoutParams = if (previewSticky) FrameLayout.LayoutParams(fw, fh).apply {
-            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL; topMargin = dp(12)
-        } else LinearLayout.LayoutParams(fw, fh).apply {
-            gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(16)
+        wrap.layoutParams = LinearLayout.LayoutParams(fw, fh).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            if (previewSticky) { topMargin = dp(12); bottomMargin = dp(4) }
+            else bottomMargin = dp(16)
         }
         if (previewSticky && ::content.isInitialized) {
-            currentStickyTopPad = fh + dp(28)
+            currentStickyTopPad = dp(14)
             content.setPadding(dp(20), currentStickyTopPad, dp(20), content.paddingBottom)
         }
         wrap.scaleX = 0.97f; wrap.scaleY = 0.97f
@@ -2055,7 +2055,7 @@ class MainActivity : Activity() {
             isVerticalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
         }
-        content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(20), dp(20), dp(104)) }
+        content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(20), dp(20), dp(132)) }
         scroll.addView(content); main.addView(scroll); root.addView(main)
 
         // iOS large title per tab
@@ -2122,11 +2122,15 @@ class MainActivity : Activity() {
                 gravity = Gravity.BOTTOM; leftMargin = dp(8); rightMargin = dp(8); bottomMargin = dp(6)
             })
             if (previewSticky) {
-                root.addView(wrap, FrameLayout.LayoutParams(fw, fh).apply {
-                    gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-                    topMargin = dp(12)
-                })
-                stickyTopPad = fh + dp(28)
+                // Pinned header ABOVE the scroll area (not an overlay):
+                // title/content scroll underneath the preview's own box,
+                // never under the preview itself (截图: 预览压住「生成」标题).
+                wrap.layoutParams = LinearLayout.LayoutParams(fw, fh).apply {
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    topMargin = dp(12); bottomMargin = dp(4)
+                }
+                main.addView(wrap, 0)
+                stickyTopPad = dp(14)
             } else {
                 wrap.layoutParams = LinearLayout.LayoutParams(fw, fh).apply {
                     gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(16)
@@ -2134,7 +2138,7 @@ class MainActivity : Activity() {
                 content.addView(wrap)
                 stickyTopPad = dp(18)
             }
-            content.setPadding(dp(20), stickyTopPad, dp(20), dp(104))
+            content.setPadding(dp(20), stickyTopPad, dp(20), dp(132))
             playBtn = null; timeTv = null; previewWave = null
             if (song.title.isNotEmpty()) wrap.post { showPreviewProgress() }
         } else {
