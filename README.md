@@ -1,24 +1,38 @@
-![hANDs#dB 手机版：生成 / 歌单 / AI MV / 封面 / 社区 / 我的设置](docs/phone-ui.svg)
+<p align="center">
+  <img src="docs/promo.png" alt="hANDs#dB — 生成 / 歌单 / 封面" width="420">
+</p>
 
-# hANDs#dB — 歌词视频生成器
+<h1 align="center">hANDs#dB — 歌词视频生成器</h1>
 
-**粘贴歌曲链接，一键做歌词视频。**
+<p align="center"><b>把歌变成视频的工具。</b></p>
 
-支持网易云 QQ Spotify Apple YouTube。自动拿高清封面、同步歌词、中文翻译；上传本地音频对齐后，导出 2K 60fps 歌词视频，还顺带封面图和标题文案。
+<p align="center">
+  <a href="https://github.com/hands0513/hANDs-dB/releases/latest"><img alt="最新版" src="https://img.shields.io/github/v/release/hands0513/hANDs-dB?color=111111&label=release"></a>
+  <a href="https://hands0513.github.io/hANDs-dB/"><img alt="网页版" src="https://img.shields.io/badge/web-直接打开-111111"></a>
+  <img alt="Android" src="https://img.shields.io/badge/Android-APK-111111">
+</p>
 
-| Android | 网页 |
-|---|---|
-| APK 直接装 | [hands0513.github.io/hANDs-dB](https://hands0513.github.io/hANDs-dB/) 直接打开 |
-| 生成 / 歌单 / AI MV / 封面 / 社区 / 我的设置 | 单文件，不用安装 |
+你喜欢一首歌，想分享它，不用学剪辑、不用找素材。粘贴链接，hANDs#dB 自动抓歌词、翻译、封面和频谱，按封面主色调配背景，从 234 种效果里挑最适合这张封面的，片头顺滑渐隐进主画面——导出就是一条能直接发的高级感歌词视频。
 
-> 网页版与桌面版的音频仍然只能上传本地文件。安卓版新增「搜索下载」：走各平台公开接口拿免费曲直链，会员曲直接失败并如实提示，不绕过任何限制；全程不收集账号密码与 cookie。
+## 功能
+
+- **搜索下载**：多音源搜歌，一百多条结果固定高度上下滚动，点一条下载并载入生成页，左右滑快速操作；歌单链接一键导入、逐首匹配入队。
+- **粘贴链接一键生成**：网易云 / QQ / Spotify / Apple / YouTube 链接直接解析，封面、同步歌词、中文翻译自动来。
+- **234 种背景效果**：按封面适合度自动选效，shader 质感，分类二级栏切换不平铺；背景自动取封面主色调。
+- **片头原地渐隐**：元素静止只变透明度，顺滑接入主画面，不突兀。
+- **封面 + 标题**：一键出封面图和标题文案，三种尺寸（1280×800 / 1080×1440 / 1080×1920），换一批、复制即发。
+- **歌单导入**：网易云 / QQ / Spotify 公开歌单链接，点一首直接生成；Spotify 支持官方授权登录。
+- **社区模板市场**：别人做的版式直接套，模板参数热下发，不用发版。
+- **热更新 + 公告**：新模板、新效果、公告弹窗实时推送，不用反复装包；大版本 App 内下载安装、校验后覆盖升级。
+- **操作手感**：纯黑界面，底栏液态玻璃透镜，预览跟手展开/收回，歌词逐字点亮，列表滑动操作，所有切换非线性原地动画。
+- **导出**：2K 60fps、主流码率、音频 320k，离线逐帧生成不是录屏。
 
 ## 下载
 
-到 [Releases](https://github.com/hands0513/hANDs-dB/releases) 下载最新版 **0.1.5.18**：
+到 [Releases](https://github.com/hands0513/hANDs-dB/releases) 下载最新版 **0.1.5.27**：
 
-- **Android**：`hANDs-dB-v0.1.5.18.apk`（46 MB，Android 8.0+，直接安装）
-- **Windows 桌面**：本轮安卓先行，桌面 0.1.5.18 后补（先用 0.1.5.8 便携包）；网页版同步后补
+- **Android**：`hANDs-dB-v0.1.5.27.apk`（Android 8.0+，直接安装）
+- **Windows 桌面**：本轮安卓先行，桌面新版后补（先用 0.1.5.8 便携包）；网页版同步后补
 
 
 > **未发版（安卓先行）· 搜索下载**：生成页「1 · 歌曲」之后新增「搜索下载」折叠卡——多源搜索（网易云搜索/歌词/免费曲直链实测可用，QQ 只保留搜索，酷我/酷狗留可修补占位），Range 断点续传（暂停/继续/取消、三路并发、落盘前验魔数、下完才改名），歌单导入（网易云/QQ 链接或 CSV/M3U/TXT → 打分 → ≥85 分一键入队）。点结果即下载并自动载入生成页，省掉手动传音频；设置里填一个聚合接口就能换成自定义音源。详见 `docs/搜索下载.md`。
