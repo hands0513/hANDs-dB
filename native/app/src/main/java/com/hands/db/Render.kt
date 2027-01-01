@@ -779,7 +779,77 @@ private fun drawAiBg(cv: Canvas, w: Int, h: Int, song: Song, time: Double, st: S
     return true
 }
 
-private fun drawIntroCardOverlay(cv: Canvas, w: Int, h: Int, song: Song, time: Double, st: Style, accent: Int, u: Float) {
+
+/** Shared main-video background layer: intro and main video paint the
+ *  exact same background (same effect, cover palette, time phase), so
+ *  the intro crossfade never jumps. Preview and export share drawFrame,
+ *  hence this path too. */
+private fun drawMainBackground(cv: Canvas, w: Int, h: Int, song: Song, time: Double,
+                               st: Style, spectrum: FloatArray?, accent: Int, accent2: Int, u: Float) {
+    cv.drawColor(coverBg(Color.rgb(11, 12, 15)))
+    if (st.template == 34 || st.template == 35 || st.template == 36) {
+        if (st.bgShader) drawBgEffectLayer(cv, w, h, song, time, st, accent, u)
+        else when (st.template) {
+            34 -> if (!drawAiBg(cv, w, h, song, time, st, u)) drawNightBg(cv, w, h, time)
+            35 -> {
+                val ampS = if (spectrum != null && spectrum.isNotEmpty())
+                    (spectrum.average() * 2.2).coerceIn(0.0, 1.4) else 0.55 + 0.25 * sin(time * 0.23)
+                val energy = (0.25 + ampS * 0.65).coerceIn(0.15, 1.0)
+                val cueS = song.cues.getOrNull(max(0, cueAt(song, time)))
+                val moodT = ((cueS?.en ?: "") + " " + (cueS?.zh ?: "")).lowercase()
+                val mood = when {
+                    listOf("fire", "burn", "run", "fast", "drive", "火", "跑", "冲").any { moodT.contains(it) } -> 4
+                    listOf("love", "heart", "kiss", "爱", "心").any { moodT.contains(it) } -> 3
+                    listOf("rain", "tear", "cry", "雨", "泪", "哭").any { moodT.contains(it) } -> 2
+                    listOf("moon", "star", "night", "dream", "月", "星", "夜", "梦").any { moodT.contains(it) } -> 1
+                    else -> 0
+                }
+                if (!drawAiBg(cv, w, h, song, time, st, u))
+                    drawSeaBg(cv, w, h, time, energy, mood, u, seaScene(song).first)
+            }
+            else -> { // 36
+                val dur36 = if (song.duration > 0) song.duration else (song.cues.lastOrNull()?.t ?: 0.0) + 4
+                val ampC = if (spectrum != null && spectrum.isNotEmpty())
+                    (spectrum.average() * 2.2).coerceIn(0.0, 1.4) else 0.55 + 0.25 * sin(time * 0.23)
+                val energy = (0.25 + ampC * 0.65).coerceIn(0.15, 1.0)
+                val frac = if (dur36 > 0) time / dur36 else 0.0
+                val state = when {
+                    st.animEffect in 1..3 -> st.animEffect - 1
+                    energy > 0.72 -> 1
+                    frac < 0.34 -> 0
+                    frac < 0.67 -> 1
+                    else -> 2
+                }
+                if (!drawAiBg(cv, w, h, song, time, st, u))
+                    drawCardBg(cv, w, h, song, time, energy, accent, u, state)
+            }
+        }
+        cv.drawBitmap(overlayCache(w, h), 0f, 0f, null)
+        return
+    }
+    if (st.bgShader && st.template != 37) drawBgEffectLayer(cv, w, h, song, time, st, accent, u)
+    val bg = if (st.bgShader) null else buildBgComposite(w, h, st, song, accent, accent2)
+    val wall = time * 1000.0
+    val zoom = (1.04 + 0.035 * sin(wall * 0.00007)).toFloat()
+    cv.save()
+    cv.translate(w / 2f, h / 2f); cv.scale(zoom, zoom); cv.translate(-w / 2f, -h / 2f)
+    if (st.liquefy && song.cover != null && bg != null) {
+        val slice = max(4, (7 * u).roundToInt())
+        var y = 0
+        while (y < h) {
+            val off = (sin(y * 0.012 + wall * 0.00045) * 14 * u + sin(y * 0.004 - wall * 0.00023) * 22 * u).toFloat()
+            cv.drawBitmap(bg, Rect(0, y, w, min(h, y + slice)),
+                RectF(off, y.toFloat(), off + w, min(h, y + slice).toFloat()), null)
+            y += slice
+        }
+    } else if (bg != null) cv.drawBitmap(bg, 0f, 0f, null)
+    cv.restore()
+    cv.drawBitmap(overlayCache(w, h), 0f, 0f, null)
+    if (st.template == 37) drawBgEffectLayer(cv, w, h, song, time, st, accent, u)
+}
+
+private fun drawIntroCardOverlay(cv: Canvas, w: Int, h: Int, song: Song, time: Double, st: Style,
+                                 spectrum: FloatArray?, accent: Int, accent2: Int, u: Float) {
     // 片头定版: 原地渐隐, 顺滑不突兀。整幅片头是【一层】:
     //  - 背景完全不透明, 主画面在片头期间一点不透出来 (旧版 else 模板
     //    背景只有 0.55 alpha + 元素错峰渐隐, 主封面/歌名/歌词透出来
@@ -787,7 +857,7 @@ private fun drawIntroCardOverlay(cv: Canvas, w: Int, h: Int, song: Song, time: D
     //  - 衔接窗口整层统一 alpha 交叉渐隐到主画面, 元素不位移/不缩放/
     //    不旋转/不各自错峰, smootherstep 五次曲线起收无感
     //  - 布局: 卡片居中偏上, 歌名在卡下, 歌手在歌名下, 间距固定不压盖
-    val cs = coverStyle(song); val bpm = seaEstBpm(song)
+    val bpm = seaEstBpm(song)
     val beatSec = 60.0 / bpm
     val introEnd = (kotlin.math.round(st.introCardSec / beatSec) * beatSec).coerceAtLeast(1.2)
     val q0 = ((time - (introEnd - 1.0)) / 1.0).coerceIn(0.0, 1.0)
@@ -796,29 +866,11 @@ private fun drawIntroCardOverlay(cv: Canvas, w: Int, h: Int, song: Song, time: D
     if (layerAlpha <= 0) return
     val p = Paint(Paint.ANTI_ALIAS_FLAG)
     val saved = cv.saveLayerAlpha(null, layerAlpha)
-    // Backdrop: opaque template world (never translucent over main video)
-    when (st.template) {
-        34 -> drawNightBg(cv, w, h, time)
-        35 -> drawSeaBg(cv, w, h, time, 0.5, 0, u, seaScene(song).first)
-        36 -> { cv.drawColor(coverBg(Color.rgb(24, 16, 52)))
-            drawCardBg(cv, w, h, song, time, 0.5, accent, u, -1)
-            if (!cs.light) { p.color = rgba(coverBg(Color.rgb(40,24,90)), 90/255.0)
-                cv.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p) } }
-        else -> {
-            cv.drawColor(coverBg(Color.rgb(13, 12, 20)))
-            // dim blurred cover wash, fully opaque base underneath
-            song.cover?.let { cov ->
-                p.isFilterBitmap = true; p.alpha = 110
-                val side = min(cov.width, cov.height)
-                cv.drawBitmap(cov, Rect((cov.width-side)/2, (cov.height-side)/2,
-                    (cov.width+side)/2, (cov.height+side)/2),
-                    RectF(-w*0.15f, -h*0.15f, w*1.15f, h*1.15f), p)
-                p.alpha = 255; p.isFilterBitmap = false
-            }
-            p.color = Color.argb(150, 8, 8, 14)
-            cv.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p)
-        }
-    }
+    // Backdrop: the main video's own background layer, same effect /
+    // cover palette / time phase (drawMainBackground). The layer alpha
+    // crossfades card+title over an identical background, so the
+    // background itself never jumps or restarts at introEnd.
+    drawMainBackground(cv, w, h, song, time, st, spectrum, accent, accent2, u)
     // Static composition, clear hierarchy, no overlaps:
     // card (center-upper) -> title -> artist, fixed gaps, fits in frame.
     val portrait = h > w
@@ -849,6 +901,9 @@ private fun drawIntroCardOverlay(cv: Canvas, w: Int, h: Int, song: Song, time: D
 
 /* ---- premium shader backgrounds (自研 Canvas 近似, 思路见 research-premium) ---- */
 private var premiumBgActive = false
+/** True while drawFrame already painted the shared background layer;
+ *  template-internal background (35/36/37) must not repaint it. */
+private var suppressTemplateBg = false
 private var curShaderGrain = 0.5
 private var frostedKey = 0
 private var frostedBmp: Bitmap? = null
@@ -1321,7 +1376,7 @@ private fun drawTemplate(cv: Canvas, w: Int, h: Int, song: Song, time: Double, s
     val lyricBottom = if (portrait) h * 0.72f else h - 70f * u
     val contentTop = if (portrait) h * 0.09f else 36f * u
     if (st.template == 37) { // legacy 自动 shader 模板 (0.1.5.12 起是背景效果层): 兼容旧存档/市场帖
-        drawBgEffectLayer(cv, w, h, song, time, st, accent, u)
+        if (!suppressTemplateBg) drawBgEffectLayer(cv, w, h, song, time, st, accent, u)
         drawTemplate(cv, w, h, song, time, st.copy(template = 36, bgShader = false),
             spectrum, accent, accent2, u)
         premiumBgActive = false
@@ -2421,7 +2476,7 @@ private fun drawTemplate(cv: Canvas, w: Int, h: Int, song: Song, time: Double, s
                 else -> 0
             }
             val (scene, seaAccent) = seaScene(song)
-            if (!drawAiBg(cv, w, h, song, time, st, u))
+            if (!suppressTemplateBg && !drawAiBg(cv, w, h, song, time, st, u))
                 drawSeaBg(cv, w, h, time, energy, mood, u, scene)
             val bpm = seaEstBpm(song)
             val beat = time * bpm / 60.0
@@ -2665,7 +2720,7 @@ private fun drawTemplate(cv: Canvas, w: Int, h: Int, song: Song, time: Double, s
                     frac < 0.67 -> 1
                     else -> 2
                 }
-                if (!drawAiBg(cv, w, h, song, time, st, u)) drawCardBg(cv, w, h, song, time, energy, accent, u, state)
+                if (!suppressTemplateBg && !drawAiBg(cv, w, h, song, time, st, u)) drawCardBg(cv, w, h, song, time, energy, accent, u, state)
                 p.textAlign = Paint.Align.LEFT
                 val (ts, _) = shrinkWrap(p, false, 900, 40f*u, 24f*u, titleUp, w*0.42f)
                 p.setFont(false, 900, ts); p.color = cs36.text
@@ -3418,6 +3473,7 @@ private fun drawDiscCover(cv: Canvas, cx: Float, vy: Float, vr: Float, time: Dou
 fun drawFrame(cv: Canvas, w: Int, h: Int, song: Song, time: Double, st: Style,
               spectrum: FloatArray? = null, fadeAlpha: Float = 1f) {
     premiumBgActive = false // per-frame state; never leak across frames/templates
+    suppressTemplateBg = false
     setCoverPalette(song, st)
     if (st.aspect == 3) {
         // Safe preset: whole composition inset clear of right rail + bottom
@@ -3445,47 +3501,37 @@ fun drawFrame(cv: Canvas, w: Int, h: Int, song: Song, time: Double, st: Style,
 
     /* background: melted cover + liquefy slices + breathing zoom;
        深蓝夜幕 (34) paints its own navy radial instead */
-    cv.drawColor(coverBg(Color.rgb(11, 12, 15)))
     val introEnd = run { val bs = 60.0 / seaEstBpm(song)
         (kotlin.math.round(st.introCardSec / bs) * bs).coerceAtLeast(1.2) }
     if (st.showIntroCard && time < introEnd) {
-        if (time > introEnd - 1.0) // morph window: main video underneath
+        // Underneath: main background at full alpha before the morph
+        // window (intro enter-fade only fades the card in, background
+        // stays continuous), full main frame during the morph window.
+        if (time > introEnd - 1.0)
             drawFrame(cv, w, h, song, time, st.copy(showIntroCard = false), spectrum, 1f)
-        drawIntroCardOverlay(cv, w, h, song, time, st, accent, u)
+        else
+            drawMainBackground(cv, w, h, song, time, st, spectrum, accent, accent2, u)
+        drawIntroCardOverlay(cv, w, h, song, time, st, spectrum, accent, accent2, u)
         // no chrome (spectrum/dots/time) over the intro: one clean layer
         if (fadeAlpha < 1f) cv.drawColor(Color.argb(((1 - fadeAlpha) * 255).roundToInt(), 0, 0, 0))
         return
     }
     if (st.template == 34 || st.template == 35 || st.template == 36) {
-        if (st.bgShader) drawBgEffectLayer(cv, w, h, song, time, st, accent, u)
-        else if (st.template == 34 && !drawAiBg(cv, w, h, song, time, st, u)) drawNightBg(cv, w, h, time)
-        cv.drawBitmap(overlayCache(w, h), 0f, 0f, null)
+        drawMainBackground(cv, w, h, song, time, st, spectrum, accent, accent2, u)
         currentFontFamily = st.fontFamily
+        suppressTemplateBg = true
         drawTemplate(cv, w, h, song, time, st, spectrum, accent, accent2, u)
+        suppressTemplateBg = false
         premiumBgActive = false
         if (fadeAlpha < 1f) cv.drawColor(Color.argb(((1 - fadeAlpha) * 255).roundToInt(), 0, 0, 0))
         return
     }
-    if (st.bgShader && st.template != 37) drawBgEffectLayer(cv, w, h, song, time, st, accent, u)
-    val bg = if (st.bgShader) null else buildBgComposite(w, h, st, song, accent, accent2)
-    val zoom = (1.04 + 0.035 * sin(wall * 0.00007)).toFloat()
-    cv.save()
-    cv.translate(w / 2f, h / 2f); cv.scale(zoom, zoom); cv.translate(-w / 2f, -h / 2f)
-    if (st.liquefy && song.cover != null && bg != null) {
-        val slice = max(4, (7 * u).roundToInt())
-        var y = 0
-        while (y < h) {
-            val off = (sin(y * 0.012 + wall * 0.00045) * 14 * u + sin(y * 0.004 - wall * 0.00023) * 22 * u).toFloat()
-            cv.drawBitmap(bg, Rect(0, y, w, min(h, y + slice)),
-                RectF(off, y.toFloat(), off + w, min(h, y + slice).toFloat()), null)
-            y += slice
-        }
-    } else if (bg != null) cv.drawBitmap(bg, 0f, 0f, null)
-    cv.restore()
-    cv.drawBitmap(overlayCache(w, h), 0f, 0f, null)
+    drawMainBackground(cv, w, h, song, time, st, spectrum, accent, accent2, u)
     currentFontFamily = st.fontFamily
     if (st.template != 0) {
+        suppressTemplateBg = true
         drawTemplate(cv, w, h, song, time, st, spectrum, accent, accent2, u)
+        suppressTemplateBg = false
         if (st.grain) {
             val rnd = java.util.Random((time * 24).toLong())
             val pp = Paint(); pp.alpha = 13

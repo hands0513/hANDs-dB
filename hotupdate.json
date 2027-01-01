@@ -1,7 +1,8 @@
 {
-  "hotVersion": 30,
+  "hotVersion": 31,
   "announcement": "更新已开启：小组件云端下发，不用重装；大版本在 设置→关于→更新 里直接下载安装。",
   "notes": [
+    "0.1.5.27 替换版：片头背景同步主视频背景，渐隐不跳变",
     "0.1.5.27：MeloX UI 四项（预览跟手/底栏透镜/歌词逐字/列表滑动）",
     "底栏图标修复，新桌面图标（黑白灰+血红）",
     "0.1.5.26：搜索下载上线，8 家音源并发搜索",
@@ -29,9 +30,9 @@
     "versionCode": 45,
     "versionName": "0.1.5.27",
     "url": "https://github.com/hands0513/hANDs-dB/releases/download/v0.1.5.27/hANDs-dB-v0.1.5.27.apk",
-    "size": 48068150,
-    "sha256": "e42e8a947b8783259c8c18144144a1710bdc9a91f4182fc2dfc506de163ffaf2",
-    "notes": "MeloX UI 四项：预览跟手展开、底栏液态玻璃透镜、歌词焦点逐字、列表滑动操作；底栏图标修复；新桌面图标"
+    "size": 48072246,
+    "sha256": "ae67e9192488481d4cf4c48b84fe74bf6f1d62c99d1b0ad6d72a546e2f738117",
+    "notes": "MeloX UI 四项：预览跟手展开、底栏液态玻璃透镜、歌词焦点逐字、列表滑动操作；底栏图标修复；新桌面图标；片头背景同步主视频背景，渐隐不跳变"
   },
   "desktop": {
     "versionName": "0.1.5.8",
@@ -4607,5 +4608,5 @@
     "watermark": "@hANDs_dB",
     "defaultBgCat": "推荐"
   },
-  "checksum": "e6132b8eaf44aa1107ed6a550983a2a72623963a9702bf751f3b2540613a9593"
+  "checksum": "085f9613b00c6f6484105aaa46a0be231c740476490b790f1c95eeba703b9aec"
 }
