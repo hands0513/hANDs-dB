@@ -78,7 +78,7 @@ object HotUpdate {
         val complexity: Double, val version: Int
     )
     data class Announce(val id: String, val title: String, val body: String,
-                        val time: String, val link: String)
+                        val time: String, val link: String, val popup: Boolean = false)
 
     @Volatile var current: Manifest = Manifest()
         private set
@@ -137,7 +137,7 @@ object HotUpdate {
                 val a = arr.optJSONObject(i) ?: continue
                 val title = a.optString("title"); if (title.isBlank()) continue
                 announcements.add(Announce(a.optString("id").ifBlank { "ann$i" }, title,
-                    a.optString("body"), a.optString("time"), a.optString("link")))
+                    a.optString("body"), a.optString("time"), a.optString("link"), a.optBoolean("popup")))
             }
         }
         if (announcements.isEmpty() && o.optString("announcement").isNotBlank())
@@ -194,7 +194,8 @@ object HotUpdate {
                 // as success: only a real manifest (hotVersion > 0) does.
                 if (m == null || m.hotVersion <= 0) { lastErr = "清单无效"; continue }
                 if (best == null || m.hotVersion > best!!.hotVersion) { best = m; bestJson = json }
-                if (m.hotVersion > current.hotVersion) break
+                // Try ALL mirrors: CDN-lagged mirror may serve older hotVersion;
+                // keep the highest seen.
             } catch (e: Exception) { lastErr = e.javaClass.simpleName }
         }
         val m = best ?: return "更新检查失败（网络 $lastErr），当前更新 v${current.hotVersion}，稍后再试"

@@ -425,6 +425,7 @@ class MainActivity : Activity() {
         loadSettings()
         handleSpotifyCallback(intent)
         buildUi(animate = false)
+        showPopupAnnounces()
         // Hot update: small components apply in place, no reinstall.
         thread {
             val before = HotUpdate.current.hotVersion
@@ -436,6 +437,7 @@ class MainActivity : Activity() {
                     status("有新版 ${m.apkVersionName} 可更新：${m.apkNotes}（设置→关于→更新里下载）")
                 else if (m.announcement.isNotEmpty() && m.hotVersion > before)
                     status(m.announcement)
+                showPopupAnnounces()
             }
         }
         ensureFrameLoop()
@@ -2331,6 +2333,21 @@ class MainActivity : Activity() {
             c.addView(imp)
         }
 
+
+        section(content, "bg", "背景", "精品 ${animLibraryAll().size} 条 · 按适合度") { c ->
+            bgEffectSection(c)
+            c.addView(fieldLabel("动画素材库（按封面适合度排序）"))
+            c.addView(tv("点任意一条套用为背景效果，模板骨架不变；换歌换封面自动重排。", 12f, a = 140))
+            animLibraryRanked(song).forEachIndexed { i, (entry, score) ->
+                c.addView(smallBtn((if (i == 0) "★推荐 " else "") + "${entry.name} · 适合度 $score" +
+                        if (style.bgShader && style.shaderChoice == entry.id) " · 使用中" else "") {
+                    style = style.copy(shaderChoice = entry.id, bgShader = true)
+                    saveSettings(); buildUi(); transitionPreview()
+                    status("已套用背景「${entry.name}」（适合度 $score）：${entry.desc}")
+                })
+            }
+        }
+
         section(content, "s3", "3 · 版式", "") { c ->
             c.addView(fieldLabel("一键预设"))
             segmented(c, listOf("横屏 · 2K60", "竖屏 · 9:16", "安全 · 不挡字"),
@@ -2363,16 +2380,6 @@ class MainActivity : Activity() {
                     }
                 })
                 c.addView(tv("每首歌变的只有背景动画与数值/字幕内容，版式固定。实景配图已下线。", 12f, a = 140))
-                c.addView(fieldLabel("动画素材库（按封面适合度排序）"))
-                c.addView(tv("适合度看主色和谐、明暗对比、纹理类型、复杂度不打架、主体不遮挡；换歌换封面自动重排，点一个手动套用，一键全自动用最高分。", 12f, a = 140))
-                animLibraryRanked(song).forEachIndexed { i, (entry, score) ->
-                    c.addView(smallBtn((if (i == 0) "★推荐 " else "") + "${entry.name} · 适合度 $score") {
-                        style = style.copy(shaderChoice = entry.id, bgShader = true,
-                                aspect = 0, vertical = false, showTrans = true, showSpectrum = true)
-                        saveSettings(); buildUi(); transitionPreview()
-                        status("已套用动画「${entry.name}」（适合度 $score）：${entry.desc}")
-                    })
-                }
                 switchRow(c, "多模型协作·视觉看封面", aiVision) { aiVision = it }
                 switchRow(c, "多模型协作·生成质检重生成", aiQc) { aiQc = it }
                 switchRow(c, "进阶·AI 写 shader 代码（失败回退素材库）", aiWriteShader) { aiWriteShader = it }
@@ -2394,13 +2401,11 @@ class MainActivity : Activity() {
                     }
                 })
                 c.addView(tv("管线：视觉看封面 → 文本统筹 → CogView 生图 → CogVideoX 图生视频 → 视觉质检；无 Key 全降级本地规则。", 12f, a = 140))
-                bgEffectSection(c)
                 c.addView(smallBtn("取消 AI 背景生成") { aiBgCancelled = true; status("正在取消…已生成段落保留，其余程序化补") })
             } else {
                 c.addView(fieldLabel("版式"))
                 segmented(c, listOf("大封面", "黑胶", "居中字幕"), style.layout) { style = style.copy(layout = it) }
                 templateEntry(c)
-                bgEffectSection(c)
             }
             c.addView(fieldLabel("画幅"))
             segmented(c, listOf("16:9", "9:16", "1:1", "安全 9:16"), style.aspect) {
@@ -3125,10 +3130,10 @@ class MainActivity : Activity() {
     private fun readAnnounceIds(): Set<String> =
         getSharedPreferences("announce", MODE_PRIVATE).getStringSet("read", emptySet()) ?: emptySet()
     private fun hasUnreadAnnounce(): Boolean =
-        HotUpdate.current.announcements.any { it.id !in readAnnounceIds() }
+        HotUpdate.current.announcements.any { !it.popup && it.id !in readAnnounceIds() }
     private fun announceCard() {
         val read = readAnnounceIds()
-        val list = HotUpdate.current.announcements.filter { it.id !in read }
+        val list = HotUpdate.current.announcements.filter { !it.popup && it.id !in read }
         if (list.isEmpty()) return
         val c = card(); content.addView(c)
         c.addView(fieldLabel("公告"))
@@ -3147,6 +3152,56 @@ class MainActivity : Activity() {
             })
             c.addView(row)
         }
+    }
+
+
+    private var popupShowing = false
+    private fun showPopupAnnounces() {
+        if (popupShowing || isFinishing) return
+        val read = readAnnounceIds()
+        val next = HotUpdate.current.announcements.firstOrNull { it.popup && it.id !in read } ?: return
+        popupShowing = true
+        val b = AlertDialog.Builder(this).setTitle(next.title)
+            .setMessage(listOf(next.body, next.time).filter { it.isNotBlank() }.joinToString("\n\n"))
+            .setCancelable(false)
+            .setPositiveButton("知道了") { d, _ ->
+                getSharedPreferences("announce", MODE_PRIVATE).edit()
+                    .putStringSet("read", readAnnounceIds() + next.id).apply()
+                d.dismiss(); popupShowing = false; showPopupAnnounces()
+            }
+        if (next.link.isNotBlank()) b.setNeutralButton("打开链接") { d, _ ->
+            getSharedPreferences("announce", MODE_PRIVATE).edit()
+                .putStringSet("read", readAnnounceIds() + next.id).apply()
+            try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(next.link))) }
+            catch (e: Exception) { status("链接打不开") }
+            d.dismiss(); popupShowing = false; showPopupAnnounces()
+        }
+        b.show()
+    }
+
+
+    // Foreground poll: every 60s pull manifest (all mirrors, highest
+    // hotVersion wins); new announcements/popups show immediately.
+    private val hotPollRunnable = object : Runnable {
+        override fun run() {
+            thread {
+                val before = HotUpdate.current.hotVersion
+                HotUpdate.check(this@MainActivity, force = true)
+                if (HotUpdate.current.hotVersion > before) runOnUiThread {
+                    buildUi(preserveScroll = true); showPopupAnnounces()
+                } else runOnUiThread { showPopupAnnounces() }
+            }
+            handler.postDelayed(this, 60_000)
+        }
+    }
+    override fun onResume() {
+        super.onResume()
+        handler.removeCallbacks(hotPollRunnable)
+        handler.postDelayed(hotPollRunnable, 60_000)
+    }
+    override fun onPause() {
+        handler.removeCallbacks(hotPollRunnable)
+        super.onPause()
     }
 
     private fun tabCommunity() {
@@ -4917,7 +4972,7 @@ class MainActivity : Activity() {
                     statusHot.text = "检查中…"
                     thread {
                         val msg = HotUpdate.check(this, force = true)
-                        runOnUiThread { statusHot.text = msg; status(msg); buildUi(preserveScroll = true) }
+                        runOnUiThread { statusHot.text = msg; status(msg); buildUi(preserveScroll = true); showPopupAnnounces() }
                     }
                 })
                 c.addView(statusHot)

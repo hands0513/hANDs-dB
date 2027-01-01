@@ -1,5 +1,5 @@
 {
-  "hotVersion": 19,
+  "hotVersion": 20,
   "announcement": "更新已开启：小组件云端下发，不用重装；大版本在 设置→关于→更新 里直接下载安装。",
   "notes": [
     "0.1.5.14 安卓先行：素材库精品30条全部独立渲染（新增液态玻璃/钛干涉/水墨晕染/星云深空/半调网点/焦散水光）",
@@ -25,12 +25,12 @@
     "inspirationDice": true
   },
   "apk": {
-    "versionCode": 29,
+    "versionCode": 30,
     "versionName": "0.1.5.14",
     "url": "https://github.com/hands0513/hANDs-dB/releases/download/v0.1.5.14/hANDs-dB-v0.1.5.14.apk",
-    "size": 47896435,
-    "sha256": "ae27f2637a33a23bc732f4a7907006497b25a0eda12c44fb0bec37293de73e16",
-    "notes": "素材库精品30/效果热更新/公告栏"
+    "size": 47900531,
+    "sha256": "6841b75cf9ba62d58d3d69c48c1f5a2f823f5df217cd654fd1b58be892cfd66a",
+    "notes": "弹窗公告/背景分栏/AI MV分栏/镜像取最高+60秒轮询"
   },
   "desktop": {
     "versionName": "0.1.5.8",
@@ -132,6 +132,13 @@
     }
   ],
   "announcements": [
+    {
+      "id": "2027-01-01-popup-01514",
+      "title": "hANDs#dB 更新啦",
+      "body": "精品素材库 30 条上线，背景效果热更新，AI 全自动生成。粘贴链接，一键出片。",
+      "time": "2027-01-01",
+      "popup": true
+    },
     {
       "id": "2027-01-01-announce-test",
       "title": "公告测试",
