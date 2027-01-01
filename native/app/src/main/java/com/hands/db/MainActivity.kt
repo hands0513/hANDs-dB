@@ -306,6 +306,12 @@ class MainActivity : Activity() {
     private lateinit var statusTv: TextView
     private var preview: ImageView? = null
     private var previewWrap: FrameLayout? = null
+    // MeloX-style preview expand: root ref + fullscreen overlay state.
+    private var rootRef: FrameLayout? = null
+    private var previewOverlayFull: FrameLayout? = null
+    private var previewFullImg: ImageView? = null
+    private var previewExpandP = 0f // 0 = pinned, 1 = fullscreen
+    private var glassMenu: FrameLayout? = null
     private var previewProgress: PreviewProgressView? = null
     private var progressScrubbing = false
     private val hideProgressRunnable = Runnable { hidePreviewProgress() }
@@ -535,6 +541,87 @@ class MainActivity : Activity() {
             }
             false
         }
+    }
+    /**
+     * MeloX-style list swipe actions: drag a row sideways to reveal the
+     * action underneath; release past the commit distance fires it,
+     * otherwise the row springs back. Vertical movement stays with the
+     * scroll container; taps/long-press keep working. Existing actions
+     * only — no new functionality.
+     */
+    private fun swipeWrap(row: View, rightLabel: String, leftLabel: String,
+                          onSwipeRight: () -> Unit, onSwipeLeft: () -> Unit): FrameLayout {
+        val wrap = FrameLayout(this).apply {
+            layoutParams = row.layoutParams
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(v: View, o: Outline) =
+                    o.setRoundRect(0, 0, v.width, v.height, dp(16).toFloat())
+            }
+            clipToOutline = true
+        }
+        row.layoutParams = FrameLayout.LayoutParams(-1, -2)
+        val bgRight = tv(rightLabel, 13f, true).apply {
+            gravity = Gravity.CENTER_VERTICAL or Gravity.START
+            setTextColor(Color.WHITE); setPadding(dp(18), 0, 0, 0)
+            setBackgroundColor(Color.rgb(30, 160, 90))
+            layoutParams = FrameLayout.LayoutParams(-1, -1)
+        }
+        val bgLeft = tv(leftLabel, 13f, true).apply {
+            gravity = Gravity.CENTER_VERTICAL or Gravity.END
+            setTextColor(Color.WHITE); setPadding(0, 0, dp(18), 0)
+            setBackgroundColor(Color.rgb(90, 90, 200))
+            layoutParams = FrameLayout.LayoutParams(-1, -1)
+        }
+        wrap.addView(bgRight); wrap.addView(bgLeft); wrap.addView(row)
+        var downX = 0f; var downY = 0f; var swiping = false; var fired = false
+        row.setOnTouchListener { view, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = ev.rawX; downY = ev.rawY; swiping = false; fired = false
+                    view.animate().cancel()
+                    view.animate().scaleX(0.985f).scaleY(0.985f)
+                        .setDuration(120).setInterpolator(Flubber.pressIn).start()
+                    false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = ev.rawX - downX; val dy = ev.rawY - downY
+                    if (!swiping && abs(dx) > dp(14) && abs(dx) > abs(dy) * 1.5f) {
+                        swiping = true
+                        view.parent?.requestDisallowInterceptTouchEvent(true)
+                        view.animate().cancel(); view.scaleX = 1f; view.scaleY = 1f
+                    }
+                    if (swiping) {
+                        val resist = if (abs(dx) > dp(120)) dp(120) + (abs(dx) - dp(120)) * 0.35f else abs(dx)
+                        view.translationX = if (dx >= 0) resist else -resist
+                        bgRight.alpha = if (dx > 0) (dx / dp(88)).coerceIn(0f, 1f) else 0f
+                        bgLeft.alpha = if (dx < 0) (-dx / dp(88)).coerceIn(0f, 1f) else 0f
+                        true
+                    } else false
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    view.parent?.requestDisallowInterceptTouchEvent(false)
+                    view.animate().scaleX(1f).scaleY(1f).setDuration(300)
+                        .setInterpolator(Flubber.spring).start()
+                    if (swiping) {
+                        swiping = false
+                        val tx = view.translationX
+                        val commit = dp(TransitionSpec.SWIPE_COMMIT_DP).toFloat()
+                        if (ev.actionMasked == MotionEvent.ACTION_UP && abs(tx) >= commit && !fired) {
+                            fired = true; Haptics.selection(this)
+                            if (tx > 0) onSwipeRight() else onSwipeLeft()
+                        }
+                        view.animate().translationX(0f)
+                            .setDuration(TransitionSpec.SWIPE_BACK_MS)
+                            .setInterpolator(Flubber.spring).start()
+                        bgRight.animate().alpha(0f).setDuration(240).start()
+                        bgLeft.animate().alpha(0f).setDuration(240).start()
+                        true
+                    } else false
+                }
+                else -> false
+            }
+        }
+        return wrap
     }
     private fun btn(s: String, primary: Boolean = false, onClick: () -> Unit) = Button(this).apply {
         text = s; isAllCaps = false; textSize = 15.5f; minHeight = dp(52)
@@ -1785,6 +1872,9 @@ class MainActivity : Activity() {
         val cv = previewCanvas.apply { setBitmap(bmp) }
         drawFrame(cv, w, h, trimmedSongNow(), maxOf(0.0, playTime - trimRangeNow().start), effectiveStyle(), spectrumAt(playTime))
         if (pv.drawable == null) pv.setImageBitmap(bmp) else pv.invalidate()
+        previewFullImg?.let { img ->
+            if (img.tag !== bmp) { img.setImageBitmap(bmp); img.tag = bmp } else img.invalidate()
+        }
     }
 
     private fun saveSettings() {
@@ -2039,6 +2129,203 @@ class MainActivity : Activity() {
         }
     }
 
+    // ---- MeloX-style preview: drag to expand fullscreen, drag down to
+    // collapse, finger-tracked and reversible mid-gesture. Tap still
+    // toggles play; long-press opens the glass menu. Logic only,自研实现。
+    private var pvDownX = 0f; private var pvDownY = 0f; private var pvDownMs = 0L
+    private var pvDragging = false; private var pvLastY = 0f; private var pvLastMs = 0L
+    private var pvVelY = 0f
+    private fun onPreviewTouch(v: View, ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                pvDownX = ev.rawX; pvDownY = ev.rawY; pvLastY = ev.rawY
+                pvDownMs = SystemClock.uptimeMillis(); pvLastMs = pvDownMs
+                pvDragging = false; pvVelY = 0f
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val dy = ev.rawY - pvDownY; val dx = ev.rawX - pvDownX
+                if (!pvDragging && abs(dy) > dp(18) && abs(dy) > abs(dx) * 1.4f) {
+                    pvDragging = true
+                    v.parent?.requestDisallowInterceptTouchEvent(true)
+                    ensurePreviewOverlay()
+                }
+                if (pvDragging) {
+                    val now = SystemClock.uptimeMillis()
+                    val dt = max(1L, now - pvLastMs).toFloat()
+                    pvVelY = (ev.rawY - pvLastY) / dt
+                    pvLastY = ev.rawY; pvLastMs = now
+                    val track = (rootRef?.height ?: 1200) * 0.45f
+                    applyPreviewExpand((dy / track).coerceIn(0f, 1f))
+                }
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                v.parent?.requestDisallowInterceptTouchEvent(false)
+                if (pvDragging) {
+                    pvDragging = false
+                    val commit = previewExpandP > TransitionSpec.PREVIEW_COMMIT ||
+                        pvVelY > TransitionSpec.PREVIEW_FLING
+                    animatePreviewExpand(if (commit && ev.actionMasked == MotionEvent.ACTION_UP) 1f else 0f)
+                } else if (ev.actionMasked == MotionEvent.ACTION_UP &&
+                    SystemClock.uptimeMillis() - pvDownMs < 450) {
+                    Haptics.click(this); togglePlay(); showPreviewProgress()
+                }
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun ensurePreviewOverlay(): FrameLayout? {
+        previewOverlayFull?.let { return it }
+        val root = rootRef ?: return null
+        val overlay = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK); alpha = 0f
+            isClickable = true
+        }
+        val img = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            contentDescription = "全屏预览，下拖收回，点按播放或暂停"
+            previewBmp?.let { setImageBitmap(it); tag = it }
+        }
+        overlay.addView(img, FrameLayout.LayoutParams(-1, -1))
+        val hint = tv("下拖收回 · 长按菜单", 12f, a = 170).apply {
+            gravity = Gravity.CENTER
+            background = glass(if (dark) Color.rgb(36, 36, 36) else Color.WHITE, 18, 210)
+            setPadding(dp(14), dp(7), dp(14), dp(7))
+            layoutParams = FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL)
+                .apply { topMargin = dp(42) }
+        }
+        overlay.addView(hint)
+        var dY = 0f; var lastY = 0f; var lastMs = 0L; var vel = 0f; var dragging = false; var downMs = 0L
+        overlay.setOnTouchListener { _, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    dY = ev.rawY; lastY = ev.rawY; vel = 0f; dragging = false
+                    downMs = SystemClock.uptimeMillis(); lastMs = downMs; true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dy = ev.rawY - dY
+                    if (!dragging && dy > dp(16)) dragging = true
+                    if (dragging) {
+                        val now = SystemClock.uptimeMillis()
+                        vel = (ev.rawY - lastY) / max(1L, now - lastMs).toFloat()
+                        lastY = ev.rawY; lastMs = now
+                        val track = (root.height) * 0.45f
+                        applyPreviewExpand((1f - dy / track).coerceIn(0f, 1f))
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (dragging) {
+                        dragging = false
+                        val collapse = previewExpandP < 1f - TransitionSpec.PREVIEW_COMMIT ||
+                            vel > TransitionSpec.PREVIEW_FLING
+                        animatePreviewExpand(if (collapse) 0f else 1f)
+                    } else if (ev.actionMasked == MotionEvent.ACTION_UP &&
+                        SystemClock.uptimeMillis() - downMs < 450) {
+                        Haptics.click(this); togglePlay()
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+        overlay.setOnLongClickListener { showGlassMenu(); true }
+        root.addView(overlay, FrameLayout.LayoutParams(-1, -1))
+        previewOverlayFull = overlay; previewFullImg = img
+        updatePreview()
+        return overlay
+    }
+
+    /** p: 0 pinned -> 1 fullscreen. Image scales/translates from the
+     *  pinned preview rect toward full frame; backdrop dims in sync. */
+    private fun applyPreviewExpand(p: Float) {
+        previewExpandP = p.coerceIn(0f, 1f)
+        val overlay = previewOverlayFull ?: return
+        val img = previewFullImg ?: return
+        val root = rootRef ?: return
+        val e = TransitionSpec.appleEase.getInterpolation(previewExpandP)
+        overlay.alpha = e
+        val pv = preview
+        var scale0 = 0.82f; var ty0 = -root.height * 0.22f
+        if (pv != null && root.width > 0) {
+            val pl = IntArray(2); val rl = IntArray(2)
+            pv.getLocationOnScreen(pl); root.getLocationOnScreen(rl)
+            scale0 = (pv.width.toFloat() / root.width).coerceIn(0.3f, 1f)
+            ty0 = (pl[1] - rl[1] + pv.height / 2f) - root.height / 2f
+        }
+        val sc = scale0 + (1f - scale0) * e
+        img.scaleX = sc; img.scaleY = sc
+        img.translationY = ty0 * (1f - e)
+        img.alpha = 0.55f + 0.45f * e
+        if (previewExpandP <= 0f) {
+            root.removeView(overlay)
+            previewOverlayFull = null; previewFullImg = null
+        }
+    }
+
+    private fun animatePreviewExpand(to: Float) {
+        if (to > 0f) ensurePreviewOverlay()
+        if (previewOverlayFull == null) return
+        val from = previewExpandP
+        ValueAnimator.ofFloat(from, to).apply {
+            duration = TransitionSpec.PREVIEW_SETTLE_MS
+            interpolator = TransitionSpec.appleEase
+            addUpdateListener { applyPreviewExpand(it.animatedValue as Float) }
+            start()
+        }
+        if (to >= 1f) Haptics.selection(this)
+    }
+
+    /** Liquid-glass menu (long-press preview): same actions as before,
+     *  presented as a floating glass card, pop-in with soft overshoot. */
+    private fun showGlassMenu() {
+        if (glassMenu != null) return
+        val root = rootRef ?: return
+        Haptics.click(this)
+        val scrim = FrameLayout(this).apply {
+            setBackgroundColor(Color.argb(90, 0, 0, 0)); alpha = 0f; isClickable = true
+            setOnClickListener { hideGlassMenu() }
+        }
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            background = glass(if (dark) Color.rgb(34, 34, 34) else Color.WHITE, 26, 235)
+            layoutParams = FrameLayout.LayoutParams(dp(248), -2,
+                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(104) }
+        }
+        fun item(label: String, act: () -> Unit) {
+            card.addView(tv(label, 15f, true).apply {
+                setPadding(dp(16), dp(13), dp(16), dp(13))
+                background = inset(16)
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) }
+                setOnClickListener { hideGlassMenu(); act() }
+            })
+        }
+        item(if (previewPlaying) "暂停" else "播放") { togglePlay(); showPreviewProgress() }
+        item(if (previewOverlayFull != null) "收回预览" else "全屏预览") {
+            animatePreviewExpand(if (previewOverlayFull != null) 0f else 1f)
+        }
+        item("显示进度") { showPreviewProgress() }
+        scrim.addView(card)
+        root.addView(scrim, FrameLayout.LayoutParams(-1, -1))
+        glassMenu = scrim
+        card.alpha = 0f; card.scaleX = 0.86f; card.scaleY = 0.86f; card.translationY = dp(18).toFloat()
+        scrim.animate().alpha(1f).setDuration(TransitionSpec.MENU_IN_MS).start()
+        card.animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0f)
+            .setDuration(TransitionSpec.MENU_IN_MS)
+            .setInterpolator(TransitionSpec.softOvershoot).start()
+    }
+
+    private fun hideGlassMenu() {
+        val menu = glassMenu ?: return
+        glassMenu = null
+        menu.animate().alpha(0f).setDuration(TransitionSpec.MENU_OUT_MS)
+            .withEndAction { rootRef?.removeView(menu) }.start()
+    }
+
     private fun buildUi(animate: Boolean = false, preserveScroll: Boolean = true) {
         saveSettings()
         val savedScroll = if (preserveScroll) (scrollView?.scrollY ?: 0) else 0
@@ -2046,6 +2333,7 @@ class MainActivity : Activity() {
         window.decorView.systemUiVisibility = if (dark) 0 else
             (View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR)
         val root = FrameLayout(this).apply { setBackgroundColor(bg) }
+        rootRef = root; previewOverlayFull = null; previewFullImg = null; previewExpandP = 0f; glassMenu = null
         val bgView = BgView(this, bg, accent, dark)
         root.addView(bgView, FrameLayout.LayoutParams(-1, -1))
         val main = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -2090,7 +2378,8 @@ class MainActivity : Activity() {
                 clipToOutline = true; elevation = 0f
                 setLayerType(View.LAYER_TYPE_HARDWARE, null)
                 contentDescription = "视频预览，点按播放或暂停并显示进度"
-                setOnClickListener { Haptics.click(this@MainActivity); togglePlay(); showPreviewProgress() }
+                setOnTouchListener { v, ev -> onPreviewTouch(v, ev) }
+                setOnLongClickListener { showGlassMenu(); true }
             }
             previewProgress = PreviewProgressView(this).apply {
                 visibility = View.INVISIBLE; alpha = 0f
@@ -5250,7 +5539,9 @@ class MainActivity : Activity() {
     }
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (tab == 5 && settingsPage != null) { settingsPage = null; buildUi(animate = true, preserveScroll = false) }
+        if (glassMenu != null) hideGlassMenu()
+        else if (previewOverlayFull != null) animatePreviewExpand(0f)
+        else if (tab == 5 && settingsPage != null) { settingsPage = null; buildUi(animate = true, preserveScroll = false) }
         else super.onBackPressed()
     }
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -5391,6 +5682,7 @@ class MainActivity : Activity() {
     private val mdlRows = HashMap<String, Array<View>>()
     private val mdlState = HashMap<String, DlState>()
 
+
     private fun mdlSummary(): String {
         val tasks = MusicDownload.snapshot()
         val running = tasks.count { it.state == DlState.RUNNING || it.state == DlState.QUEUED }
@@ -5437,7 +5729,8 @@ class MainActivity : Activity() {
 
         val rsv = ScrollView(this).apply {
             isFillViewport = false
-            isVerticalScrollBarEnabled = false
+            isVerticalScrollBarEnabled = true
+            isNestedScrollingEnabled = true
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
             layoutParams = LinearLayout.LayoutParams(-1, -2)
         }
@@ -5529,7 +5822,7 @@ class MainActivity : Activity() {
             return
         }
         var rowCount = 0
-        for (t in list.take(60)) {
+        for (t in list) {
             rowCount++
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -5574,7 +5867,6 @@ class MainActivity : Activity() {
                 setPadding(dp(10), dp(6), dp(4), dp(6))
             }
             row.addView(act)
-            pressAnim(row)
             row.setOnClickListener { mdlGrab(t, true) }
             row.setOnLongClickListener {
                 android.app.AlertDialog.Builder(this)
@@ -5591,16 +5883,19 @@ class MainActivity : Activity() {
                     }.show()
                 true
             }
-            box.addView(row)
+            // 右滑=下载并载入，左滑=只下载（与点按/长按同一套已有动作）
+            box.addView(swipeWrap(row, "下载并载入", "只下载",
+                onSwipeRight = { mdlGrab(t, true) },
+                onSwipeLeft = { mdlGrab(t, false) }))
         }
         fitResultScroll(rowCount)
     }
 
-    /** 结果区高度：≤5 行跟着内容走，再多就固定视高、自己滚，不把整页顶长。 */
+    /** 结果区固定视高、容器内上下滚动，不平铺撑满整页。 */
     private fun fitResultScroll(rows: Int) {
         val sv = mdlResultScroll ?: return
         val lp = sv.layoutParams ?: return
-        val h = if (rows <= 5) LinearLayout.LayoutParams.WRAP_CONTENT else dp(330)
+        val h = if (rows == 0) LinearLayout.LayoutParams.WRAP_CONTENT else dp(420)
         if (lp.height != h) { lp.height = h; sv.layoutParams = lp }
     }
 

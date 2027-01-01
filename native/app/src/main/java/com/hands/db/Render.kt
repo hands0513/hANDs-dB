@@ -3685,8 +3685,13 @@ private fun drawLyrics(cv: Canvas, song: Song, t: Double, cxIn: Float, cyIn: Flo
         if (center && dist < -0.45) continue
         val y = cy + (centers[k] - scroll)
         val lay = layouts[k]
-        val scale = (1 - 0.16 * min(ad, 2.0)).toFloat()
+        // MeloX-style lyric focus: current line swells gently and stays
+        // fully bright from the first syllable (no dim-then-bright flash);
+        // neighbours fall off on a smootherstep curve.
+        val focus = TransitionSpec.focus(dist.toFloat())
+        val scale = ((1 - 0.16 * min(ad, 2.0)) * (1 + 0.045 * focus)).toFloat()
         var alpha = max(0.14, 1 - 0.40 * ad)
+        if (k == idx || (idx < 0 && k == 0)) alpha = max(alpha, 0.94)
         val fadeZone = 54f * u
         if (y < topBound + fadeZone) alpha *= max(0f, (y - topBound) / fadeZone).toDouble()
         if (y > bottomBound - fadeZone) alpha *= max(0f, (bottomBound - y) / fadeZone).toDouble()
@@ -3742,6 +3747,17 @@ private fun drawLyrics(cv: Canvas, song: Song, t: Double, cxIn: Float, cyIn: Flo
                     p.color = Color.argb((alpha * 255).roundToInt(), Color.red(fc), Color.green(fc), Color.blue(fc))
                     cv.drawTextMid(line, 0f, ly, p)
                     cv.restore()
+                    // Soft leading edge: a brighter narrow band rides the
+                    // karaoke fill front so逐字点亮 reads as light sweeping.
+                    if (lineFill < widths[li] - 2f * u) {
+                        cv.save()
+                        val ex = x0 + lineFill
+                        cv.clipRect(RectF(ex - 14f * u, ly - lay.mainLH / 2, ex + 3f * u, ly + lay.mainLH / 2))
+                        p.setShadowLayer(20f * u, 0f, 0f, rgba(accent, 0.8))
+                        p.color = Color.argb((alpha * 255).roundToInt(), 255, 255, 255)
+                        cv.drawTextMid(line, 0f, ly, p)
+                        cv.restore()
+                    }
                 }
             }
         }
@@ -3752,6 +3768,24 @@ private fun drawLyrics(cv: Canvas, song: Song, t: Double, cxIn: Float, cyIn: Flo
             val subTop = top + lay.mainLines.size * lay.mainLH + 10f * u
             lay.subLines.forEachIndexed { li, line ->
                 cv.drawTextMid(line, 0f, subTop + lay.subLH * (li + 0.5f), p)
+            }
+        }
+        // Interlude dots: long gap before the next line -> three dots
+        // brighten in sequence above the current line (breathing, calm).
+        if (isCur && k + 1 < song.cues.size) {
+            val gapStart = song.cues[k].t; val gapEnd = song.cues[k + 1].t
+            val remain = gapEnd - t
+            if (gapEnd - gapStart > 9 && remain > 3.2 && t - gapStart > 2.5) {
+                val phase = ((t - gapStart) % 1.8) / 1.8
+                for (di in 0..2) {
+                    val lit = TransitionSpec.focus(((phase * 3 - di) % 3).toFloat())
+                        .coerceIn(0f, 1f)
+                    val da = (0.22 + 0.78 * max(0f, 1f - abs(phase.toFloat() * 3 - di - 0.5f))).toFloat()
+                    p.color = Color.argb((alpha * da * 255).roundToInt(), 255, 255, 255)
+                    val dx = (di - 1) * 26f * u
+                    val ddx = when { alignLeft -> dx + 26f * u; alignRight -> dx - 26f * u; else -> dx }
+                    cv.drawCircle(ddx, top - 24f * u, (4.2f + 1.6f * lit) * u, p)
+                }
             }
         }
         p.clearShadowLayer()

@@ -61,7 +61,8 @@ object Haptics {
             if (Build.VERSION.SDK_INT >= 29) VibrationEffect.EFFECT_HEAVY_CLICK else 0, 60, 220)
 }
 
-fun mixColor(a: Int, b: Int, t: Float): Int = Color.rgb(
+fun mixColor(a: Int, b: Int, t: Float): Int = Color.argb(
+    (Color.alpha(a) + (Color.alpha(b) - Color.alpha(a)) * t).roundToInt(),
     (Color.red(a) + (Color.red(b) - Color.red(a)) * t).roundToInt(),
     (Color.green(a) + (Color.green(b) - Color.green(a)) * t).roundToInt(),
     (Color.blue(a) + (Color.blue(b) - Color.blue(a)) * t).roundToInt())
@@ -411,6 +412,7 @@ class NavView(ctx: Context, private val labels: List<String>, selected: Int,
     private var capAnim: ValueAnimator? = null
     private var capVel = 0f
     private var dragging = false; private var downX = 0f; private var dragMoved = false
+    private var pressX = -1f; private var pressA = 0f // liquid-glass press highlight
     private var lastFrac = selected.toFloat(); private var lastMoveMs = 0L
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val textP = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 11f * d; textAlign = Paint.Align.CENTER }
@@ -421,23 +423,58 @@ class NavView(ctx: Context, private val labels: List<String>, selected: Int,
         val segW = width.toFloat() / labels.size
         // Flubber morph capsule: stretches with travel velocity, settles round.
         val (sqW, sqH) = Flubber.squash(capVel)
-        val capW = (segW - 14 * d) * sqW
-        val capH = (height - 14 * d) * sqH
+        // Lens must stay a horizontal pill: with 6 tabs segW (~55dp) is
+        // barely wider than the 66dp bar is tall, so the old
+        // (segW-14) x (height-14) box came out taller than wide — a
+        // vertical oval squeezing icon+label (截图红圈). Cap height
+        // below width and use almost the full segment width.
+        val capW = (segW - 6 * d) * sqW
+        val capH = min(height - 16 * d, capW * 0.92f) * sqH
         val cx = segW * capFrac + segW / 2
         val cy = height / 2f
+        // Icon+label block centred on the lens centre (was ~2.5dp low).
+        val iconCy = cy - 11 * d
+        val labelBaseline = cy + 19 * d
+        // Liquid-glass lens: translucent body, top refraction highlight,
+        // bright rim, and a press glow that follows the finger.
+        val lens = RectF(cx - capW / 2, cy - capH / 2, cx + capW / 2, cy + capH / 2)
         p.style = Paint.Style.FILL
-        p.color = withAlpha(fg, 30)
-        cv.drawRoundRect(RectF(cx - capW / 2, cy - capH / 2, cx + capW / 2, cy + capH / 2), capH / 2, capH / 2, p)
+        p.shader = android.graphics.LinearGradient(0f, lens.top, 0f, lens.bottom,
+            intArrayOf(withAlpha(fg, 52), withAlpha(fg, 22), withAlpha(fg, 34)),
+            floatArrayOf(0f, 0.55f, 1f), android.graphics.Shader.TileMode.CLAMP)
+        cv.drawRoundRect(lens, capH / 2, capH / 2, p)
+        p.shader = null
+        p.color = withAlpha(Color.WHITE, 30)
+        cv.drawRoundRect(RectF(lens.left + 3 * d, lens.top + 2.5f * d, lens.right - 3 * d,
+            lens.top + capH * 0.34f), capH / 2, capH / 2, p)
+        p.style = Paint.Style.STROKE; p.strokeWidth = 1.1f * d
+        p.color = withAlpha(Color.WHITE, 72)
+        cv.drawRoundRect(lens, capH / 2, capH / 2, p)
+        p.style = Paint.Style.FILL
+        if (pressA > 0.01f && pressX >= 0f) {
+            p.shader = android.graphics.RadialGradient(pressX, cy, segW * 0.75f,
+                withAlpha(Color.WHITE, (70 * pressA).toInt()), Color.TRANSPARENT,
+                android.graphics.Shader.TileMode.CLAMP)
+            cv.save(); val clip = Path()
+            clip.addRoundRect(lens, capH / 2, capH / 2, Path.Direction.CW); cv.clipPath(clip)
+            cv.drawRect(lens, p); cv.restore(); p.shader = null
+        }
         labels.forEachIndexed { i, label ->
             val ix = segW * i + segW / 2
-            val color = if (i == sel) accent else withAlpha(fg, 150)
-            drawIcon(cv, i, ix, 24 * d, color)
-            textP.typeface = Typeface.create("sans-serif-medium", if (i == sel) Typeface.BOLD else Typeface.NORMAL)
+            // Colour/weight blend continuously as the lens passes over.
+            val focus = TransitionSpec.focus(i - capFrac)
+            val color = mixColor(withAlpha(fg, 150), accent, focus)
+            cv.save()
+            val isc = 1f + 0.10f * focus
+            cv.scale(isc, isc, ix, iconCy)
+            drawIcon(cv, i, ix, iconCy, color)
+            cv.restore()
+            textP.typeface = Typeface.create("sans-serif-medium", if (focus > 0.5f) Typeface.BOLD else Typeface.NORMAL)
             textP.color = color
-            cv.drawText(label, ix, height - 11 * d, textP)
+            cv.drawText(label, ix, labelBaseline, textP)
             if (i == badgeIndex) { // unread announcement red dot
                 p.style = Paint.Style.FILL; p.color = Color.rgb(255, 59, 48)
-                cv.drawCircle(ix + 13 * d, 13 * d, 4.5f * d, p)
+                cv.drawCircle(ix + 13 * d, iconCy - 10 * d, 4.5f * d, p)
             }
         }
     }
@@ -513,7 +550,7 @@ class NavView(ctx: Context, private val labels: List<String>, selected: Int,
         capAnim?.cancel()
         val from = capFrac; var prev = from; var prevMs = android.os.SystemClock.uptimeMillis()
         capAnim = ValueAnimator.ofFloat(from, i.toFloat()).apply {
-            duration = 420; interpolator = Flubber.spring
+            duration = TransitionSpec.LENS_MS; interpolator = Flubber.spring
             addUpdateListener {
                 capFrac = it.animatedValue as Float
                 val now = android.os.SystemClock.uptimeMillis()
@@ -529,12 +566,21 @@ class NavView(ctx: Context, private val labels: List<String>, selected: Int,
         }
         if (fire && changed) { Haptics.selection(context); onPick(i) }
     }
+    private fun animatePress(to: Float) {
+        ValueAnimator.ofFloat(pressA, to).apply {
+            duration = if (to > pressA) 140 else 320
+            interpolator = Flubber.smoother
+            addUpdateListener { pressA = it.animatedValue as Float; invalidate() }
+            start()
+        }
+    }
     override fun onTouchEvent(ev: MotionEvent): Boolean {
         val segW = width.toFloat() / labels.size
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 parent?.requestDisallowInterceptTouchEvent(true)
                 dragging = true; dragMoved = false; downX = ev.x
+                pressX = ev.x; animatePress(1f)
                 capAnim?.cancel(); lastFrac = capFrac
                 lastMoveMs = android.os.SystemClock.uptimeMillis()
                 return true
@@ -551,12 +597,12 @@ class NavView(ctx: Context, private val labels: List<String>, selected: Int,
                     val dt = max(1L, now - lastMoveMs) / 1000f
                     capVel = (f - lastFrac) / dt * 0.45f
                     lastFrac = f; lastMoveMs = now
-                    capFrac = f; invalidate()
+                    capFrac = f; pressX = ev.x; invalidate()
                 }
                 return true
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                dragging = false
+                dragging = false; animatePress(0f)
                 parent?.requestDisallowInterceptTouchEvent(false)
                 val i = if (dragMoved) capFrac.roundToInt().coerceIn(0, labels.size - 1)
                     else (ev.x / segW).toInt().coerceIn(0, labels.size - 1)

@@ -1,7 +1,9 @@
 {
-  "hotVersion": 29,
+  "hotVersion": 30,
   "announcement": "更新已开启：小组件云端下发，不用重装；大版本在 设置→关于→更新 里直接下载安装。",
   "notes": [
+    "0.1.5.27：MeloX UI 四项（预览跟手/底栏透镜/歌词逐字/列表滑动）",
+    "底栏图标修复，新桌面图标（黑白灰+血红）",
     "0.1.5.26：搜索下载上线，8 家音源并发搜索",
     "歌单导入，封面自动抓取",
     "搜索结果固定高度上下滚动，全部结果可滚到"
@@ -24,12 +26,12 @@
     "inspirationDice": true
   },
   "apk": {
-    "versionCode": 44,
-    "versionName": "0.1.5.26",
-    "url": "https://github.com/hands0513/hANDs-dB/releases/download/v0.1.5.26/hANDs-dB-v0.1.5.26-mdl.apk",
-    "size": 48002149,
-    "sha256": "f570dafe743defd1d7360cab825465fc00be9f763c8641419ef29e1b5cd58451",
-    "notes": "搜索下载上线，搜索结果滚动修复"
+    "versionCode": 45,
+    "versionName": "0.1.5.27",
+    "url": "https://github.com/hands0513/hANDs-dB/releases/download/v0.1.5.27/hANDs-dB-v0.1.5.27.apk",
+    "size": 48068150,
+    "sha256": "e42e8a947b8783259c8c18144144a1710bdc9a91f4182fc2dfc506de163ffaf2",
+    "notes": "MeloX UI 四项：预览跟手展开、底栏液态玻璃透镜、歌词焦点逐字、列表滑动操作；底栏图标修复；新桌面图标"
   },
   "desktop": {
     "versionName": "0.1.5.8",
@@ -131,6 +133,13 @@
     }
   ],
   "announcements": [
+    {
+      "id": "2027-01-01-popup-01527",
+      "title": "更新啦",
+      "body": "0.1.5.27：预览跟手展开、底栏液态玻璃透镜、歌词逐字点亮、列表滑动操作，底栏图标修复，换新桌面图标。点检查更新升级。",
+      "time": "2027-01-01",
+      "popup": true
+    },
     {
       "id": "2027-01-01-popup-01526",
       "title": "更新啦",
@@ -4598,5 +4607,5 @@
     "watermark": "@hANDs_dB",
     "defaultBgCat": "推荐"
   },
-  "checksum": "4b70721ec208a2e3382ba24346a254dedda5abf0b1fe729e58adadbdb787144b"
+  "checksum": "e6132b8eaf44aa1107ed6a550983a2a72623963a9702bf751f3b2540613a9593"
 }
