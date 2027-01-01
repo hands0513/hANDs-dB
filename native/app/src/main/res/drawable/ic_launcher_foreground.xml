@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 占位前景图：字幕三行。要换正式图标，把 ic_launcher_foreground.png 放进 res/mipmap-*/ 并把
+     mipmap-anydpi-v26/ic_launcher.xml 的 foreground 改回 @mipmap/ic_launcher_foreground。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M30,34 h48 a6,6 0 0 1 6,6 a6,6 0 0 1 -6,6 h-48 a6,6 0 0 1 -6,-6 a6,6 0 0 1 6,-6 z" />
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M30,50 h32 a6,6 0 0 1 6,6 a6,6 0 0 1 -6,6 h-32 a6,6 0 0 1 -6,-6 a6,6 0 0 1 6,-6 z" />
+    <path android:fillColor="#8A8A8A"
+        android:pathData="M30,66 h16 a6,6 0 0 1 6,6 a6,6 0 0 1 -6,6 h-16 a6,6 0 0 1 -6,-6 a6,6 0 0 1 6,-6 z" />
+</vector>
