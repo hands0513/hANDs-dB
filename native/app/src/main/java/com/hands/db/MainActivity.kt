@@ -426,6 +426,9 @@ class MainActivity : Activity() {
     private var spotifyPlaylists: List<Triple<String, String, String>> = emptyList() // id,name,cover
     private var transSource = "—"
     private var linkText = ""
+    private var introEntryView: View? = null
+    private var commAccountExpanded = false
+    private var gestureHintTv: TextView? = null
     private var previewPlaying = false
     private var previewLastMs = 0L
     private var scrollView: ScrollView? = null
@@ -445,18 +448,98 @@ class MainActivity : Activity() {
     private var navHidden = false
     // 底栏隐藏后不自动恢复（无定时器）：只有用户点按一下才恢复，
     // 见 dispatchTouchEvent。动画从当前值续播、无过冲，防跳。
+    private fun uxPrefs() = getSharedPreferences("ux_hints", MODE_PRIVATE)
+    private fun uxSeen(key: String) = uxPrefs().getBoolean(key, false)
+    private fun uxMarkSeen(key: String) { uxPrefs().edit().putBoolean(key, true).apply() }
+    private var navHintTv: TextView? = null
     private fun setNavHidden(hidden: Boolean) {
         if (navHidden == hidden) return
         navHidden = hidden
-        val dy = if (hidden) dp(110).toFloat() else 0f
-        for (v in listOfNotNull(navWrapRef, exportFabRef)) {
+        // 底栏照旧滑动隐藏、点按恢复；导出按钮不消失，收缩为小药丸常驻。
+        navWrapRef?.let { v ->
             v.animate().cancel()
             if (!hidden) v.visibility = View.VISIBLE
-            v.animate().translationY(dy).alpha(if (hidden) 0f else 1f)
+            v.animate().translationY(if (hidden) dp(110).toFloat() else 0f)
+                .alpha(if (hidden) 0f else 1f)
                 .setDuration(if (hidden) 300 else 420)
                 .setInterpolator(DecelerateInterpolator(1.6f))
                 .withEndAction { if (navHidden) v.visibility = View.INVISIBLE }
                 .start()
+        }
+        exportFabRef?.let { fab ->
+            fab.visibility = View.VISIBLE
+            fab.pivotX = fab.width.toFloat(); fab.pivotY = fab.height.toFloat()
+            fab.animate().cancel()
+            fab.animate().scaleX(if (hidden) 0.78f else 1f).scaleY(if (hidden) 0.78f else 1f)
+                .alpha(1f).translationY(0f)
+                .setDuration(320).setInterpolator(DecelerateInterpolator(1.6f)).start()
+        }
+        if (hidden && !uxSeen("nav_hide_hint")) {
+            uxMarkSeen("nav_hide_hint")
+            val root = rootRef ?: return
+            navHintTv?.let { root.removeView(it) }
+            val hint = tv("点按屏幕恢复导航", 13f, true).apply {
+                gravity = Gravity.CENTER
+                background = glass(if (dark) Color.rgb(44, 44, 48) else Color.WHITE, 20, 235)
+                setPadding(dp(18), dp(10), dp(18), dp(10))
+                layoutParams = FrameLayout.LayoutParams(-2, -2,
+                    Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+                    .apply { bottomMargin = dp(28) + insetBottomPx }
+                alpha = 0f; translationY = dp(12).toFloat()
+            }
+            navHintTv = hint; root.addView(hint)
+            hint.animate().alpha(1f).translationY(0f).setDuration(320)
+                .setInterpolator(OvershootInterpolator(0.7f)).start()
+            hint.postDelayed({
+                hint.animate().alpha(0f).translationY(dp(8).toFloat()).setDuration(300)
+                    .withEndAction { root.removeView(hint); if (navHintTv === hint) navHintTv = null }
+                    .start()
+            }, 2800)
+        }
+    }
+    // 关键状态胶囊：生成中/失败/已生成上浮预览下缘，status 小字保留作日志
+    private var capsuleBox: LinearLayout? = null
+    private var capsuleTv: TextView? = null
+    private var capsuleRetryBtn: TextView? = null
+    private var capsuleRetryAction: (() -> Unit)? = null
+    private val capsuleHide = Runnable {
+        capsuleBox?.animate()?.alpha(0f)?.translationY(dp(8).toFloat())?.setDuration(280)
+            ?.withEndAction { capsuleBox?.visibility = View.GONE }?.start()
+    }
+    private fun showCapsule(text: String, retry: (() -> Unit)? = null, sticky: Boolean = false) {
+        runOnUiThread {
+            if (tab != 0) return@runOnUiThread
+            val root = rootRef ?: return@runOnUiThread
+            var box = capsuleBox
+            if (box == null || box.parent !== root) {
+                box = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    background = glass(if (dark) Color.rgb(44, 44, 48) else Color.WHITE, 22, 240)
+                    setPadding(dp(18), dp(10), dp(10), dp(10))
+                    layoutParams = FrameLayout.LayoutParams(-2, -2,
+                        Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+                        .apply { bottomMargin = dp(168) + insetBottomPx }
+                    elevation = dp(4).toFloat()
+                }
+                capsuleTv = tv("", 13.5f, true).apply { maxLines = 2 }
+                capsuleRetryBtn = tv("重试", 13.5f, true).apply {
+                    background = inset(16); setPadding(dp(14), dp(7), dp(14), dp(7))
+                    layoutParams = LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(12) }
+                    setOnClickListener { haptic(); capsuleRetryAction?.invoke() }
+                }
+                box.addView(capsuleTv); box.addView(capsuleRetryBtn)
+                capsuleBox = box; root.addView(box)
+            }
+            capsuleTv?.text = text
+            capsuleRetryAction = retry
+            capsuleRetryBtn?.visibility = if (retry != null) View.VISIBLE else View.GONE
+            handler.removeCallbacks(capsuleHide)
+            box.visibility = View.VISIBLE
+            box.animate().cancel()
+            box.alpha = 0f; box.translationY = dp(10).toFloat()
+            box.animate().alpha(1f).translationY(0f).setDuration(320)
+                .setInterpolator(OvershootInterpolator(0.7f)).start()
+            if (!sticky) handler.postDelayed(capsuleHide, 3600)
         }
     }
     private fun attachNavAutoHide(sv: ScrollView) {
@@ -824,6 +907,19 @@ class MainActivity : Activity() {
             Triple("波", "波形舞台", 27), Triple("星", "圆点星云", 28),
             Triple("镜", "镜像剧场", 29), Triple("极", "极光幕", 30),
             Triple("拍", "拍立得", 31), Triple("频", "电台调频", 32), Triple("夜", "深蓝夜幕", 34), Triple("海", "夜海 dB", 35), Triple("紫", "紫夜卡片", 36)),
+        "播放器" to listOf(
+            Triple("流", "流体歌词", 44), Triple("F", "Retro Fit", 52),
+            Triple("▭", "Retro Flat", 53), Triple("◐", "Retro Adaptive", 54),
+            Triple("·", "Retro Tiny", 55), Triple("⌒", "Retro Peek", 56),
+            Triple("∿", "波形脊柱", 60), Triple("潮", "潮汐播放器", 61),
+            Triple("▦", "桌面窗口", 62)),
+        "舞台" to listOf(
+            Triple("✓", "已发送", 45), Triple("瑞", "瑞士拼贴", 46),
+            Triple("暗", "暗房显影", 47), Triple("豆", "拼豆工坊", 48)),
+        "文本世界" to listOf(
+            Triple("报", "报纸", 49), Triple("票", "小票", 50), Triple("备", "备忘录2", 51)),
+        "环形频谱" to listOf(
+            Triple("∴", "点阵环", 57), Triple("线", "线条环", 58), Triple("柱", "环柱", 59)),
         "Shader" to listOf(
             Triple("环", "环形脉冲舞台", 38), Triple("故", "故障切片", 39),
             Triple("雨", "暴雨夜", 40), Triple("闪", "节拍闪光", 41),
@@ -1608,6 +1704,35 @@ class MainActivity : Activity() {
             })
         }
         head.addView(tv(name, 20f, true).apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f) })
+        // 首次未读小圆点：版式/对齐默认折叠，新手展开过一次即消失
+        val dotView = if ((key == "s3" || key == "s2") && !uxSeen("section_seen_$key")) {
+            View(this).apply {
+                background = glass(accent, 4)
+                layoutParams = LinearLayout.LayoutParams(dp(8), dp(8)).apply { rightMargin = dp(8) }
+            }.also { head.addView(it) }
+        } else null
+        if (key == "s3") {
+            // 「改片头」直达：展开版式并滚动到片头设置入口，不用展开后慢慢找
+            head.addView(tv("改片头", 13f, true).apply {
+                background = inset(16); setPadding(dp(14), dp(7), dp(14), dp(7))
+                layoutParams = LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(8) }
+                contentDescription = "改片头文字，直达片头设置"
+                setOnClickListener {
+                    haptic()
+                    if ("s3" in collapsed) head.performClick()
+                    handler.postDelayed({
+                        val target = introEntryView ?: return@postDelayed
+                        val loc = IntArray(2); target.getLocationOnScreen(loc)
+                        val svLoc = IntArray(2); scrollView?.getLocationOnScreen(svLoc)
+                        val dy = loc[1] - svLoc[1] - (previewBottomPx()?.let { it - svLoc[1] } ?: dp(120)) - dp(16)
+                        scrollView?.smoothScrollBy(0, dy)
+                        target.alpha = 0.35f
+                        target.animate().alpha(1f).setDuration(520)
+                            .setInterpolator(DecelerateInterpolator(1.6f)).start()
+                    }, 420)
+                }
+            })
+        }
         if (summary.isNotEmpty()) {
             val summaryTv = tv(summary, 12.5f, a = 150).apply {
                 maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
@@ -1631,6 +1756,11 @@ class MainActivity : Activity() {
             Haptics.selection(this)
             val opening = key in collapsed
             if (opening) {
+                if (dotView != null) {
+                    uxMarkSeen("section_seen_$key")
+                    dotView.animate().scaleX(0f).scaleY(0f).alpha(0f).setDuration(260)
+                        .withEndAction { dotView.visibility = View.GONE }.start()
+                }
                 collapsed.remove(key)
                 // Accordion (settings toggle): opening one major section closes the others.
                 if (accordionExclusive) for (other in listOf("s1", "s2", "s3", "s4")) if (other != key && other !in collapsed) {
@@ -1678,6 +1808,13 @@ class MainActivity : Activity() {
         parent.addView(c)
     }
     private fun status(s: String) { runOnUiThread {
+        // 关键状态同步上浮胶囊（失败带重试），status 行保留完整日志
+        when {
+            s.contains("失败") -> showCapsule(s.take(60), capsuleRetryAction, sticky = true)
+            s.contains("生成中") || s.contains("搜索中") || s.contains("下载中") ||
+                s.contains("对齐中") -> showCapsule(s.take(40))
+            s.startsWith("已生成") || s.startsWith("命中") -> showCapsule(s.take(48))
+        }
         if (!::statusTv.isInitialized || statusTv.text.toString() == s) return@runOnUiThread
         statusTv.animate().cancel()
         statusTv.alpha = 0.25f; statusTv.translationY = dp(4).toFloat()
@@ -2382,6 +2519,36 @@ class MainActivity : Activity() {
     private var pvDownX = 0f; private var pvDownY = 0f; private var pvDownMs = 0L
     private var pvDragging = false; private var pvLastY = 0f; private var pvLastMs = 0L
     private var pvVelY = 0f
+    private var gestureHintIdx = 0
+    private fun refreshGestureHint() {
+        val hint = gestureHintTv ?: return
+        val items = listOf(
+            "gesture_tap" to "点按：播放 / 暂停",
+            "gesture_drag" to "下拖：全屏预览",
+            "gesture_long" to "长按或点 ⋯：预览菜单"
+        ).filter { !uxSeen(it.first) }
+        if (items.isEmpty()) {
+            hint.animate().alpha(0f).setDuration(260)
+                .withEndAction { hint.visibility = View.GONE }.start()
+            return
+        }
+        val item = items[gestureHintIdx % items.size]
+        hint.text = item.second
+        if (hint.visibility != View.VISIBLE) {
+            hint.visibility = View.VISIBLE; hint.alpha = 0f; hint.translationY = dp(8).toFloat()
+            hint.animate().alpha(1f).translationY(0f).setDuration(320)
+                .setInterpolator(OvershootInterpolator(0.7f)).start()
+        }
+        handler.postDelayed({
+            if (gestureHintTv === hint && hint.visibility == View.VISIBLE) {
+                gestureHintIdx++
+                hint.animate().alpha(0f).setDuration(220).withEndAction {
+                    if (hint.visibility == View.VISIBLE) { refreshGestureHint()
+                        hint.animate().alpha(1f).setDuration(280).start() }
+                }.start()
+            }
+        }, 3000)
+    }
     private fun onPreviewTouch(v: View, ev: MotionEvent): Boolean {
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -2394,6 +2561,7 @@ class MainActivity : Activity() {
                 val dy = ev.rawY - pvDownY; val dx = ev.rawX - pvDownX
                 if (!pvDragging && abs(dy) > dp(18) && abs(dy) > abs(dx) * 1.4f) {
                     pvDragging = true
+                    if (!uxSeen("gesture_drag")) { uxMarkSeen("gesture_drag"); refreshGestureHint() }
                     v.parent?.requestDisallowInterceptTouchEvent(true)
                     ensurePreviewOverlay()
                 }
@@ -2416,6 +2584,7 @@ class MainActivity : Activity() {
                     animatePreviewExpand(if (commit && ev.actionMasked == MotionEvent.ACTION_UP) 1f else 0f)
                 } else if (ev.actionMasked == MotionEvent.ACTION_UP &&
                     SystemClock.uptimeMillis() - pvDownMs < 450) {
+                    if (!uxSeen("gesture_tap")) { uxMarkSeen("gesture_tap"); refreshGestureHint() }
                     Haptics.click(this); togglePlay(); showPreviewProgress()
                 }
                 return true
@@ -2544,6 +2713,10 @@ class MainActivity : Activity() {
             layoutParams = FrameLayout.LayoutParams(dp(248), -2,
                 Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(104) + insetBottomPx }
         }
+        uxMarkSeen("gesture_long"); refreshGestureHint()
+        card.addView(tv("模板：${templateName()}", 13f, true, 160).apply {
+            setPadding(dp(16), dp(10), dp(16), dp(2))
+        })
         fun item(label: String, act: () -> Unit) {
             card.addView(tv(label, 15f, true).apply {
                 setPadding(dp(16), dp(13), dp(16), dp(13))
@@ -2723,6 +2896,26 @@ class MainActivity : Activity() {
             wrap.addView(previewProgress, FrameLayout.LayoutParams(-1, dp(28)).apply {
                 gravity = Gravity.BOTTOM; leftMargin = dp(8); rightMargin = dp(8); bottomMargin = dp(6)
             })
+            // ⋯ 兜底按钮：点按等同长按开玻璃菜单，不会长按也能进
+            wrap.addView(tv("⋯", 20f, true).apply {
+                gravity = Gravity.CENTER
+                background = glass(if (dark) Color.rgb(44, 44, 48) else Color.WHITE, 18, 215)
+                contentDescription = "预览菜单"
+                layoutParams = FrameLayout.LayoutParams(dp(40), dp(40),
+                    Gravity.TOP or Gravity.END).apply { topMargin = dp(10); rightMargin = dp(10) }
+                pressAnim(this)
+                setOnClickListener { haptic(); uxMarkSeen("gesture_long"); refreshGestureHint(); showGlassMenu() }
+            })
+            // 首次手势轮换提示：做过对应手势即停该项，全部做过永久消失
+            gestureHintTv = tv("", 12.5f, true).apply {
+                gravity = Gravity.CENTER
+                background = glass(if (dark) Color.rgb(36, 36, 36) else Color.WHITE, 18, 215)
+                setPadding(dp(16), dp(8), dp(16), dp(8))
+                layoutParams = FrameLayout.LayoutParams(-2, -2,
+                    Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(42) }
+                visibility = View.GONE
+            }
+            wrap.addView(gestureHintTv)
             if (previewSticky) {
                 // Floating overlay pinned below the status bar. The gaps
                 // around the video (sides/top/bottom) are transparent:
@@ -2744,6 +2937,7 @@ class MainActivity : Activity() {
             }
             content.setPadding(dp(16), stickyTopPad, dp(16), dp(188)) // clear nav + thumb export button
             playBtn = null; timeTv = null; previewWave = null
+            wrap.post { refreshGestureHint() }
             if (song.title.isNotEmpty()) wrap.post { showPreviewProgress() }
         } else {
             preview = null; previewWrap = null; previewProgress = null
@@ -2801,8 +2995,12 @@ class MainActivity : Activity() {
             exportFabRef = exportFab
             root.addView(exportFab)
             if (navHidden) {
-                exportFab.alpha = 0f; exportFab.translationY = dp(110).toFloat()
-                exportFab.visibility = View.INVISIBLE
+                // 底栏隐藏时导出小药丸常驻（收缩态），不随底栏消失
+                exportFab.post {
+                    exportFab.pivotX = exportFab.width.toFloat()
+                    exportFab.pivotY = exportFab.height.toFloat()
+                    exportFab.scaleX = 0.78f; exportFab.scaleY = 0.78f
+                }
             } else {
                 exportFab.alpha = 0f; exportFab.translationY = dp(16).toFloat()
                 exportFab.animate().alpha(1f).translationY(0f).setDuration(340)
@@ -2861,20 +3059,8 @@ class MainActivity : Activity() {
 
     private fun tabGenerate(aiMv: Boolean) {
         section(content, "s1", "歌曲", if (song.title.isEmpty()) "未生成" else song.title) { c ->
-            // 搜索排在生成上面：先搜歌下载载入，链接生成在下方
-            c.addView(fieldLabel("搜索下载"))
-            musicBody(c)
-            c.addView(fieldLabel("链接生成"))
-            c.addView(tv("支持网易云 QQ Spotify Apple YouTube", 12.5f, a = 160))
-            val (linkWrap, linkEt) = clearableInput("", linkText) { linkText = "" }
-            linkEt.addTextChangedListener(object : android.text.TextWatcher {
-                override fun beforeTextChanged(c: CharSequence?, a: Int, b: Int, d: Int) {}
-                override fun onTextChanged(c: CharSequence?, a: Int, b: Int, d: Int) {
-                    linkText = c?.toString() ?: ""
-                }
-                override fun afterTextChanged(e: android.text.Editable?) {}
-            })
-            c.addView(linkWrap)
+            // 单输入框合并（军团产出方案整合）：歌名/歌手/链接/口令一个框，
+            // 芯片显示识别模式可点切换纠正，主按钮随模式变形。
             fun applySong(s: Song) {
                 song = s; style = style.copy(footageImages = emptyList(), footageCredits = emptyList())
                 resetTrim()
@@ -2886,94 +3072,7 @@ class MainActivity : Activity() {
                 buildUi()
                 reattachDownloadedAudio(s)
             }
-            c.addView(btn("♪  生成", true) {
-                linkText = linkEt.text.toString().trim()
-                val isLink = linkText.contains("http") || linkText.contains(".com") ||
-                    linkText.contains("163cn.tv") || linkText.contains("youtu.be")
-                status(if (isLink) "生成中…" else "搜索中…")
-                thread {
-                    try {
-                        if (isLink) {
-                            val s = fetchSong(linkText)
-                            runOnUiThread { applySong(s) }
-                        } else {
-                            // Search text: show ALL candidates in a secondary
-                            // scrolling picker (never flat-tiled, never just a few).
-                            val candidates = searchCandidates(linkText)
-                            runOnUiThread {
-                                if (candidates.size <= 1) {
-                                    thread {
-                                        try {
-                                            val s = if (candidates.size == 1)
-                                                songFromCandidate(candidates[0])
-                                                else fetchSong(linkText)
-                                            runOnUiThread { applySong(s) }
-                                        } catch (e: Exception) {
-                                            status("生成失败：${e.message}")
-                                        }
-                                    }
-                                } else {
-                                    var dlg: Dialog? = null
-                                    dlg = showPickerSheet("选择歌曲 · ${candidates.size} 个结果") { box ->
-                                        candidates.forEach { cand ->
-                                            // Row: album thumbnail + title +
-                                            // 歌手1,歌手2_《专辑》
-                                            val row = LinearLayout(this@MainActivity).apply {
-                                                orientation = LinearLayout.HORIZONTAL
-                                                gravity = Gravity.CENTER_VERTICAL
-                                                setPadding(dp(12), dp(8), dp(12), dp(8))
-                                                layoutParams = LinearLayout.LayoutParams(-1, -2)
-                                                    .apply { topMargin = dp(6) }
-                                                background = glass(
-                                                    if (dark) Color.rgb(38, 38, 38)
-                                                    else Color.rgb(240, 240, 242),
-                                                    18, if (dark) 200 else 235)
-                                                contentDescription = cand.title
-                                            }
-                                            val thumb = android.widget.ImageView(this@MainActivity).apply {
-                                                layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
-                                                    .apply { rightMargin = dp(12) }
-                                                scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
-                                                background = inset(10)
-                                            }
-                                            row.addView(thumb)
-                                            if (cand.coverUrl.isNotEmpty()) thread {
-                                                val bmp = loadCover(
-                                                    cand.coverUrl.replace("3000x3000", "200x200"))
-                                                if (bmp != null) runOnUiThread { thumb.setImageBitmap(bmp) }
-                                            }
-                                            val texts = LinearLayout(this@MainActivity).apply {
-                                                orientation = LinearLayout.VERTICAL
-                                                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-                                            }
-                                            texts.addView(tv(cand.title, 15f, true))
-                                            val sub = cand.artist.replace(" & ", ",")
-                                                .replace("、", ",") +
-                                                if (cand.album.isNotBlank()) "_《${cand.album}》" else ""
-                                            texts.addView(tv(sub, 12.5f, a = 160))
-                                            row.addView(texts)
-                                            pressAnim(row)
-                                            row.setOnClickListener {
-                                                dlg?.dismiss()
-                                                status("生成中…")
-                                                thread {
-                                                    try {
-                                                        val s = songFromCandidate(cand)
-                                                        runOnUiThread { applySong(s) }
-                                                    } catch (e: Exception) {
-                                                        status("生成失败：${e.message}")
-                                                    }
-                                                }
-                                            }
-                                            box.addView(row)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    } catch (e: Exception) { Haptics.error(this@MainActivity); status("生成失败：${e.message}") }
-                }
-            })
+            mergedSongInput(c) { s2 -> applySong(s2) }
             if (song.sameNameCandidates.size > 1) sameNameEntry(c)
             if (pcm == null) {
                 c.addView(btn("⤒  上传本地音频") {
@@ -3021,7 +3120,8 @@ class MainActivity : Activity() {
             }
         }
 
-        section(content, "s3", "版式", "") { c ->
+        section(content, "s3", "版式",
+            "${templateName()} · 片头${if (listOf(style.introLabel, style.introTitle, style.introArtist, style.introAlbum, style.introGenre).any { it.isNotBlank() }) "已设" else "未设"}") { c ->
             if (aiMv) {
                 c.addView(fieldLabel("AI 全自动生成"))
                 aiTemplateEntry(c)
@@ -3094,6 +3194,7 @@ class MainActivity : Activity() {
             ))
             // 片头设置收进入口，点开弹 sheet，不再平铺；片头开启后才显示
             c.addView(introEntryBox)
+            introEntryView = introEntryBox
             pickerEntry(introEntryBox, "▣", "片头设置",
                 if (style.showIntroCard) "开 · ${"%.1f".format(style.introCardSec)} 秒" else "关") { valueTv ->
                 var dlg: Dialog? = null
@@ -3149,7 +3250,7 @@ class MainActivity : Activity() {
             c.addView(prog)
         }
 
-        section(content, "s2", "对齐", if (pcm == null) "未上传音频" else "偏移 ${"%.2f".format(offset)}s") { c ->
+        section(content, "s2", "对齐", if (pcm == null) "未上传音频" else "偏移 ${"%.2f".format(offset)}s · ${listOf("tiny", "base", "small")[whisperTier.coerceIn(0, 2)]}") { c ->
             wave = WaveView(this).apply {
                 env = envelope; duration = pcm?.duration ?: song.duration
                 cueTimes = song.cues.map { it.t + offset }; accent = this@MainActivity.accent; fg = textC
@@ -3651,6 +3752,11 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) }
         }
         sheet.addView(etaTv)
+        val stageTv = tv(ExportStage.PREPARE.label, 12f, a = 120).apply {
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) }
+        }
+        sheet.addView(stageTv)
         val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 1000; progressTintList = ColorStateList.valueOf(accent)
             progressBackgroundTintList = ColorStateList.valueOf(alpha(textC, 36))
@@ -3674,15 +3780,50 @@ class MainActivity : Activity() {
         sheet.layoutParams = FrameLayout.LayoutParams(-1, -2).apply {
             leftMargin = dp(16); rightMargin = dp(16)
         }
+        val cancelBtnRef = arrayOfNulls<View>(1)
         val cancelBtn = btn("取消") {
-            cancelled.set(true); Haptics.thud(this); etaTv.text = "正在取消…"
+            // 二次确认原地展开：不遮全屏，工程设置保留
+            Haptics.thud(this)
+            actionRow.removeAllViews()
+            val confirmTv = tv("取消本次导出？已生成的临时文件将删除，工程设置保留。", 13f, a = 170)
+            actionRow.addView(confirmTv.apply {
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1.6f)
+            })
+            actionRow.addView(btn("继续导出", true) {
+                actionRow.removeAllViews(); actionRow.addView(cancelBtnRef[0]!!)
+            }.apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f) })
+            actionRow.addView(btn("取消导出") {
+                cancelled.set(true); etaTv.text = "正在取消…"
+                actionRow.removeAllViews()
+                actionRow.addView(tv("正在取消…", 13f, a = 150))
+            }.apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f) })
+            actionRow.alpha = 0f
+            actionRow.animate().alpha(1f).setDuration(220)
+                .setInterpolator(DecelerateInterpolator(1.6f)).start()
         }
+        cancelBtnRef[0] = cancelBtn
         actionRow.addView(cancelBtn)
         dialog.show()
         sheet.alpha = 0f; sheet.translationY = dp(64).toFloat()
         sheet.animate().alpha(1f).translationY(0f).setDuration(340)
             .setInterpolator(OvershootInterpolator(0.55f)).start()
         val startedAt = SystemClock.elapsedRealtime()
+        // 磁盘预检：不够先说清，不让用户白等几分钟
+        val estBytes = ((res * 16L / 9) * res * fps * 0.12 / 8 *
+            trimRangeNow().duration).toLong()
+        exportDiskWarning(cacheDir, estBytes)?.let { warn ->
+            etaTv.text = warn
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+                android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            try { requestPermissions(
+                arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 4201) }
+            catch (_: Exception) { }
+        }
+        ExportService.update(this, "导出《${song.title}》", ExportStage.PREPARE, 0f)
+        var lastStage = ExportStage.PREPARE
+        var lastNotifPct = -1
         thread {
             try {
                 val (w, h) = when (style.aspect) {
@@ -3724,20 +3865,47 @@ class MainActivity : Activity() {
                     { cancelled.get() }, audioSource, thermal,
                     loudnessTier = loudnessTier,
                     features = (audioFeatures ?: pcm?.let { try { it.features() } catch (_: Exception) { null } })
-                        ?.slice(start)) { prog ->
+                        ?.slice(start),
+                    stageProgress = { stage ->
+                        runOnUiThread {
+                            if (stage != lastStage) {
+                                lastStage = stage
+                                // 阶段文案交叉淡化，不跳变布局
+                                stageTv.animate().alpha(0f).setDuration(120)
+                                    .withEndAction {
+                                        stageTv.text = stage.label
+                                        stageTv.animate().alpha(1f).setDuration(160)
+                                            .setInterpolator(DecelerateInterpolator(1.6f)).start()
+                                    }.start()
+                            }
+                        }
+                    }) { prog ->
                     runOnUiThread {
                         ring.setProgress(prog)
                         pctTv.text = "${(prog * 100).toInt()}%"
                         bar.progress = (prog * 1000).toInt()
                         val elapsed = (SystemClock.elapsedRealtime() - startedAt) / 1000.0
-                        etaTv.text = if (prog > 0.03f) {
-                            val remain = (elapsed / prog - elapsed).coerceAtLeast(0.0)
-                            "还剩约 ${remain.toInt()} 秒"
-                        } else "正在生成…"
+                        etaTv.text = when {
+                            lastStage == ExportStage.MUX -> "即将完成"
+                            prog > 0.03f -> {
+                                val remain = (elapsed / prog - elapsed).coerceAtLeast(0.0)
+                                "还剩约 ${remain.toInt()} 秒"
+                            }
+                            else -> "正在生成…"
+                        }
+                        val pct = (prog * 100).toInt()
+                        if (pct != lastNotifPct) {
+                            lastNotifPct = pct
+                            ExportService.update(this@MainActivity,
+                                "导出《${song.title}》", lastStage, prog)
+                        }
                     }
                 }
                 } finally { try { srcFd?.close() } catch (_: Exception) { } }
+                runOnUiThread { stageTv.text = ExportStage.SAVE.label }
+                ExportService.update(this, "导出《${song.title}》", ExportStage.SAVE, 0.99f)
                 val uri = saveToDownloads(tmp, "${song.title.ifEmpty { "hands-db" }}.mp4", "video/mp4")
+                    ?: throw java.io.IOException("保存到下载目录失败，可能是存储空间不足")
                 runOnUiThread {
                     Haptics.success(this); status("已保存到下载")
                     ring.setProgress(1f); pctTv.text = "✓"; pctTv.textSize = 32f; bar.progress = 1000
@@ -3747,7 +3915,17 @@ class MainActivity : Activity() {
                     ringWrap.animate().scaleX(1f).scaleY(1f).setDuration(560)
                         .setInterpolator(OvershootInterpolator(1.4f)).start() // peak moment
                     actionRow.removeAllViews()
-                    if (uri != null) actionRow.addView(btn("分享", true) {
+                    stageTv.text = ExportStage.DONE.label
+                    ExportService.finish(this@MainActivity, "《${song.title}》")
+                    if (uri != null) actionRow.addView(btn("预览", true) {
+                        try {
+                            startActivity(Intent(Intent.ACTION_VIEW).apply {
+                                setDataAndType(uri, "video/mp4")
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            })
+                        } catch (_: Exception) { status("没有可用的播放器，视频已在「下载」里") }
+                    }.apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { topMargin = dp(10); rightMargin = dp(8) } })
+                    if (uri != null) actionRow.addView(btn("分享") {
                         val share = Intent(Intent.ACTION_SEND).apply {
                             type = "video/mp4"; putExtra(Intent.EXTRA_STREAM, uri)
                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -3759,13 +3937,27 @@ class MainActivity : Activity() {
                     })
                 }
             } catch (e: java.util.concurrent.CancellationException) {
-                runOnUiThread { status("已取消导出"); dialog.dismiss() }
+                ExportService.stop(this@MainActivity)
+                try { File(cacheDir, "handsdb.mp4").delete() } catch (_: Exception) { }
+                runOnUiThread { status("已取消导出，工程设置保留"); dialog.dismiss() }
             } catch (e: Exception) {
+                ExportService.stop(this@MainActivity)
+                try { File(cacheDir, "handsdb.mp4").delete() } catch (_: Exception) { }
                 runOnUiThread {
-                    Haptics.error(this@MainActivity); status("导出失败：${e.message}")
-                    etaTv.text = "导出失败：${e.message}"
+                    Haptics.error(this@MainActivity)
+                    val human = humanExportError(e)
+                    status("导出失败")
+                    etaTv.text = human
+                    stageTv.text = "将重新开始导出"
                     actionRow.removeAllViews()
-                    actionRow.addView(btn("关闭") { dialog.dismiss() })
+                    actionRow.addView(btn("重试", true) {
+                        dialog.dismiss(); exportVideo()
+                    }.apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) } })
+                    actionRow.addView(btn("关闭") { dialog.dismiss() }
+                        .apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f) })
+                    actionRow.alpha = 0f
+                    actionRow.animate().alpha(1f).setDuration(220)
+                        .setInterpolator(DecelerateInterpolator(1.6f)).start()
                 }
             }
         }
@@ -4172,6 +4364,7 @@ class MainActivity : Activity() {
     private fun commRequireAccount(): Boolean {
         if (comm.loggedIn) return true
         Haptics.error(this)
+        commAccountExpanded = true; commFillAccount?.invoke()
         status("先在社区顶部注册/登录账号（只要用户名+密码）")
         scrollView?.post { scrollView?.smoothScrollTo(0, 0) }
         return false
@@ -4426,7 +4619,7 @@ class MainActivity : Activity() {
                 col.addView(tv("社区账号 · ☁ 已同步", 12f, a = 140))
                 row.addView(col)
                 row.addView(smallBtn("退出登录") {
-                    comm.logout(); Haptics.toggleOff(this)
+                    comm.logout(); commAccountExpanded = false; Haptics.toggleOff(this)
                     status("已退出社区账号"); fillAccount()
                 }.apply { layoutParams = LinearLayout.LayoutParams(-2, -2) })
                 accountBox.addView(row)
@@ -4448,6 +4641,19 @@ class MainActivity : Activity() {
                     12f, a = 140).apply {
                     layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) }
                 })
+            } else if (!commAccountExpanded) {
+                // 未登录先浏览：账号卡压成一行横条，点横条或发言才展开表单
+                val bar = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) }
+                }
+                bar.addView(tv("登录后可发言 / 同步", 14f, true).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                })
+                bar.addView(smallBtn("注册登录") {
+                    commAccountExpanded = true; fillAccount()
+                }.apply { layoutParams = LinearLayout.LayoutParams(-2, -2) })
+                accountBox.addView(bar)
             } else {
                 accountBox.addView(fieldLabel("社区账号 · 只要用户名 + 密码"))
                 val userEt = input("用户名（2–16 个字）", comm.accountUsername)
@@ -6358,6 +6564,9 @@ class MainActivity : Activity() {
     private var mdlMsgTv: TextView? = null
     private var mdlResultBox: LinearLayout? = null
     private var mdlSrcBtn: Button? = null             // 音源 ↓ 下拉按钮
+    private var mdlSrcNoteTv: TextView? = null
+    private var songInputLocked: SongInputMode? = null
+    private var songInputVerdict = SongInputVerdict(SongInputMode.KEYWORD)
     private var mdlResultScroll: ScrollView? = null   // 结果区固定视高，内部滚，不把整页顶长
     private var mdlSrc = "all"                        // 当前选中的音源：all / netease / tencent / …
     private val mdlCovCache = HashMap<String, Bitmap>()   // 搜索结果封面缓存
@@ -6384,31 +6593,224 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun musicBody(c: LinearLayout) {
-        val et = input("歌名 歌手", mdlQuery)
+
+    /**
+     * 单输入框合并（军团联合产出方案整合）：歌名/歌手/链接/口令一个框。
+     * 芯片显示识别模式、点按强制切换纠正；主按钮随模式原地变形；
+     * 粘贴只识别不自动执行；音源下拉链接态置灰不位移；历史分栏回填。
+     * 识别规则见 SongInput.kt（审稿裁决版，禁止域名后缀泛匹配）。
+     */
+    private fun mergedSongInput(c: LinearLayout, applySong: (Song) -> Unit) {
+        c.addView(fieldLabel("搜歌 / 粘链接"))
+        val initial = linkText.ifEmpty { mdlQuery }
+        val (wrap, et) = clearableInput("歌名 / 歌手 / 音乐链接 / 分享口令", initial) {
+            linkText = ""; mdlQuery = ""; songInputLocked = null
+        }
+        et.setPadding(dp(20), dp(16), dp(150), dp(16))
         et.imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+        // 模式芯片（框内右侧，清除按钮左侧）
+        val chip = tv("关键词", 13f, true).apply {
+            gravity = Gravity.CENTER
+            layoutParams = FrameLayout.LayoutParams(-2, dp(36),
+                Gravity.END or Gravity.CENTER_VERTICAL).apply { rightMargin = dp(50) }
+            setPadding(dp(14), 0, dp(14), 0)
+            contentDescription = "输入模式，点按切换"
+            pressAnim(this)
+        }
+        wrap.addView(chip)
+        c.addView(wrap)
+        c.addView(tv("支持网易云 · QQ · Spotify · Apple · YouTube", 12.5f, a = 160).apply {
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) }
+        })
+        val hintTv = tv("", 12.5f, a = 160).apply {
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) }
+            visibility = View.GONE
+        }
+        c.addView(hintTv)
+        // 历史浮层（聚焦且空输入时原地展开，分最近搜索/最近链接）
+        val histBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; visibility = View.GONE
+            background = inset(18); setPadding(dp(16), dp(10), dp(16), dp(10))
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
+        }
+        c.addView(histBox)
+        lateinit var paintMode: () -> Unit
+        lateinit var runAction: () -> Unit
+        val mainBtn = btn("⌕  搜索候选", true) { runAction() }
+        fun saveHistory(mode: SongInputMode, text: String) {
+            val key = if (mode == SongInputMode.KEYWORD) "hist_search" else "hist_link"
+            val old = uxPrefs().getString(key, "")!!.split("\n").filter { it.isNotBlank() }
+            val next = (listOf(text) + old.filter { it != text }).take(6)
+            uxPrefs().edit().putString(key, next.joinToString("\n")).apply()
+        }
+        fun fillHistory() {
+            histBox.removeAllViews()
+            var any = false
+            for ((title, key, mode) in listOf(
+                Triple("最近搜索", "hist_search", SongInputMode.KEYWORD),
+                Triple("最近链接", "hist_link", SongInputMode.LINK))) {
+                val items = uxPrefs().getString(key, "")!!.split("\n").filter { it.isNotBlank() }
+                if (items.isEmpty()) continue
+                any = true
+                histBox.addView(tv(title, 12f, true, 150).apply {
+                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) }
+                })
+                for (item in items) {
+                    val row = LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                        layoutParams = LinearLayout.LayoutParams(-1, -2)
+                    }
+                    row.addView(tv(item, 14f).apply {
+                        maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+                        layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                        setPadding(0, dp(9), 0, dp(9))
+                        setOnClickListener {
+                            haptic(); songInputLocked = mode
+                            et.setText(item); et.setSelection(item.length)
+                            histBox.visibility = View.GONE; paintMode()
+                        }
+                    })
+                    row.addView(tv("✕", 13f, true, 150).apply {
+                        setPadding(dp(12), dp(9), dp(4), dp(9))
+                        contentDescription = "删除这条历史"
+                        setOnClickListener {
+                            val rest = items.filter { it != item }
+                            uxPrefs().edit().putString(key, rest.joinToString("\n")).apply()
+                            fillHistory()
+                        }
+                    })
+                    histBox.addView(row)
+                }
+            }
+            if (any) histBox.addView(tv("清空历史", 12.5f, true, 150).apply {
+                setPadding(0, dp(10), 0, dp(6))
+                setOnClickListener {
+                    uxPrefs().edit().remove("hist_search").remove("hist_link").apply()
+                    histBox.visibility = View.GONE
+                }
+            })
+            histBox.visibility = if (any && et.isFocused && et.text.isEmpty()) View.VISIBLE else View.GONE
+            if (histBox.visibility == View.VISIBLE) {
+                histBox.alpha = 0f; histBox.translationY = dp(8).toFloat()
+                histBox.animate().alpha(1f).translationY(0f).setDuration(300)
+                    .setInterpolator(OvershootInterpolator(0.7f)).start()
+            }
+        }
+        paintMode = {
+            val v = SongInputClassifier.classify(et.text.toString(), songInputLocked)
+            songInputVerdict = v
+            val (label, darkChip) = when (v.mode) {
+                SongInputMode.KEYWORD -> (if (v.hasLinkHint) "含链接?" else "关键词") to false
+                SongInputMode.LINK -> (if (v.extractedUrl != null &&
+                    et.text.toString().trim() != v.extractedUrl) "链接·已提取" else "链接") to true
+                SongInputMode.CODE -> "口令" to true
+            }
+            if (chip.text.toString() != label) {
+                chip.animate().cancel()
+                chip.scaleX = 0.86f; chip.scaleY = 0.86f
+                chip.animate().scaleX(1f).scaleY(1f).setDuration(300)
+                    .setInterpolator(OvershootInterpolator(1.2f)).start()
+            }
+            chip.text = label
+            chip.background = if (darkChip) glass(accent, 18) else inset(18)
+            chip.setTextColor(if (darkChip) ColorLib.onColor(accent) else textC)
+            val btnLabel = if (v.mode == SongInputMode.KEYWORD) "⌕  搜索候选" else "♪  解析并生成"
+            if (mainBtn.text.toString() != btnLabel) {
+                mainBtn.animate().cancel(); mainBtn.alpha = 0.35f
+                mainBtn.text = btnLabel
+                mainBtn.animate().alpha(1f).setDuration(240)
+                    .setInterpolator(DecelerateInterpolator(1.6f)).start()
+            }
+            hintTv.visibility = if (v.hasLinkHint && v.mode == SongInputMode.KEYWORD) View.VISIBLE else View.GONE
+            if (hintTv.visibility == View.VISIBLE)
+                hintTv.text = "检测到链接但不是支持的音乐平台，点芯片可强制按链接解析"
+            // 音源下拉：仅关键词生效，链接/口令态置灰禁用不位移
+            val srcOn = v.mode == SongInputMode.KEYWORD
+            mdlSrcBtn?.let { b ->
+                b.isEnabled = srcOn
+                b.animate().alpha(if (srcOn) 1f else 0.4f).setDuration(260).start()
+            }
+            mdlSrcNoteTv?.visibility = if (srcOn) View.GONE else View.VISIBLE
+        }
+        runAction = {
+            val text = et.text.toString().trim()
+            if (text.isEmpty()) { status("先输入歌名、歌手或粘贴链接") }
+            else {
+            paintMode()
+            val v = songInputVerdict
+            linkText = text
+            capsuleRetryAction = { runAction() }
+            when (v.mode) {
+                SongInputMode.KEYWORD -> {
+                    if (v.hasLinkHint) {
+                        status("含链接但非支持平台：点芯片切到链接，或改搜歌名")
+                        showCapsule("含链接 · 点芯片按链接解析", { songInputLocked = SongInputMode.LINK; paintMode(); runAction() }, sticky = true)
+                    } else {
+                        saveHistory(v.mode, text); mdlDoSearch(text)
+                    }
+                }
+                else -> {
+                    saveHistory(v.mode, text)
+                    status("生成中…")
+                    val input = v.extractedUrl ?: text
+                    thread {
+                        try {
+                            val s = fetchSong(input)
+                            runOnUiThread { applySong(s) }
+                        } catch (e: Exception) {
+                            Haptics.error(this@MainActivity)
+                            status("生成失败：${e.message}")
+                            showCapsule("生成失败 · 可按关键词搜索",
+                                { songInputLocked = SongInputMode.KEYWORD; paintMode(); mdlDoSearch(text) },
+                                sticky = true)
+                        }
+                    }
+                }
+            }
+            }
+        }
+        chip.setOnClickListener {
+            haptic()
+            // 一键纠正：关键词→链接→口令→关键词，手动锁定
+            songInputLocked = when (songInputVerdict.mode) {
+                SongInputMode.KEYWORD -> SongInputMode.LINK
+                SongInputMode.LINK -> SongInputMode.CODE
+                SongInputMode.CODE -> SongInputMode.KEYWORD
+            }
+            paintMode()
+        }
+        var debounce: Runnable? = null
+        et.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(c: CharSequence?, a: Int, b: Int, d: Int) {}
+            override fun onTextChanged(c: CharSequence?, a: Int, b: Int, d: Int) {
+                val t = c?.toString() ?: ""
+                linkText = t
+                if (t.isEmpty()) { songInputLocked = null; fillHistory() }
+                else histBox.visibility = View.GONE
+                // 粘贴（一次插入较长文本）解除锁定并立即识别，只切模式不执行
+                if (d > 12) { songInputLocked = null; paintMode(); return }
+                debounce?.let { handler.removeCallbacks(it) }
+                debounce = Runnable { paintMode() }
+                handler.postDelayed(debounce!!, 400)
+            }
+            override fun afterTextChanged(e: android.text.Editable?) {}
+        })
+        et.setOnFocusChangeListener { _, has ->
+            if (has && et.text.isEmpty()) fillHistory() else if (!has) histBox.visibility = View.GONE
+        }
         et.setOnEditorActionListener { _, actionId, _ ->
             val go = actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
-            if (go) mdlDoSearch(et.text.toString())
+            if (go) runAction()
             go
         }
-        // 歌名框右侧放大镜点按搜索（接口/账号/Spotify 已进设置→搜索设置）
-        val searchWrap = FrameLayout(this)
-        et.setPadding(dp(20), dp(16), dp(64), dp(16))
-        et.layoutParams = FrameLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
-        searchWrap.addView(et)
-        searchWrap.addView(tv("⌕", 26f, true).apply {
-            gravity = Gravity.CENTER; background = inset(20)
-            contentDescription = "搜索"
-            layoutParams = FrameLayout.LayoutParams(dp(48), dp(48),
-                Gravity.END or Gravity.CENTER_VERTICAL).apply {
-                rightMargin = dp(6); topMargin = dp(8)
-            }
-            pressAnim(this)
-            setOnClickListener { haptic(); mdlDoSearch(et.text.toString()) }
-        })
-        c.addView(searchWrap)
+        c.addView(mainBtn)
+        musicResultsBody(c)
+        paintMode()
+    }
 
+    // 搜索结果区（音源下拉/结果列表/下载队列）：单输入框合并后由
+    // mergedSongInput 在输入框下方调用，逻辑不变。
+    private fun musicResultsBody(c: LinearLayout) {
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         // 音源集成：↓ 按钮点开音源列表 sheet，不再平铺 chips
         val srcBtn = smallBtn("音源 · 全部 ↓") { showSourceSheet() }
@@ -6419,6 +6821,11 @@ class MainActivity : Activity() {
             mdlMsg = ""; mdlFillChips(); mdlFillResults(); mdlFillMsg()
         })
         c.addView(row)
+        mdlSrcNoteTv = tv("链接按原平台解析", 12f, a = 140).apply {
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2) }
+            visibility = View.GONE
+        }
+        c.addView(mdlSrcNoteTv)
 
         val msg = tv(mdlMsg, 12.5f, a = 150)
         mdlMsgTv = msg

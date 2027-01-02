@@ -217,7 +217,7 @@ private fun buildBg(w: Int, h: Int, cover: Bitmap?, blur: Float, accent: Int, ac
         cm.postConcat(bright)
         p.colorFilter = ColorMatrixColorFilter(cm)
         sg.drawBitmap(cover, null, RectF((sw - dw) / 2, (sh - dh) / 2, (sw + dw) / 2, (sh + dh) / 2), p)
-        drawBitmapCover(g, small, RectF(0f, 0f, w.toFloat(), h.toFloat()), Paint(Paint.FILTER_BITMAP_FLAG))
+        drawBitmapCover(g, small, fullRect(w, h), Paint(Paint.FILTER_BITMAP_FLAG))
     } else {
         val p = Paint()
         p.shader = LinearGradient(0f, 0f, w.toFloat(), h.toFloat(),
@@ -728,7 +728,7 @@ private fun centeredLyric(cv: Canvas, song: Song, time: Double, st: Style, cxIn:
 private fun drawTemplateChrome(cv: Canvas, w: Int, h: Int, song: Song, time: Double, st: Style, accent: Int, accent2: Int, u: Float) {
     currentFontFamily = st.fontFamily
     val p = Paint(Paint.ANTI_ALIAS_FLAG); val portrait = h > w; val pad = 52f * u
-    val light = st.template in listOf(17, 19, 22) // brat / notes / crayon: dark chrome
+    val light = st.template in listOf(17, 19, 22, 46, 49, 50, 53) // brat / notes / crayon: dark chrome
     if (st.watermark.isNotBlank()) {
         p.setFont(st.serif, 500, 22f * u); p.textAlign = Paint.Align.RIGHT
         p.color = if (light) Color.argb(150, 0, 0, 0) else Color.argb(158, 255, 255, 255)
@@ -751,7 +751,7 @@ private fun drawTemplateChrome(cv: Canvas, w: Int, h: Int, song: Song, time: Dou
     // bottom spectrum so it never collides with their foreground.
     val intro = isIntro(song, time)
     if (st.showSpectrum && !(intro && !portrait && st.showIntroDots) &&
-        st.template !in listOf(4, 16, 17, 19, 22, 23, 24, 25, 26, 27, 28, 29, 31, 32, 34, 35, 36))
+        st.template !in listOf(4, 16, 17, 19, 22, 23, 24, 25, 26, 27, 28, 29, 31, 32, 34, 35, 36) && st.template !in 44..62)
         drawBottomSpectrum(cv, w, h, time, u, pad, accent, accent2, null, st.spectrumStyle)
     drawIntroDots(cv, w, h, song, time, st, accent, u)
 }
@@ -787,7 +787,7 @@ private fun bigLyric(cv: Canvas, song: Song, time: Double, st: Style, accent: In
         val lineStart = i.toDouble() / lines.size; val lineEnd = (i + 1).toDouble() / lines.size
         val fill = ((prog - lineStart) / max(0.01, lineEnd - lineStart)).coerceIn(0.0, 1.0)
         if (fill > 0) {
-            val tw = p.measureText(line)
+            val tw = p.cachedMeasure(line)
             cv.save(); cv.clipRect(RectF(cx - tw / 2 - 4f * u, y - lh / 2, cx - tw / 2 + (tw * fill).toFloat() + 4f * u, y + lh / 2))
             p.color = if (glow) mixWhite(accent, 0.35) else Color.WHITE
             cv.drawTextMid(line, cx, y, p); cv.restore()
@@ -890,6 +890,23 @@ fun introPrependSec(song: Song, st: Style): Double =
  *  offset, so the background never jumps at intro exit. */
 private var bgPhaseOverride: Double? by renderTl { null }
 private val filterPaint by renderTl { Paint(Paint.FILTER_BITMAP_FLAG) }
+// P0 预览帧率：逐帧分配归零。scratch 对象线程隔离、即用即弃，
+// 调用方必须在下一次取用前消费完（drawBitmap 同步消费，安全）。
+private val scratchRect by renderTl { RectF() }
+private fun fullRect(w: Int, h: Int): RectF =
+    scratchRect.apply { set(0f, 0f, w.toFloat(), h.toFloat()) }
+// 文本宽度缓存：标题/歌词行每帧重复 measureText 是纯 CPU 浪费。
+// key 含字号/字体/字距，任一变化自动失效；上限防膨胀。
+private val measureCache by renderTl { HashMap<String, Float>() }
+private fun Paint.cachedMeasure(text: String): Float {
+    val key = text.length.toString() + '|' + text.hashCode() + '|' + textSize +
+        '|' + System.identityHashCode(typeface) + '|' + letterSpacing + '|' + text
+    measureCache[key]?.let { return it }
+    val v = measureText(text)
+    if (measureCache.size > 512) measureCache.clear()
+    measureCache[key] = v
+    return v
+}
 
 private fun drawMainBackground(cv: Canvas, w: Int, h: Int, song: Song, time: Double,
                                st: Style, spectrum: FloatArray?, accent: Int, accent2: Int, u: Float) {
@@ -926,7 +943,7 @@ private fun drawMainBackground(cv: Canvas, w: Int, h: Int, song: Song, time: Dou
                     drawCardBg(cv, w, h, song, phase, energy, accent, u, state)
             }
         }
-        cv.drawBitmap(overlayCache(w, h), null, RectF(0f, 0f, w.toFloat(), h.toFloat()), filterPaint)
+        cv.drawBitmap(overlayCache(w, h), null, fullRect(w, h), filterPaint)
         return
     }
     if (st.bgShader && st.template != 37) drawBgEffectLayer(cv, w, h, song, phase, st, accent, u, spectrum)
@@ -945,9 +962,9 @@ private fun drawMainBackground(cv: Canvas, w: Int, h: Int, song: Song, time: Dou
                 RectF(off, y.toFloat(), off + w, min(h, y + slice).toFloat()), null)
             y += slice
         }
-    } else if (bg != null) cv.drawBitmap(bg, null, RectF(0f, 0f, w.toFloat(), h.toFloat()), filterPaint)
+    } else if (bg != null) cv.drawBitmap(bg, null, fullRect(w, h), filterPaint)
     cv.restore()
-    cv.drawBitmap(overlayCache(w, h), null, RectF(0f, 0f, w.toFloat(), h.toFloat()), filterPaint)
+    cv.drawBitmap(overlayCache(w, h), null, fullRect(w, h), filterPaint)
     if (st.template == 37) drawBgEffectLayer(cv, w, h, song, phase, st, accent, u, spectrum)
 }
 
@@ -1095,7 +1112,7 @@ private fun drawIntroCardOverlay(cv: Canvas, w: Int, h: Int, song: Song, time: D
         p.letterSpacing = 0.42f
         p.textAlign = Paint.Align.CENTER
         val label = st.introLabel.ifBlank { "每日推歌" }
-        val labelW = p.measureText(label)
+        val labelW = p.cachedMeasure(label)
         p.color = Color.argb(metaAlpha, 225, 29, 72)
         cv.drawCircle(w / 2f - labelW / 2 - 22f * u, labelY - 8f * u, 6f * u, p)
         p.color = Color.argb(235 * metaAlpha / 255, 255, 255, 255)
@@ -1130,7 +1147,7 @@ private fun drawIntroCardOverlay(cv: Canvas, w: Int, h: Int, song: Song, time: D
         val (tsT, titleLines) = shrinkWrap(p, st.serif, 900, 46f * u, 24f * u,
             titleOrig, tgt.titleMaxW)
         p.setFont(st.serif, 900, tsT)
-        val twT = titleLines.maxOfOrNull { p.measureText(it) } ?: p.measureText(titleOrig)
+        val twT = titleLines.maxOfOrNull { p.cachedMeasure(it) } ?: p.cachedMeasure(titleOrig)
         val tgtCx = when (tgt.titleAlign) {
             0 -> tgt.titleX + twT / 2
             2 -> tgt.titleX - twT / 2
@@ -1157,7 +1174,7 @@ private fun drawIntroCardOverlay(cv: Canvas, w: Int, h: Int, song: Song, time: D
                 p.color = Color.argb(origAlpha, 255, 255, 255)
                 val twNow = twT * tsNow / tsT
                 titleLines.forEachIndexed { i, line ->
-                    val lw = p.measureText(line)
+                    val lw = p.cachedMeasure(line)
                     val lx = when (tgt.titleAlign) {
                         0 -> cxNow - twNow / 2 + lw / 2
                         2 -> cxNow + twNow / 2 - lw / 2
@@ -1691,6 +1708,491 @@ private fun drawBgEffectLayer(cv: Canvas, w: Int, h: Int, song: Song, time: Doub
     premiumBgActive = true
 }
 
+
+/* ==== Top8 播放器模板族 (44..62, 2027-01-02) ====
+ * 来源与许可证见仓库 THIRD_PARTY_LICENSES.md:
+ * 44 AMLL(AGPL) 45-48 LIZI Air(AGPL) 49-51 IniMotion(MIT)
+ * 52-56 Retro Music Player(GPL) 57-59 ClipWeaver(MIT)
+ * 60 wavesurfer.js(BSD-3) 61 Sonora(MIT) 62 Webamp(MIT,原创皮肤)
+ * 绘制为 Canvas 适配实现, 动画全部是 time 的纯函数, 预览=导出。 */
+private fun t8Dur(song: Song) = if (song.duration > 0) song.duration
+    else (song.cues.lastOrNull()?.t ?: 0.0) + 4
+private fun t8Prog(song: Song, time: Double) = (time / max(1.0, t8Dur(song))).coerceIn(0.0, 1.0)
+private fun t8Hash(s: String, i: Int): Double {
+    var x = (s.hashCode().toLong() * 2654435761L + i * 40503L) and 0xffffff
+    x = (x xor (x shr 13)) * 1274126177L and 0xffffff
+    return (x % 1000) / 1000.0
+}
+private fun t8Text(cv: Canvas, p: Paint, text: String, x: Float, y: Float,
+                   size: Float, color: Int, weight: Int = 700, align: Paint.Align = Paint.Align.CENTER,
+                   serif: Boolean = false, maxW: Float = 0f) {
+    p.textAlign = align; p.setFont(serif, weight, size); p.color = color
+    val t = if (maxW > 0) ellipsize(p, text, maxW) else text
+    cv.drawTextMid(t, x, y, p)
+}
+private fun t8Controls(cv: Canvas, cx: Float, cy: Float, u: Float, color: Int, accent: Int) {
+    val p = Paint(Paint.ANTI_ALIAS_FLAG); p.color = color
+    // prev / next triangles + bars
+    for (dir in intArrayOf(-1, 1)) {
+        val x = cx + dir * 92f * u
+        val path = Path().apply {
+            moveTo(x + dir * 16f * u, cy); lineTo(x - dir * 12f * u, cy - 16f * u)
+            lineTo(x - dir * 12f * u, cy + 16f * u); close() }
+        cv.drawPath(path, p)
+        cv.drawRect(x + dir * 20f * u - 3f * u, cy - 16f * u, x + dir * 20f * u + 3f * u, cy + 16f * u, p)
+    }
+    p.color = accent; cv.drawCircle(cx, cy, 34f * u, p)
+    p.color = Color.WHITE
+    val play = Path().apply {
+        moveTo(cx - 10f * u, cy - 15f * u); lineTo(cx + 16f * u, cy); lineTo(cx - 10f * u, cy + 15f * u); close() }
+    cv.drawPath(play, p)
+}
+private fun t8Progress(cv: Canvas, song: Song, time: Double, x0: Float, x1: Float,
+                       y: Float, u: Float, track: Int, fill: Int, label: Int, serif: Boolean = false) {
+    val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    p.color = track; cv.drawRoundRect(RectF(x0, y - 3f * u, x1, y + 3f * u), 3f * u, 3f * u, p)
+    val fx = x0 + (x1 - x0) * t8Prog(song, time).toFloat()
+    p.color = fill; cv.drawRoundRect(RectF(x0, y - 3f * u, max(x0 + 6f * u, fx), y + 3f * u), 3f * u, 3f * u, p)
+    cv.drawCircle(fx, y, 9f * u, p)
+    t8Text(cv, p, fmtTime(time), x0, y + 30f * u, 20f * u, label, 500, Paint.Align.LEFT, serif)
+    t8Text(cv, p, fmtTime(t8Dur(song)), x1, y + 30f * u, 20f * u, label, 500, Paint.Align.RIGHT, serif)
+}
+private fun t8CueText(song: Song, time: Double, off: Int): String {
+    if (song.cues.isEmpty()) return if (off == 0) song.title else ""
+    val i = (max(0, cueAt(song, time)) + off).coerceIn(0, song.cues.size - 1)
+    return song.cues[i].en
+}
+private fun t8FluidBg(cv: Canvas, w: Int, h: Int, song: Song, time: Double,
+                      accent: Int, accent2: Int, u: Float) {
+    cv.drawColor(coverBg(Color.rgb(14, 14, 22)))
+    song.cover?.let { cv.drawBitmap(blurredFootage(it), null, RectF(0f, 0f, w.toFloat(), h.toFloat()),
+        Paint(Paint.FILTER_BITMAP_FLAG).apply { alpha = 150 }) }
+    val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    for (k in 0 until 4) {
+        val cx = w * (0.22f + 0.2f * k) + sin(time * 0.23 + k * 1.7).toFloat() * w * 0.07f
+        val cy = h * (0.3f + 0.16f * (k % 2)) + cos(time * 0.19 + k * 2.3).toFloat() * h * 0.09f
+        val r = min(w, h) * (0.34f + 0.05f * sin(time * 0.31 + k).toFloat())
+        val col = if (k % 2 == 0) accent else accent2
+        p.shader = RadialGradient(cx, cy, r, intArrayOf(rgba(col, 0.5), Color.TRANSPARENT),
+            null, Shader.TileMode.CLAMP)
+        cv.drawCircle(cx, cy, r, p)
+    }
+    p.shader = null; p.color = Color.argb(70, 0, 0, 0)
+    cv.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p)
+}
+private fun drawTop8(cv: Canvas, w: Int, h: Int, song: Song, time: Double, st: Style,
+                     spectrum: FloatArray?, accent: Int, accent2: Int, u: Float,
+                     portrait: Boolean, stacked: Boolean, pad: Float,
+                     lyricBottom: Float, contentTop: Float) {
+    val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    val cx = w / 2f
+    val idx = max(0, cueAt(song, time))
+    val prog = t8Prog(song, time)
+    when (st.template) {
+        44 -> { // AMLL 流体歌词: 流体背景+左封面+右逐词歌词(卡拉OK扫光)+焦点
+            t8FluidBg(cv, w, h, song, time, accent, accent2, u)
+            if (stacked) {
+                val vr = min(w * 0.24f, h * 0.14f); val vy = contentTop + vr
+                drawCoverCard(cv, cx, vy, vr * 2, u, song, accent, accent2)
+                val th = titleBlock(cv, song, st, cx, vy + vr + 50f * u, w * 0.78f, u)
+                drawLyrics(cv, song, time, cx, (vy + vr + 50f * u + th + lyricBottom) / 2,
+                    w * 0.78f, u, false, vy + vr + 50f * u + th, lyricBottom, st, accent)
+            } else {
+                val vr = min(w, h) * 0.27f; val vx = w * 0.26f; val vy = h * 0.44f
+                val breathe = 1f + 0.012f * sin(time * 1.4).toFloat()
+                drawCoverCard(cv, vx, vy, vr * 2 * breathe, u, song, accent, accent2)
+                t8Progress(cv, song, time, vx - vr, vx + vr, vy + vr + 56f * u, u,
+                    Color.argb(70, 255, 255, 255), Color.WHITE, Color.argb(190, 255, 255, 255))
+                val x0 = w * 0.52f; val colW = w - pad - x0
+                val th = titleBlock(cv, song, st, x0, h * 0.20f, colW, u, alignLeft = true)
+                drawLyrics(cv, song, time, x0, (h * 0.20f + th + lyricBottom) / 2,
+                    colW, u, true, h * 0.20f + th, lyricBottom, st, accent)
+            }
+        }
+        45 -> { // LIZI 已发送: 手机聊天, 歌词变消息气泡逐条发送
+            cv.drawColor(coverBg(Color.rgb(18, 20, 26)))
+            val pw = min(w * 0.44f, h * 0.62f); val ph = min(h * 0.86f, pw * 1.9f)
+            val px = if (stacked) cx - pw / 2 else w * 0.60f - pw / 2; val py = (h - ph) / 2
+            p.color = Color.rgb(38, 40, 48)
+            cv.drawRoundRect(RectF(px, py, px + pw, py + ph), 42f * u, 42f * u, p)
+            p.color = Color.rgb(10, 10, 14)
+            cv.drawRoundRect(RectF(px + 10f * u, py + 10f * u, px + pw - 10f * u, py + ph - 10f * u), 34f * u, 34f * u, p)
+            t8Text(cv, p, song.artist.ifEmpty { "hANDs#dB" }, px + pw / 2, py + 52f * u, 24f * u,
+                Color.WHITE, 700, maxW = pw * 0.8f)
+            p.color = Color.argb(60, 255, 255, 255)
+            cv.drawRect(px + 24f * u, py + 76f * u, px + pw - 24f * u, py + 77f * u, p)
+            var by = py + 128f * u
+            for (off in -2..1) {
+                val txt = t8CueText(song, time, off); if (txt.isEmpty()) continue
+                val cur = off == 0
+                val enter = if (cur) cueEnter(song, cueAt(song, time), time) else 1.0
+                p.setFont(false, 600, 25f * u)
+                val tw = min(pw * 0.72f, p.measureText(txt) + 44f * u)
+                val bx = px + pw - 28f * u - tw
+                val bh = 62f * u
+                if (by + bh > py + ph - 90f * u) break
+                p.color = if (cur) accent else Color.rgb(44, 48, 58)
+                p.alpha = (enter * 255).roundToInt()
+                cv.drawRoundRect(RectF(bx, by + ((1 - enter) * 16f * u).toFloat(), bx + tw, by + bh), 20f * u, 20f * u, p)
+                p.alpha = 255
+                t8Text(cv, p, txt, bx + tw / 2, by + bh / 2, 25f * u,
+                    if (cur) Color.WHITE else Color.argb(210, 255, 255, 255), 600, maxW = tw - 30f * u)
+                if (cur) t8Text(cv, p, "已发送 ✓✓", bx + tw, by + bh + 24f * u, 18f * u,
+                    Color.argb(170, 255, 255, 255), 500, Paint.Align.RIGHT)
+                by += bh + 34f * u
+            }
+            if (!stacked) {
+                val vr = min(w, h) * 0.20f
+                drawCoverCard(cv, w * 0.24f, h * 0.40f, vr * 2, u, song, accent, accent2)
+                titleBlock(cv, song, st, w * 0.24f, h * 0.40f + vr + 56f * u, w * 0.36f, u)
+            }
+        }
+        46 -> { // LIZI 瑞士拼贴: 米白+红黑块+网格+大标题
+            cv.drawColor(Color.rgb(242, 239, 233))
+            p.color = Color.rgb(220, 38, 38); cv.drawRect(0f, 0f, w * 0.16f, h.toFloat(), p)
+            p.color = Color.rgb(18, 18, 18); cv.drawRect(w * 0.16f, h * 0.78f, w.toFloat(), h * 0.82f, p)
+            p.color = Color.argb(36, 0, 0, 0)
+            for (i in 1..7) cv.drawRect(w * i / 8f, 0f, w * i / 8f + 1.5f * u, h.toFloat(), p)
+            val vr = min(w, h) * 0.21f
+            drawCoverCard(cv, w * 0.80f, h * 0.30f, vr * 2, u, song, accent, accent2)
+            p.textAlign = Paint.Align.LEFT
+            val (ts, lines) = shrinkWrap(p, false, 900, 84f * u, 34f * u, song.title, w * 0.52f)
+            p.setFont(false, 900, ts); p.color = Color.rgb(18, 18, 18)
+            lines.forEachIndexed { i, line -> cv.drawTextMid(line, w * 0.21f, h * 0.22f + i * ts * 1.08f, p) }
+            t8Text(cv, p, song.artist.uppercase(), w * 0.21f, h * 0.22f + lines.size * ts * 1.08f + 36f * u,
+                26f * u, Color.rgb(220, 38, 38), 800, Paint.Align.LEFT, maxW = w * 0.5f)
+            centeredLyric(cv, song, time, st, w * 0.52f, h * 0.64f, w * 0.62f, u, 54f,
+                Color.rgb(18, 18, 18), Color.argb(170, 0, 0, 0))
+            t8Text(cv, p, "SWISS / ${fmtTime(time)}", w * 0.21f, h * 0.90f, 22f * u,
+                Color.rgb(18, 18, 18), 700, Paint.Align.LEFT)
+        }
+        47 -> { // LIZI 暗房显影: 红光暗房, 相纸封面随歌词逐行显影
+            cv.drawColor(Color.rgb(26, 6, 8))
+            p.shader = RadialGradient(cx, h * 0.42f, max(w, h) * 0.75f,
+                intArrayOf(Color.argb(120, 190, 30, 40), Color.TRANSPARENT), null, Shader.TileMode.CLAMP)
+            cv.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p); p.shader = null
+            val dev = 0.35 + 0.65 * cueProgress(song, idx, time)
+            val pw2 = min(w * 0.40f, h * 0.62f); val px = cx - pw2 / 2; val py = h * 0.10f
+            p.color = Color.rgb(238, 232, 222)
+            cv.save(); cv.rotate(-1.2f, cx, py + pw2 / 2)
+            cv.drawRect(px - 18f * u, py - 18f * u, px + pw2 + 18f * u, py + pw2 + 74f * u, p)
+            song.cover?.let { cv.drawBitmap(blurredFootage(it), null, RectF(px, py, px + pw2, py + pw2),
+                Paint(Paint.FILTER_BITMAP_FLAG).apply { alpha = (dev * 255).roundToInt() }) }
+            if (song.cover == null) { p.color = rgba(accent, dev); cv.drawRect(px, py, px + pw2, py + pw2, p) }
+            t8Text(cv, p, song.title, cx, py + pw2 + 40f * u, 26f * u, Color.rgb(40, 30, 30), 700,
+                serif = true, maxW = pw2)
+            cv.restore()
+            centeredLyric(cv, song, time, st, cx, h * 0.86f, w * 0.8f, u, 46f,
+                Color.rgb(255, 214, 214), Color.argb(180, 255, 180, 180))
+        }
+        48 -> { // LIZI 拼豆工坊: 封面色拼豆像素格+封面卡
+            cv.drawColor(coverBg(Color.rgb(24, 22, 30)))
+            val cols = 36; val rows = 20; val cell = w / cols.toFloat()
+            val pal = coverPalette(song.cover)
+            val colsArr = intArrayOf(accent, accent2, pal?.main ?: accent, pal?.second ?: accent2,
+                Color.rgb(240, 240, 245), Color.rgb(40, 40, 52))
+            for (gy in 0 until rows) for (gx in 0 until cols) {
+                val v = t8Hash(song.title, gx * 31 + gy * 57)
+                val pulse = 0.75 + 0.25 * sin(time * 2 + (gx + gy) * 0.35)
+                p.color = rgba(colsArr[(v * colsArr.size).toInt().coerceIn(0, colsArr.size - 1)], 0.20 * pulse)
+                cv.drawCircle((gx + 0.5f) * cell, (gy + 0.5f) * h / rows, cell * 0.34f, p)
+            }
+            val vr = min(w, h) * 0.24f
+            drawCoverCard(cv, cx, h * 0.40f, vr * 2, u, song, accent, accent2)
+            val th = titleBlock(cv, song, st, cx, h * 0.40f + vr + 54f * u, w * 0.78f, u)
+            drawLyrics(cv, song, time, cx, (h * 0.40f + vr + 54f * u + th + lyricBottom) / 2,
+                w * 0.78f, u, false, h * 0.40f + vr + 54f * u + th, lyricBottom, st, accent)
+        }
+        49 -> { // IniMotion 报纸: 版面栏线+荧光笔划出当前句
+            cv.drawColor(Color.rgb(243, 238, 226))
+            p.color = Color.argb(50, 0, 0, 0)
+            for (i in 1..3) cv.drawRect(w * i / 4f, 0f, w * i / 4f + 1.5f * u, h.toFloat(), p)
+            t8Text(cv, p, "THE DAILY LYRIC", cx, h * 0.10f, 54f * u, Color.rgb(20, 20, 20), 900, serif = true)
+            p.color = Color.rgb(20, 20, 20); cv.drawRect(pad, h * 0.145f, w - pad, h * 0.145f + 4f * u, p)
+            t8Text(cv, p, song.title, cx, h * 0.23f, 44f * u, Color.rgb(20, 20, 20), 900,
+                serif = true, maxW = w * 0.84f)
+            t8Text(cv, p, song.artist, cx, h * 0.29f, 24f * u, Color.argb(170, 0, 0, 0), 600, serif = true)
+            // fake column text
+            p.color = Color.argb(70, 0, 0, 0)
+            for (col in 0..3) for (row in 0 until 9) {
+                val x = pad + col * (w - pad * 2) / 4f; val y = h * 0.38f + row * 30f * u
+                if (row == 4 && col in 1..2) continue
+                cv.drawRect(x, y, x + (w - pad * 2) / 4f - 36f * u * (0.3f + t8Hash(song.title, col * 9 + row).toFloat() * 0.7f),
+                    y + 7f * u, p)
+            }
+            // highlighter swipe over current lyric
+            val hy = h * 0.38f + 4 * 30f * u
+            val swipe = easeOutCubic(cueProgress(song, idx, time) * 1.6)
+            p.color = Color.argb(150, 255, 220, 60)
+            cv.drawRect(w * 0.27f, hy - 26f * u, w * 0.27f + (w * 0.46f * swipe).toFloat(), hy + 30f * u, p)
+            centeredLyric(cv, song, time, st, cx, hy + 2f * u, w * 0.52f, u, 40f,
+                Color.rgb(20, 20, 20), Color.argb(180, 0, 0, 0))
+            val vr = min(w, h) * 0.11f
+            drawCoverCard(cv, w * 0.875f, h * 0.52f, vr * 2, u, song, accent, accent2)
+        }
+        50 -> { // IniMotion 小票: 热敏纸逐行打印歌词+条码
+            cv.drawColor(coverBg(Color.rgb(30, 30, 36)))
+            val rw = min(w * 0.42f, h * 0.66f); val rx = cx - rw / 2; val ry = h * 0.06f; val rh = h * 0.88f
+            p.color = Color.rgb(250, 248, 242); cv.drawRect(rx, ry, rx + rw, ry + rh, p)
+            // torn edge
+            val tear = Path().apply { moveTo(rx, ry + rh)
+                var x = rx; var up = true
+                while (x < rx + rw) { x += 18f * u; lineTo(min(x, rx + rw), ry + rh + if (up) 10f * u else 0f); up = !up }
+                lineTo(rx + rw, ry + rh); close() }
+            cv.drawPath(tear, p)
+            t8Text(cv, p, "hANDs#dB STORE", cx, ry + 48f * u, 30f * u, Color.rgb(30, 30, 30), 900)
+            t8Text(cv, p, song.title, cx, ry + 92f * u, 26f * u, Color.rgb(30, 30, 30), 700, maxW = rw * 0.86f)
+            t8Text(cv, p, song.artist, cx, ry + 126f * u, 22f * u, Color.argb(170, 0, 0, 0), 500, maxW = rw * 0.86f)
+            p.color = Color.argb(120, 0, 0, 0)
+            var dy = ry + 156f * u
+            while (dy < ry + 158f * u) { cv.drawRect(rx + 28f * u, dy, rx + rw - 28f * u, dy + 2f * u, p); dy += 4f * u }
+            var ly = ry + 200f * u
+            for (off in -3..2) {
+                val txt = t8CueText(song, time, off); if (txt.isEmpty()) continue
+                val cur = off == 0
+                if (cur) { p.color = Color.argb(60, 255, 200, 40)
+                    cv.drawRect(rx + 18f * u, ly - 24f * u, rx + rw - 18f * u, ly + 24f * u, p) }
+                t8Text(cv, p, txt, rx + 34f * u, ly, if (cur) 27f * u else 23f * u,
+                    if (cur) Color.rgb(20, 20, 20) else Color.argb(150, 0, 0, 0),
+                    if (cur) 800 else 500, Paint.Align.LEFT, maxW = rw * 0.72f)
+                t8Text(cv, p, fmtTime(max(0.0, (song.cues.getOrNull(idx + off)?.t ?: 0.0))),
+                    rx + rw - 34f * u, ly, 20f * u, Color.argb(160, 0, 0, 0), 500, Paint.Align.RIGHT)
+                ly += 54f * u
+            }
+            // barcode
+            var bx = cx - rw * 0.30f; val byy = ry + rh - 92f * u
+            p.color = Color.rgb(25, 25, 25)
+            for (i in 0 until 42) {
+                val bw2 = (2 + t8Hash(song.title, i) * 6).toFloat() * u
+                if (i % 2 == 0) cv.drawRect(bx, byy, bx + bw2, byy + 52f * u, p)
+                bx += bw2 + 3f * u
+            }
+            t8Text(cv, p, "THANK YOU · ${fmtTime(time)} / ${fmtTime(t8Dur(song))}", cx, ry + rh - 18f * u,
+                19f * u, Color.argb(170, 0, 0, 0), 500)
+        }
+        51 -> { // IniMotion 备忘录: 深色备忘录+黄色高亮当前句
+            cv.drawColor(Color.rgb(22, 22, 26))
+            val mw = min(w * 0.62f, h * 1.05f); val mx = cx - mw / 2; val my = h * 0.07f; val mh = h * 0.86f
+            p.color = Color.rgb(36, 36, 42)
+            cv.drawRoundRect(RectF(mx, my, mx + mw, my + mh), 28f * u, 28f * u, p)
+            t8Text(cv, p, "备忘录", mx + 40f * u, my + 54f * u, 30f * u, Color.rgb(255, 204, 0), 800, Paint.Align.LEFT)
+            t8Text(cv, p, fmtTime(time), mx + mw - 40f * u, my + 54f * u, 22f * u,
+                Color.argb(150, 255, 255, 255), 500, Paint.Align.RIGHT)
+            t8Text(cv, p, song.title, mx + 40f * u, my + 116f * u, 40f * u, Color.WHITE, 900,
+                Paint.Align.LEFT, maxW = mw * 0.84f)
+            t8Text(cv, p, song.artist, mx + 40f * u, my + 158f * u, 24f * u,
+                Color.argb(170, 255, 255, 255), 500, Paint.Align.LEFT, maxW = mw * 0.84f)
+            var ly = my + 240f * u
+            for (off in -2..3) {
+                val txt = t8CueText(song, time, off); if (txt.isEmpty()) continue
+                val cur = off == 0
+                if (ly > my + mh - 60f * u) break
+                if (cur) { p.color = Color.argb(200, 255, 204, 0)
+                    cv.drawRoundRect(RectF(mx + 28f * u, ly - 28f * u, mx + mw - 28f * u, ly + 28f * u), 12f * u, 12f * u, p) }
+                t8Text(cv, p, txt, mx + 44f * u, ly, if (cur) 30f * u else 26f * u,
+                    if (cur) Color.rgb(25, 22, 10) else Color.argb(200, 255, 255, 255),
+                    if (cur) 800 else 500, Paint.Align.LEFT, maxW = mw * 0.84f)
+                ly += 68f * u
+            }
+        }
+        in 52..56 -> { // Retro Now Playing 族: Fit/Flat/Adaptive/Tiny/Peek
+            val variant = st.template - 52
+            val bg = when (variant) {
+                1 -> Color.rgb(245, 245, 247)
+                2 -> coverBg(Color.rgb(24, 24, 32))
+                else -> coverBg(Color.rgb(16, 16, 20))
+            }
+            cv.drawColor(bg)
+            val dark = variant != 1
+            val fg = if (dark) Color.WHITE else Color.rgb(22, 22, 26)
+            val sub = if (dark) Color.argb(180, 255, 255, 255) else Color.argb(160, 0, 0, 0)
+            when (variant) {
+                0 -> { // Fit: 大封面贴顶
+                    val size = min(w * 0.52f, h * 0.58f)
+                    drawCoverCard(cv, cx, h * 0.06f + size / 2, size, u, song, accent, accent2)
+                    t8Text(cv, p, song.title, cx, h * 0.70f, 40f * u, fg, 900, maxW = w * 0.8f)
+                    t8Text(cv, p, song.artist, cx, h * 0.755f, 25f * u, sub, 500, maxW = w * 0.8f)
+                    centeredLyric(cv, song, time, st, cx, h * 0.845f, w * 0.8f, u, 36f, fg, sub)
+                }
+                1, 2 -> { // Flat / Adaptive: 左封面右信息+控件
+                    val vr = min(w, h) * 0.27f; val vx = w * 0.27f; val vy = h * 0.42f
+                    drawCoverCard(cv, vx, vy, vr * 2, u, song, accent, accent2)
+                    val x0 = w * 0.52f; val colW = w - pad - x0
+                    t8Text(cv, p, song.title, x0, h * 0.26f, 44f * u, fg, 900, Paint.Align.LEFT, maxW = colW)
+                    t8Text(cv, p, song.artist, x0, h * 0.33f, 26f * u, sub, 500, Paint.Align.LEFT, maxW = colW)
+                    drawLyrics(cv, song, time, x0, h * 0.52f, colW, u, true, h * 0.38f, h * 0.68f, st, accent)
+                    t8Progress(cv, song, time, x0, x0 + colW, h * 0.76f, u,
+                        if (dark) Color.argb(70, 255, 255, 255) else Color.argb(50, 0, 0, 0), accent, sub)
+                    t8Controls(cv, x0 + colW / 2, h * 0.88f, u, fg, accent)
+                }
+                3 -> { // Tiny: 小封面+大歌词
+                    val vr = min(w, h) * 0.11f
+                    drawCoverCard(cv, pad + vr, pad + vr, vr * 2, u, song, accent, accent2)
+                    t8Text(cv, p, song.title, pad + vr * 2 + 30f * u, pad + vr - 14f * u, 34f * u, fg, 900,
+                        Paint.Align.LEFT, maxW = w * 0.6f)
+                    t8Text(cv, p, song.artist, pad + vr * 2 + 30f * u, pad + vr + 28f * u, 23f * u, sub, 500,
+                        Paint.Align.LEFT, maxW = w * 0.6f)
+                    bigLyric(cv, song, time, st, accent, cx, h * 0.55f, w * 0.86f, u, 72f, glow = true)
+                    t8Progress(cv, song, time, pad, w - pad, h * 0.86f, u,
+                        Color.argb(70, 255, 255, 255), accent, sub)
+                }
+                else -> { // Peek: 封面从底部探出+歌词上部
+                    val size = min(w * 0.56f, h * 0.95f)
+                    val peek = size * 0.42f * (0.9f + 0.1f * sin(time * 0.8).toFloat())
+                    drawCoverCard(cv, cx, h - peek + size / 2, size, u, song, accent, accent2)
+                    val th = titleBlock(cv, song, st, cx, h * 0.16f, w * 0.8f, u)
+                    drawLyrics(cv, song, time, cx, (h * 0.16f + th + h * 0.56f) / 2,
+                        w * 0.8f, u, false, h * 0.16f + th, h * 0.56f, st, accent)
+                }
+            }
+        }
+        in 57..59 -> { // ClipWeaver 环形频谱: 点阵/线条/环柱绕封面
+            t8FluidBg(cv, w, h, song, time, accent, accent2, u)
+            val vr = min(w, h) * 0.24f; val vx = if (stacked) cx else w * 0.30f; val vy = h * 0.46f
+            val bars = spectrumBars(72, time, spectrum)
+            val ringR = vr * 1.28f
+            for (i in bars.indices) {
+                val ang = i * 2 * PI / bars.size - PI / 2 + time * 0.05
+                val v = bars[i]
+                val x1 = vx + cos(ang).toFloat() * ringR; val y1 = vy + sin(ang).toFloat() * ringR
+                val len = (14f + v * 74f) * u
+                val x2 = vx + cos(ang).toFloat() * (ringR + len); val y2 = vy + sin(ang).toFloat() * (ringR + len)
+                p.color = rgba(if (i % 2 == 0) accent else accent2, 0.9)
+                when (st.template) {
+                    57 -> cv.drawCircle(x2, y2, (3f + v * 7f) * u, p)
+                    58 -> { p.style = Paint.Style.STROKE; p.strokeWidth = 2.4f * u
+                        cv.drawLine(x1, y1, x2, y2, p); p.style = Paint.Style.FILL }
+                    else -> { p.style = Paint.Style.STROKE; p.strokeWidth = 7f * u; p.strokeCap = Paint.Cap.ROUND
+                        cv.drawLine(x1, y1, x2, y2, p); p.style = Paint.Style.FILL; p.strokeCap = Paint.Cap.BUTT }
+                }
+            }
+            drawCoverCard(cv, vx, vy, vr * 2, u, song, accent, accent2)
+            if (stacked) {
+                val th = titleBlock(cv, song, st, cx, vy + ringR + 110f * u, w * 0.78f, u)
+                drawLyrics(cv, song, time, cx, (vy + ringR + 110f * u + th + lyricBottom) / 2,
+                    w * 0.78f, u, false, vy + ringR + 110f * u + th, lyricBottom, st, accent)
+            } else {
+                val x0 = w * 0.56f; val colW = w - pad - x0
+                val th = titleBlock(cv, song, st, x0, h * 0.24f, colW, u, alignLeft = true)
+                drawLyrics(cv, song, time, x0, (h * 0.24f + th + lyricBottom) / 2,
+                    colW, u, true, h * 0.24f + th, lyricBottom, st, accent)
+            }
+        }
+        60 -> { // wavesurfer 波形脊柱: 全曲波形作进度(确定性峰值, 同 t 同形)
+            cv.drawColor(coverBg(Color.rgb(15, 17, 23)))
+            val vr = min(w, h) * 0.16f
+            drawCoverCard(cv, pad + vr, h * 0.30f, vr * 2, u, song, accent, accent2)
+            val tx = pad + vr * 2 + 44f * u
+            t8Text(cv, p, song.title, tx, h * 0.24f, 46f * u, Color.WHITE, 900, Paint.Align.LEFT, maxW = w - tx - pad)
+            t8Text(cv, p, song.artist, tx, h * 0.315f, 26f * u, Color.argb(185, 255, 255, 255), 500,
+                Paint.Align.LEFT, maxW = w - tx - pad)
+            val x0 = pad; val x1 = w - pad; val wy = h * 0.58f; val n = 140
+            val bw3 = (x1 - x0) / n
+            for (i in 0 until n) {
+                val frac = i.toDouble() / n
+                val peak = 0.18 + 0.82 * abs(sin(i * 0.55) * 0.5 + (t8Hash(song.title, i) - 0.5))
+                val bh = (peak * h * 0.16).toFloat()
+                p.color = if (frac <= prog) accent else Color.argb(90, 255, 255, 255)
+                cv.drawRoundRect(RectF(x0 + i * bw3 + 1f * u, wy - bh / 2, x0 + (i + 1) * bw3 - 1f * u, wy + bh / 2),
+                    2f * u, 2f * u, p)
+            }
+            val px2 = x0 + (x1 - x0) * prog.toFloat()
+            p.color = Color.WHITE; cv.drawRect(px2 - 1.5f * u, wy - h * 0.11f, px2 + 1.5f * u, wy + h * 0.11f, p)
+            t8Text(cv, p, fmtTime(time), x0, wy + h * 0.15f, 22f * u, Color.argb(190, 255, 255, 255), 500, Paint.Align.LEFT)
+            t8Text(cv, p, fmtTime(t8Dur(song)), x1, wy + h * 0.15f, 22f * u, Color.argb(190, 255, 255, 255), 500, Paint.Align.RIGHT)
+            centeredLyric(cv, song, time, st, cx, h * 0.86f, w * 0.82f, u, 44f,
+                Color.WHITE, Color.argb(190, 255, 255, 255))
+        }
+        61 -> { // Sonora 潮汐播放器: 进度潮汐+格式徽章 HUD
+            cv.drawColor(coverBg(Color.rgb(12, 18, 28)))
+            // tide layers fill by progress
+            for (layer in 0..2) {
+                val baseY = h * (0.98f - 0.30f * prog.toFloat()) + layer * 26f * u
+                val path = Path().apply { moveTo(0f, h.toFloat())
+                    var x = 0f
+                    while (x <= w) {
+                        lineTo(x, baseY + sin(x / w * 6.28 + time * (0.7 + layer * 0.23) + layer * 1.9).toFloat() * 22f * u)
+                        x += w / 36f
+                    }
+                    lineTo(w.toFloat(), h.toFloat()); close() }
+                p.color = rgba(if (layer % 2 == 0) accent else accent2, 0.30 - layer * 0.07)
+                cv.drawPath(path, p)
+            }
+            val vr = min(w, h) * 0.23f; val vx = if (stacked) cx else w * 0.28f; val vy = h * 0.40f
+            drawCoverCard(cv, vx, vy, vr * 2, u, song, accent, accent2)
+            // HUD badges
+            val badges = listOf("16:9", "dB", fmtTime(t8Dur(song)))
+            var bx2 = vx - vr
+            for (b in badges) {
+                p.setFont(false, 700, 20f * u)
+                val bw4 = p.measureText(b) + 30f * u
+                p.color = Color.argb(46, 255, 255, 255)
+                cv.drawRoundRect(RectF(bx2, vy + vr + 30f * u, bx2 + bw4, vy + vr + 72f * u), 21f * u, 21f * u, p)
+                t8Text(cv, p, b, bx2 + bw4 / 2, vy + vr + 51f * u, 20f * u, Color.WHITE, 700)
+                bx2 += bw4 + 14f * u
+            }
+            if (stacked) {
+                val th = titleBlock(cv, song, st, cx, vy + vr + 120f * u, w * 0.78f, u)
+                drawLyrics(cv, song, time, cx, (vy + vr + 120f * u + th + lyricBottom) / 2,
+                    w * 0.78f, u, false, vy + vr + 120f * u + th, lyricBottom, st, accent)
+            } else {
+                val x0 = w * 0.54f; val colW = w - pad - x0
+                val th = titleBlock(cv, song, st, x0, h * 0.22f, colW, u, alignLeft = true)
+                drawLyrics(cv, song, time, x0, (h * 0.22f + th + h * 0.72f) / 2,
+                    colW, u, true, h * 0.22f + th, h * 0.72f, st, accent)
+                t8Controls(cv, x0 + colW / 2, h * 0.84f, u, Color.WHITE, accent)
+            }
+        }
+        62 -> { // Webamp 经典桌面窗口(原创皮肤): 窗口+EQ+播放列表
+            cv.drawColor(Color.rgb(0, 110, 110))
+            val ww = min(w * 0.86f, h * 1.55f); val wh = min(h * 0.88f, ww * 0.72f)
+            val wx = cx - ww / 2; val wy = (h - wh) / 2
+            p.color = Color.rgb(192, 192, 192); cv.drawRect(wx, wy, wx + ww, wy + wh, p)
+            p.color = Color.rgb(24, 24, 120); cv.drawRect(wx, wy, wx + ww, wy + 40f * u, p)
+            t8Text(cv, p, "hANDs#dB Player", wx + 18f * u, wy + 21f * u, 22f * u, Color.WHITE, 800, Paint.Align.LEFT)
+            for (i in 0..2) {
+                p.color = Color.rgb(220, 220, 220)
+                cv.drawRect(wx + ww - (3 - i) * 38f * u, wy + 8f * u, wx + ww - (3 - i) * 38f * u + 28f * u, wy + 32f * u, p)
+            }
+            // LCD
+            val lx = wx + 22f * u; val ly = wy + 60f * u; val lw = ww * 0.52f; val lh = wh * 0.34f
+            p.color = Color.rgb(10, 26, 12); cv.drawRect(lx, ly, lx + lw, ly + lh, p)
+            val lcd = Color.rgb(70, 255, 110)
+            t8Text(cv, p, fmtTime(time), lx + 20f * u, ly + lh * 0.42f, 54f * u, lcd, 800, Paint.Align.LEFT)
+            t8Text(cv, p, song.title, lx + 20f * u, ly + lh * 0.78f, 24f * u, lcd, 700, Paint.Align.LEFT, maxW = lw * 0.9f)
+            // EQ bars
+            val bars = spectrumBars(18, time, spectrum)
+            val ex = lx + lw + 30f * u; val ew = ww - lw - 74f * u
+            for (i in bars.indices) {
+                val bw5 = ew / bars.size
+                val bh = bars[i] * lh * 0.92f
+                p.color = Color.rgb(40, 200, 80)
+                cv.drawRect(ex + i * bw5 + 2f * u, ly + lh - bh, ex + (i + 1) * bw5 - 2f * u, ly + lh, p)
+                p.color = Color.rgb(230, 200, 40)
+                cv.drawRect(ex + i * bw5 + 2f * u, ly + lh - bh, ex + (i + 1) * bw5 - 2f * u, ly + lh - bh + 6f * u, p)
+            }
+            // playlist = lyric lines
+            val py2 = ly + lh + 26f * u
+            p.color = Color.rgb(16, 16, 20); cv.drawRect(wx + 22f * u, py2, wx + ww - 22f * u, wy + wh - 96f * u, p)
+            var rowY = py2 + 34f * u
+            for (off in -2..3) {
+                val txt = t8CueText(song, time, off); if (txt.isEmpty()) continue
+                if (rowY > wy + wh - 116f * u) break
+                val cur = off == 0
+                if (cur) { p.color = Color.rgb(24, 24, 120)
+                    cv.drawRect(wx + 26f * u, rowY - 22f * u, wx + ww - 26f * u, rowY + 22f * u, p) }
+                t8Text(cv, p, "${idx + off + 1}. $txt", wx + 44f * u, rowY, 24f * u,
+                    if (cur) Color.WHITE else lcd, if (cur) 800 else 500, Paint.Align.LEFT, maxW = ww * 0.78f)
+                rowY += 48f * u
+            }
+            t8Progress(cv, song, time, wx + 30f * u, wx + ww - 30f * u, wy + wh - 62f * u, u,
+                Color.argb(90, 0, 0, 0), Color.rgb(24, 24, 120), Color.rgb(40, 40, 40))
+            t8Controls(cv, cx, wy + wh - 30f * u, u * 0.55f, Color.rgb(40, 40, 40), Color.rgb(24, 24, 120))
+        }
+        else -> bigLyric(cv, song, time, st, accent, cx, h * 0.52f, w * 0.84f, u, 64f)
+    }
+}
+
 private fun drawTemplate(cv: Canvas, w: Int, h: Int, song: Song, time: Double, st: Style,
                          spectrum: FloatArray?, accent: Int, accent2: Int, u: Float) {
     val portrait = h > w
@@ -1800,7 +2302,7 @@ private fun drawTemplate(cv: Canvas, w: Int, h: Int, song: Song, time: Double, s
                 val leftSide = k % 2 == 0
                 p.setFont(st.serif, if (cur) 900 else 500, (if (cur) 34f else 27f) * u * st.fontScale)
                 val maxBw = min(rightX - leftX, if (portrait) w * 0.72f else w * 0.66f)
-                val tw = min(p.measureText(cue.en), maxBw - 44f * u)
+                val tw = min(p.cachedMeasure(cue.en), maxBw - 44f * u)
                 val bw = tw + 44f * u; val bh = min((if (cur) 72f else 60f) * u, spacing - 10f * u)
                 val bx = if (leftSide) leftX else rightX - bw
                 val by = areaTop + r * spacing + (spacing - bh) / 2
@@ -3157,6 +3659,8 @@ private fun drawTemplate(cv: Canvas, w: Int, h: Int, song: Song, time: Double, s
                 }
             }
         }
+        in 44..62 -> drawTop8(cv, w, h, song, time, st, spectrum, accent, accent2, u,
+            portrait, stacked, pad, lyricBottom, contentTop)
         else -> bigLyric(cv, song, time, st, accent, cx, if (portrait) h * 0.44f else h * 0.52f, w * 0.84f, u, 64f)
     }
     drawTemplateChrome(cv, w, h, song, time, st, accent, accent2, u)
@@ -3905,7 +4409,7 @@ fun drawFrame(cv: Canvas, w: Int, h: Int, song: Song, time: Double, st: Style,
         // caption area. Default aspect is untouched; only this preset insets.
         val (accent, accent2) = accents(song.cover)
         cv.drawColor(coverBg(Color.rgb(11, 12, 15)))
-        cv.drawBitmap(buildBgComposite(w, h, st, song, accent, accent2), null, RectF(0f, 0f, w.toFloat(), h.toFloat()), filterPaint)
+        cv.drawBitmap(buildBgComposite(w, h, st, song, accent, accent2), null, fullRect(w, h), filterPaint)
         // Reused scratch (was a fresh full-frame alloc every frame).
         var inner = aspectInnerBmp
         if (inner == null || inner.width != w || inner.height != h) {
@@ -4700,7 +5204,7 @@ fun drawCover(song: Song, w: Int, h: Int, st: Style): Bitmap {
     g.drawColor(coverBg(Color.rgb(11, 12, 15)))
     if (useAi) {
         val ab = st.aiBg!!
-        drawBitmapCover(g, ab, RectF(0f, 0f, w.toFloat(), h.toFloat()), Paint(Paint.FILTER_BITMAP_FLAG))
+        drawBitmapCover(g, ab, fullRect(w, h), Paint(Paint.FILTER_BITMAP_FLAG))
     } else if (song.cover != null) {
         val img = song.cover!!
         val bgBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -4716,7 +5220,7 @@ fun drawCover(song: Song, w: Int, h: Int, st: Style): Bitmap {
         bp.colorFilter = ColorMatrixColorFilter(cm)
         sg.drawBitmap(img, null, RectF((small.width - dw) / 2, (small.height - dh) / 2,
             (small.width + dw) / 2, (small.height + dh) / 2), bp)
-        drawBitmapCover(bgx, small, RectF(0f, 0f, w.toFloat(), h.toFloat()), Paint(Paint.FILTER_BITMAP_FLAG))
+        drawBitmapCover(bgx, small, fullRect(w, h), Paint(Paint.FILTER_BITMAP_FLAG))
         var y = 0
         while (y < h) {
             val off = (sin(y * 0.016) * 20 + sin(y * 0.005 + 1.3) * 30 + sin(y * 0.045) * 6).toFloat()

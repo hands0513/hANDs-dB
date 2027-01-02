@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.hands.db" android:versionCode="49" android:versionName="0.1.6.3">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.hands.db" android:versionCode="52" android:versionName="0.1.6.6">
     <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.VIBRATE"/>
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34"/>
@@ -26,5 +29,7 @@
             <provider android:name=".ApkProvider"
             android:authorities="com.hands.db.apkprovider"
             android:exported="false" android:grantUriPermissions="true"/>
+    <service android:name=".ExportService" android:exported="false"
+            android:foregroundServiceType="dataSync"/>
     </application>
 </manifest>

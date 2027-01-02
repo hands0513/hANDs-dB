@@ -196,7 +196,8 @@ class AudioSource(val path: String?, val fd: android.os.ParcelFileDescriptor?,
 private fun exportMp4Legacy(out: File, song: Song, st: Style, pcm: Pcm?, width: Int, height: Int, fps: Int,
               loudnessGainDb: Double, videoBitrateTier: Int = 1, audioBitrateKbps: Int = 320,
               fadeIn: Double = 1.0, fadeOut: Double = 1.5,
-              spectrumAt: (Double) -> FloatArray?, cancelled: () -> Boolean = { false }, progress: (Float) -> Unit): String {
+              spectrumAt: (Double) -> FloatArray?, cancelled: () -> Boolean = { false },
+              stageProgress: (ExportStage) -> Unit = {}, progress: (Float) -> Unit): String {
     val songDuration = pcm?.duration ?: if (song.duration > 0) song.duration else (song.cues.lastOrNull()?.t ?: 60.0) + 4
     // Intro is prepended as its own segment: silent, song clock frozen;
     // audio starts only after introDur (same offset drawFrame applies).
@@ -557,6 +558,7 @@ private fun exportMp4Legacy(out: File, song: Song, st: Style, pcm: Pcm?, width: 
             }
         }
         if (!hwCanvasOk) ensureGl()
+        stageProgress(ExportStage.RENDER)
         var frame = 0
         while (frame <= totalFrames) {
             if (cancelled()) throw java.util.concurrent.CancellationException("cancelled")
@@ -611,6 +613,7 @@ private fun exportMp4Legacy(out: File, song: Song, st: Style, pcm: Pcm?, width: 
             uploadThread?.join(60000)
             failureRef.get()?.let { throw it }
         }
+        stageProgress(ExportStage.MUX)
         vCodec.signalEndOfInputStream()
         drainThread.join(60000)
         audioThread?.join(60000)
@@ -1100,7 +1103,9 @@ fun exportMp4(out: File, song: Song, st: Style, pcm: Pcm?, width: Int, height: I
               audioSource: AudioSource? = null, thermalStatus: Int = 0,
               loudnessTier: LoudnessTier = LoudnessTier.fromNormalize(normalize),
               features: AudioFeatures? = null,
+              stageProgress: (ExportStage) -> Unit = {},
               progress: (Float) -> Unit): String {
+    stageProgress(ExportStage.PREPARE)
     val songDuration = pcm?.duration ?: if (song.duration > 0) song.duration
         else (song.cues.lastOrNull()?.t ?: 60.0) + 4
     val introDur = introPrependSec(song, st) // 0 when 片头带音频
@@ -1131,7 +1136,7 @@ fun exportMp4(out: File, song: Song, st: Style, pcm: Pcm?, width: Int, height: I
     val segments = segmentCount(duration, width, height, fps, thermalStatus)
     if (segments < 2 && passthrough == null) {
         return exportMp4Legacy(out, song, st, pcm, width, height, fps, loudnessGainDb,
-            videoBitrateTier, audioBitrateKbps, fadeIn, fadeOut, effectiveSpectrumAt, cancelled, progress)
+            videoBitrateTier, audioBitrateKbps, fadeIn, fadeOut, effectiveSpectrumAt, cancelled, stageProgress, progress)
     }
     val dir = out.parentFile ?: File(".")
     val segFiles = (0 until segments).map { File(dir, "handsdb-seg$it.mp4") }
@@ -1168,6 +1173,7 @@ fun exportMp4(out: File, song: Song, st: Style, pcm: Pcm?, width: Int, height: I
                 } catch (e: Exception) { segErr.compareAndSet(null, e) }
             }
         }
+        stageProgress(ExportStage.RENDER)
         while (segThreads.any { it.isAlive }) {
             progress(0.92f * framesDone.get() / max(1, totalFrames))
             Thread.sleep(200)
@@ -1179,11 +1185,14 @@ fun exportMp4(out: File, song: Song, st: Style, pcm: Pcm?, width: Int, height: I
         segErr.get()?.let { throw it }
         audioErr.get()?.let { throw it }
 
+        stageProgress(ExportStage.MUX)
         // ---- Remux: interleave segment video + audio by PTS ----
         val muxer = MediaMuxer(out.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
         var muxStarted = false
+        var segEx: List<MediaExtractor> = emptyList()
+        var audioExRef: MediaExtractor? = null
         try {
-            val segEx = segFiles.map { f ->
+            segEx = segFiles.map { f ->
                 val ex = MediaExtractor(); ex.setDataSource(f.absolutePath)
                 var tr = -1
                 for (i in 0 until ex.trackCount)
@@ -1197,13 +1206,14 @@ fun exportMp4(out: File, song: Song, st: Style, pcm: Pcm?, width: Int, height: I
 
             var aTrack = -1
             var audioEx: MediaExtractor? = null
+            // audioExRef mirrors audioEx for finally release on failure paths
             var silenceFrames: List<ByteArray> = emptyList()
             var silenceIdx = 0
             var srcStartUs = 0L; var srcEndUs = Long.MAX_VALUE
             if (passthrough != null && audioSource != null) {
                 aTrack = muxer.addTrack(passthrough.first)
                 silenceFrames = silenceAacFrames(passthrough.second, passthrough.third, introDur)
-                audioEx = MediaExtractor()
+                audioEx = MediaExtractor(); audioExRef = audioEx
                 if (audioSource.path != null) audioEx.setDataSource(audioSource.path)
                 else audioEx.setDataSource(audioSource.fd!!.fileDescriptor)
                 for (i in 0 until audioEx.trackCount)
@@ -1213,7 +1223,7 @@ fun exportMp4(out: File, song: Song, st: Style, pcm: Pcm?, width: Int, height: I
                 srcEndUs = (audioSource.endSec * 1e6).toLong()
                 if (srcStartUs > 0) audioEx.seekTo(srcStartUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
             } else if (pcm != null) {
-                audioEx = MediaExtractor(); audioEx.setDataSource(audioTmp.absolutePath)
+                audioEx = MediaExtractor(); audioExRef = audioEx; audioEx.setDataSource(audioTmp.absolutePath)
                 for (i in 0 until audioEx.trackCount)
                     if (audioEx.getTrackFormat(i).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true) {
                         audioEx.selectTrack(i); aTrack = muxer.addTrack(audioEx.getTrackFormat(i))
@@ -1278,9 +1288,9 @@ fun exportMp4(out: File, song: Song, st: Style, pcm: Pcm?, width: Int, height: I
                     aCursor = nextAudio()
                 }
             }
-            segEx.forEach { try { it.release() } catch (_: Exception) { } }
-            try { audioEx?.release() } catch (_: Exception) { }
         } finally {
+            segEx.forEach { try { it.release() } catch (_: Exception) { } }
+            try { audioExRef?.release() } catch (_: Exception) { }
             try { if (muxStarted) muxer.stop() } catch (_: Exception) { }
             try { muxer.release() } catch (_: Exception) { }
         }
@@ -1299,7 +1309,7 @@ fun exportMp4(out: File, song: Song, st: Style, pcm: Pcm?, width: Int, height: I
         try { out.delete() } catch (_: Exception) { }
         progress(0f)
         return exportMp4Legacy(out, song, st, pcm, width, height, fps, loudnessGainDb,
-            videoBitrateTier, audioBitrateKbps, fadeIn, fadeOut, effectiveSpectrumAt, cancelled, progress)
+            videoBitrateTier, audioBitrateKbps, fadeIn, fadeOut, effectiveSpectrumAt, cancelled, stageProgress, progress)
     } finally {
         segFiles.forEach { try { it.delete() } catch (_: Exception) { } }
         try { audioTmp.delete() } catch (_: Exception) { }
