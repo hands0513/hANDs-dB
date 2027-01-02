@@ -972,7 +972,8 @@ private fun mainCoverApproxSize(w: Int, h: Int, st: Style): Float {
 fun introExitDurSec(song: Song, st: Style): Double {
     val d = introDurationSec(song, st)
     if (d <= 0) return 0.0
-    return min(1.15, max(0.65, d * 0.42))
+    // 全自动: 量化 profile 的平移距离+缩放决定时长, 不超过片头 55%
+    return min(introProfileFor(st).exitDurSec, max(0.55, d * 0.55))
 }
 
 /** Main-video geometry the intro cover/title translate to: cover center+size,
@@ -1038,15 +1039,13 @@ private fun introTarget(w: Int, h: Int, st: Style, u: Float): IntroTarget {
         }
         st.template == 34 && !stacked ->
             IntroTarget(w * 0.795f, h * 0.435f, h * 0.41f, pad, h * 0.335f + 34f * u, w * 0.42f, 0)
-        st.template == 35 || st.template == 36 || st.template == 37 ->
-            IntroTarget(w / 2f, h * 0.40f, min(w, h) * 0.44f, pad, pad + 18f * u, w * 0.42f, 0)
-        stacked -> {
-            val size = min(w * 0.52f, h * 0.32f); centerCover(contentTop + size / 2, size)
-        }
         else -> {
-            val vr = min(w, h) * 0.24f; val vx = w * 0.27f
-            val x0 = max(w * 0.46f, vx + vr + 64f * u)
-            IntroTarget(vx, h * 0.48f, vr * 2, x0, h * 0.28f, w - pad - x0, 0)
+            // 量化全自动适应 (IntroAdapt): 每模板/每背景 family 一条
+            // profile, 横竖屏同数派生, 新模板归类即自动平移衔接。
+            val prof = introProfileFor(st)
+            val px = prof.toPixels(w, h, stacked)
+            IntroTarget(px[0], px[1], px[2], px[3], px[4], px[5],
+                if (stacked) 1 else prof.titleAlign)
         }
     }
 }
@@ -1066,7 +1065,8 @@ private fun drawIntroCardOverlay(cv: Canvas, w: Int, h: Int, song: Song, time: D
     if (enter <= 0.0) return
     val p = Paint(Paint.ANTI_ALIAS_FLAG)
     val exitE = smootherStep(q0).toFloat()                 // 主曲线: 起收无感
-    val metaFade = 1.0 - smootherStep(stage(q0, 0.0, 0.42))   // 标识/歌手/专辑/曲风
+    val profA = introProfileFor(st)
+    val metaFade = 1.0 - smootherStep(stage(q0, 0.0, profA.metaEnd)) // 密度量化退场
     // Main heroes underneath are suppressed during the glide, so the
     // intro heroes are the ONLY set: card-shaped main cover (classic
     // layout 0) stays fully opaque right up to arrival, then the main
@@ -1077,7 +1077,7 @@ private fun drawIntroCardOverlay(cv: Canvas, w: Int, h: Int, song: Song, time: D
     val titleMatch = st.template != 34 && st.template != 35 &&
         st.template != 36 && st.template != 37
     val heroFade = if (cardMatch) 1.0
-        else 1.0 - smootherStep(stage(q0, 0.84, 1.0))
+        else 1.0 - smootherStep(stage(q0, profA.heroFadeStart, 1.0)) // 形状匹配量化淡出
     val metaAlpha = (255 * enter * metaFade).roundToInt().coerceIn(0, 255)
     val heroAlpha = (255 * enter * heroFade).roundToInt().coerceIn(0, 255)
     val portrait = h > w
@@ -1085,7 +1085,7 @@ private fun drawIntroCardOverlay(cv: Canvas, w: Int, h: Int, song: Song, time: D
     val cardCx = w / 2f
     val cardCy = h * (if (portrait) 0.37f else 0.41f)
     val rise = ((1.0 - enter) * 26f * u).toFloat()         // 入场轻微上浮
-    val metaRise = rise + (smootherStep(stage(q0, 0.0, 0.42)) * 18f * u).toFloat()
+    val metaRise = rise + (smootherStep(stage(q0, 0.0, profA.metaEnd)) * 18f * u).toFloat()
     val tgt = introTarget(w, h, st, u)
     fun lerp(a: Float, b: Float) = a + (b - a) * exitE
     // 每日推歌标识: small letter-spaced label with blood-red dot above card

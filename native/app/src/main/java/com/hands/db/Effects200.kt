@@ -7,7 +7,7 @@ import kotlin.math.*
  *  思路源自 hands-db-animation-library/research*.md 的 220 仓库清单,
  *  全部自研 Canvas 实现不抄代码; 预览/导出同路径, 软件画布不黑屏。
  *  参数可由 hotupdate effects 段 kind=param 下发 (params 字段),
- *  内置目录 (id 31..234) 兜底。批次C: family 51..66 (id 235..298)
+ *  内置目录 (id 31..234) 兜底。批次C/D: family 51..82 (id 235..362)
  *  同类工具效果见 SimilarFx.kt (ClipWeaver/Glitchframe MIT,
  *  Phrasync Apache-2.0, 学逻辑自研实现, 署名在该文件头)。 */
 data class ParamFx(val family: Int, val seed: Int, val hue: Float,
@@ -16,7 +16,7 @@ data class ParamFx(val family: Int, val seed: Int, val hue: Float,
         fun parse(s: String, fallbackFamily: Int): ParamFx? {
             val p = s.split(",").mapNotNull { it.trim().toFloatOrNull() }
             if (p.size < 7) return null
-            return ParamFx(p[0].toInt().coerceIn(0, 66), p[1].toInt(), p[2],
+            return ParamFx(p[0].toInt().coerceIn(0, 82), p[1].toInt(), p[2],
                 p[3].coerceIn(0.2f, 3f), p[4].coerceIn(0.1f, 3f),
                 p[5].coerceIn(0.3f, 3f), p[6].coerceIn(-0.6f, 0.8f))
         }
@@ -572,7 +572,7 @@ fun drawParamFx(cv: Canvas, w: Int, h: Int, song: Song, time: Double,
                     cv.drawRect(x, y, x + cell, y + cell, p); x += cell; rx++ }
                 y += cell; ry++ }
         }
-        in 51..66 -> drawSimilarFx(cv, w, h, song, time, fx, accent, u, main, second, third)
+        in 51..82 -> drawSimilarFx(cv, w, h, song, time, fx, accent, u, main, second, third)
         else -> drawParamFx(cv, w, h, song, time, fx.copy(family = 13), accent, u)
     }
     // 暗角收尾, 保证歌词可读
