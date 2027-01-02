@@ -443,27 +443,25 @@ class MainActivity : Activity() {
     private var navWrapRef: FrameLayout? = null
     private var exportFabRef: Button? = null
     private var navHidden = false
-    private val navShowRunnable = Runnable { setNavHidden(false) }
+    // 底栏隐藏后不自动恢复（无定时器）：只有用户点按一下才恢复，
+    // 见 dispatchTouchEvent。动画从当前值续播、无过冲，防跳。
     private fun setNavHidden(hidden: Boolean) {
         if (navHidden == hidden) return
         navHidden = hidden
         val dy = if (hidden) dp(110).toFloat() else 0f
-        navWrapRef?.animate()?.cancel()
-        navWrapRef?.animate()?.translationY(dy)?.alpha(if (hidden) 0f else 1f)
-            ?.setDuration(if (hidden) 260 else 380)
-            ?.setInterpolator(if (hidden) DecelerateInterpolator(1.8f) else OvershootInterpolator(0.7f))
-            ?.start()
-        exportFabRef?.animate()?.cancel()
-        exportFabRef?.animate()?.translationY(dy)?.alpha(if (hidden) 0f else 1f)
-            ?.setDuration(if (hidden) 260 else 380)
-            ?.setInterpolator(if (hidden) DecelerateInterpolator(1.8f) else OvershootInterpolator(0.7f))
-            ?.start()
+        for (v in listOfNotNull(navWrapRef, exportFabRef)) {
+            v.animate().cancel()
+            if (!hidden) v.visibility = View.VISIBLE
+            v.animate().translationY(dy).alpha(if (hidden) 0f else 1f)
+                .setDuration(if (hidden) 300 else 420)
+                .setInterpolator(DecelerateInterpolator(1.6f))
+                .withEndAction { if (navHidden) v.visibility = View.INVISIBLE }
+                .start()
+        }
     }
     private fun attachNavAutoHide(sv: ScrollView) {
-        sv.setOnScrollChangeListener { _, _, _, _, _ ->
-            setNavHidden(true)
-            handler.removeCallbacks(navShowRunnable)
-            handler.postDelayed(navShowRunnable, 650)
+        sv.setOnScrollChangeListener { _, _, scrollY, _, oldScrollY ->
+            if (kotlin.math.abs(scrollY - oldScrollY) >= 2) setNavHidden(true)
         }
     }
     private var currentStickyTopPad = 0
@@ -1976,11 +1974,25 @@ class MainActivity : Activity() {
                 // 推荐 = 适合度前 30; 其余分类类内按适合度排序。换歌换封面自动重排。
                 // 同模板不同配色去重：参数化效果每 family 4 配色只留一条，
                 // 配色在模板内可选（下方配色行）。代表条目优先当前选择。
-                fun bgBase(e: AnimEntry) = if (e.id >= 31) e.name.substringBefore("·") else e.name
+                // Family identity is by NAME, never by id arithmetic: hot-update
+                // effects carry ids 1001+/2001+, so (id-31)/4 grouped four
+                // unrelated 精品 effects (1023..1026) as one family and all
+                // showed 使用中 (2027-01-02 screenshot). Only the four colour
+                // variants (·原版/夜色/浅色/高饱和) form a family.
+                val variantSuffixes = listOf("原版", "夜色", "浅色", "高饱和")
+                fun bgVariant(e: AnimEntry) =
+                    e.name.substringAfterLast("·", "").takeIf { it in variantSuffixes }
+                fun bgBase(e: AnimEntry) =
+                    if (bgVariant(e) != null) e.name.substringBeforeLast("·") else e.name
+                fun sameFx(a: AnimEntry, b: AnimEntry) = a.id == b.id || a.name == b.name ||
+                    (bgVariant(a) != null && bgVariant(b) != null && bgBase(a) == bgBase(b))
+                fun curFxEntry() = animLibraryAll().firstOrNull { it.id == style.shaderChoice }
                 val rankedAll = animLibraryRanked(song)
-                val ranked = rankedAll.groupBy { if (it.first.id >= 31) bgBase(it.first) else "#${it.first.id}" }
+                val ranked = rankedAll.groupBy {
+                        if (bgVariant(it.first) != null) bgBase(it.first) else it.first.name }
                     .values.map { group ->
-                        val repE = group.firstOrNull { it.first.id == style.shaderChoice }
+                        val cur = curFxEntry()
+                        val repE = group.firstOrNull { cur != null && sameFx(it.first, cur) }
                             ?: group.maxByOrNull { it.second }!!
                         repE.first to group.maxOf { it.second }
                     }.sortedByDescending { it.second }
@@ -1997,10 +2009,11 @@ class MainActivity : Activity() {
                     listBox.addView(tv(if (bgCatTab == "推荐") "推荐 · 适合度前 ${items.size} 条"
                         else "$bgCatTab · ${items.size} 条（类内按适合度排序）", 12.5f, a = 150))
                     val btns = mutableListOf<Triple<Button, AnimEntry, Int>>()
-                    fun inUse(entry: AnimEntry) = style.bgShader &&
-                        (style.shaderChoice == entry.id ||
-                            (entry.id >= 31 && style.shaderChoice >= 31 &&
-                                (style.shaderChoice - 31) / 4 == (entry.id - 31) / 4))
+                    fun inUse(entry: AnimEntry): Boolean {
+                        if (!style.bgShader) return false
+                        val cur = curFxEntry() ?: return style.shaderChoice == entry.id
+                        return sameFx(entry, cur)
+                    }
                     fun paintBtns() {
                         for ((b, entry, score) in btns) b.text =
                             (if (ranked.firstOrNull()?.first?.id == entry.id) "★推荐 " else "") +
@@ -2026,12 +2039,14 @@ class MainActivity : Activity() {
                             .setInterpolator(DecelerateInterpolator(1.8f)).start()
                     }
                 }
-                // 配色模板内可选：当前参数化模板的 4 种配色
-                val curFx = animLibraryAll().firstOrNull { it.id == style.shaderChoice }
-                if (curFx != null && curFx.id >= 31) {
-                    val famBase = 31 + (curFx.id - 31) / 4 * 4
-                    val variants = (0..3).mapNotNull { v ->
-                        animLibraryAll().firstOrNull { it.id == famBase + v } }
+                // 配色模板内可选：当前参数化模板的 4 种配色（按名称族查找，
+                // 热更新 id 2001+ 用 id 算术会找错族）
+                val curFx = curFxEntry()
+                if (curFx != null && bgVariant(curFx) != null) {
+                    val variants = animLibraryAll()
+                        .filter { bgVariant(it) != null && bgBase(it) == bgBase(curFx) }
+                        .distinctBy { bgVariant(it) }
+                        .sortedBy { variantSuffixes.indexOf(bgVariant(it)) }
                     if (variants.size > 1) {
                         c.addView(fieldLabel("配色 · ${bgBase(curFx)}"))
                         segmented(c, variants.map {
@@ -2111,7 +2126,7 @@ class MainActivity : Activity() {
             .putInt("res", res).putInt("fps", fps).putInt("videoBitrateTier", videoBitrateTier).putInt("audioBitrateKbps", audioBitrateKbps).putBoolean("accordionExclusive", accordionExclusive).putBoolean("normalize", normalize).putBoolean("fade", fade).putString("loudnessTier", loudnessTier.name)
             .putInt("uiRadius", uiRadius).putBoolean("uiV6", true).putBoolean("uiV7", true).putBoolean("uiV8", true).putFloat("uiFontScale", uiFontScale)
             .putBoolean("hapticsOn", hapticsOn).putFloat("hapticIntensity", hapticIntensity)
-            .putString("spotifyClientId", spotifyClientId).putString("aiProvider", aiProviderId).putString("aiBaseUrl", aiBaseUrl).putString("aiModel", aiModel).putInt("appearanceMode", appearanceMode).putInt("schemeIdx", schemeIdx).putBoolean("karaoke", style.karaoke)
+            .putString("spotifyClientId", spotifyClientId).putString("aiProvider", aiProviderId).putString("aiBaseUrl", aiBaseUrl).putString("aiModel", aiModel).putInt("appearanceMode", appearanceMode).putInt("schemeIdx", schemeIdx).putBoolean("bwDefaultV1", true).putBoolean("karaoke", style.karaoke)
             .putInt("template", style.template).putInt("aiTemplate", style.aiTemplate)
             .putBoolean("bgShader", style.bgShader).putInt("shaderChoice", style.shaderChoice)
             .putFloat("shaderSpeed", style.shaderSpeed).putFloat("shaderGrain", style.shaderGrain)
@@ -2146,7 +2161,11 @@ class MainActivity : Activity() {
                 catch (_: Exception) { LoudnessTier.fromNormalize(normalize) }
             normalize = loudnessTier != LoudnessTier.OFF
             uiRadius = sp.getInt("uiRadius", uiRadius); if (!sp.getBoolean("uiV8", false)) { uiRadius = 20 } // flat style restored; uiFontScale = sp.getFloat("uiFontScale", uiFontScale)
-            appearanceMode = sp.getInt("appearanceMode", 1); schemeIdx = sp.getInt("schemeIdx", 0).coerceAtLeast(0); spotifyClientId = sp.getString("spotifyClientId", "") ?: ""
+            appearanceMode = sp.getInt("appearanceMode", 1); schemeIdx = sp.getInt("schemeIdx", 0).coerceAtLeast(0)
+            // 黑白灰置顶后旧 schemeIdx 整体偏移（落到葡萄紫，2027-01-02 截图）：
+            // 一次性迁移回默认黑白灰，之后用户再选色正常保存。
+            if (!sp.getBoolean("bwDefaultV1", false)) schemeIdx = 0
+            spotifyClientId = sp.getString("spotifyClientId", "") ?: ""
             aiBaseUrl = sp.getString("aiBaseUrl", "") ?: ""; aiModel = sp.getString("aiModel", "") ?: ""
             aiProviderId = sp.getString("aiProvider", null)
                 ?: if (aiBaseUrl.isBlank()) "free" else "custom" // migrate pre-preset saves
@@ -2613,7 +2632,9 @@ class MainActivity : Activity() {
             }
             insets
         }
-        handler.removeCallbacks(navShowRunnable); navHidden = false; exportFabRef = null
+        // 重建不重置隐藏状态：隐藏中触发的 rebuild 不能把底栏弹回来，
+        // 新底栏在创建处按 navHidden 直接落位（无动画、不跳）。
+        exportFabRef = null
         val scroll = SmoothScrollView(this).apply {
             scrollView = this
             layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
@@ -2751,6 +2772,10 @@ class MainActivity : Activity() {
             if (target != tab) goPage(target)
         })
         navWrap.addView(navCol)
+        if (navHidden) {
+            navWrap.translationY = dp(110).toFloat(); navWrap.alpha = 0f
+            navWrap.visibility = View.INVISIBLE
+        }
         navWrapRef = navWrap
         root.addView(navWrap)
         // Thumb-zone export button （生成 tab only): floating flat pill in the
@@ -2775,9 +2800,14 @@ class MainActivity : Activity() {
             }
             exportFabRef = exportFab
             root.addView(exportFab)
-            exportFab.alpha = 0f; exportFab.translationY = dp(16).toFloat()
-            exportFab.animate().alpha(1f).translationY(0f).setDuration(340)
-                .setInterpolator(OvershootInterpolator(0.7f)).start()
+            if (navHidden) {
+                exportFab.alpha = 0f; exportFab.translationY = dp(110).toFloat()
+                exportFab.visibility = View.INVISIBLE
+            } else {
+                exportFab.alpha = 0f; exportFab.translationY = dp(16).toFloat()
+                exportFab.animate().alpha(1f).translationY(0f).setDuration(340)
+                    .setInterpolator(DecelerateInterpolator(1.6f)).start()
+            }
         }
         // adjustNothing: IME overlays without resizing/moving the bottom nav.
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
@@ -2831,6 +2861,10 @@ class MainActivity : Activity() {
 
     private fun tabGenerate(aiMv: Boolean) {
         section(content, "s1", "歌曲", if (song.title.isEmpty()) "未生成" else song.title) { c ->
+            // 搜索排在生成上面：先搜歌下载载入，链接生成在下方
+            c.addView(fieldLabel("搜索下载"))
+            musicBody(c)
+            c.addView(fieldLabel("链接生成"))
             c.addView(tv("支持网易云 QQ Spotify Apple YouTube", 12.5f, a = 160))
             val (linkWrap, linkEt) = clearableInput("", linkText) { linkText = "" }
             linkEt.addTextChangedListener(object : android.text.TextWatcher {
@@ -2971,7 +3005,7 @@ class MainActivity : Activity() {
             c.addView(btn("▧  换封面图") {
                 startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*" }, 5)
             })
-            c.addView(tv("音频可本地上传，也可在下面搜到后直接下载载入。${transCoverage(song)}", 12f, a = 150))
+            c.addView(tv("音频可本地上传，也可在上面搜到后直接下载载入。${transCoverage(song)}", 12f, a = 150))
             if (song.title.isNotEmpty()) {
                 c.addView(fieldLabel("歌名 / 歌手 / 专辑"))
                 val titleEt = input("歌名", song.title)
@@ -2985,9 +3019,6 @@ class MainActivity : Activity() {
                     buildUi()
                 })
             }
-            // 搜索下载并入歌曲分栏，不再单独一栏
-            c.addView(fieldLabel("搜索下载"))
-            musicBody(c)
         }
 
         section(content, "s3", "版式", "") { c ->
@@ -6163,11 +6194,27 @@ class MainActivity : Activity() {
         val base = song.title.trim().ifEmpty { "音频文件" }
         return if (base.endsWith(".$ext", true)) base else "$base.$ext"
     }
+    private var navTapDownX = 0f; private var navTapDownY = 0f
+    private var navTapDownMs = 0L; private var navTapWasHidden = false
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        // 底栏隐藏后点一下任意处恢复（弹簧滑回），触摸照常传递不吞点击
-        if (ev.actionMasked == MotionEvent.ACTION_DOWN && navHidden) {
-            handler.removeCallbacks(navShowRunnable)
-            setNavHidden(false)
+        // 底栏隐藏后只有点按一下才恢复：按下只记录，抬起时位移小、
+        // 时长短才算点按；滚动拖动不恢复（旧版按下即恢复会与滚动
+        // 隐藏打架，来回跳）。触摸照常传递，不吞点击。
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                navTapDownX = ev.x; navTapDownY = ev.y
+                navTapDownMs = ev.eventTime; navTapWasHidden = navHidden
+            }
+            MotionEvent.ACTION_UP -> {
+                if (navTapWasHidden && navHidden &&
+                    ev.eventTime - navTapDownMs < 350 &&
+                    kotlin.math.abs(ev.x - navTapDownX) < dp(12) &&
+                    kotlin.math.abs(ev.y - navTapDownY) < dp(12)) {
+                    setNavHidden(false)
+                }
+                navTapWasHidden = false
+            }
+            MotionEvent.ACTION_CANCEL -> navTapWasHidden = false
         }
         return super.dispatchTouchEvent(ev)
     }
