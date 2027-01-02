@@ -1,5 +1,5 @@
 {
- "hotVersion": 37,
+ "hotVersion": 38,
  "announcement": "更新已开启：小组件云端下发，不用重装；大版本在 设置→关于→更新 里直接下载安装。",
  "notes": [
   "0.1.6.2：背景单选使用中修复、默认黑白灰、底栏点按恢复、搜索排在生成上面",
@@ -137,9 +137,9 @@
  ],
  "announcements": [
   {
-   "id": "2027-01-02-popup-test",
-   "title": "测试公告",
-   "body": "这是一条测试公告。看到它，说明公告已更新，旧公告已撤下。",
+   "id": "2027-01-02-update-0162-r2",
+   "title": "更新啦 · 0.1.6.2",
+   "body": "0.1.6.2：背景单选使用中修复、默认黑白灰、底栏点按恢复、搜索排在生成上面。\n0.1.6.1：片头阴影与正片衔接对齐、新图标、弹出栏不挡预览、状态栏适配、歌词滚动导出修复、导出多核并行加速。\n0.1.6：四栏（生成/歌单/社区/我的）、拇指导出、真实频谱与 BPM、64 条新背景效果、Shader 视频模板。\n升级：设置→关于→检查更新。",
    "time": "2027-01-02",
    "popup": true
   }
@@ -4565,7 +4565,7 @@
  "segments": {
   "templates": 1,
   "effects": 2,
-  "announcements": 7,
+  "announcements": 8,
   "ui": 2
  },
  "ui": {
@@ -4576,5 +4576,5 @@
   "watermark": "@hANDs_dB",
   "defaultBgCat": "推荐"
  },
- "checksum": "8db7dd7bd4dc89df1e8566b058cb06dff0e97f1f02096c209ab231ac3e801796"
+ "checksum": "c2cccefbba51328559f74215f752dd0ba0ec4fd3458d0278fdfc64cba5ef141a"
 }
